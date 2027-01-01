@@ -305,9 +305,10 @@ impl Session {
             .filter(|(_, items)| !items.is_empty())
             .map(|(list, items)| ((*list).to_owned(), items.clone().into()))
             .collect();
+        let left: BTreeSet<String> = has.difference(&gone).cloned().collect();
         for v in new.values().filter_map(Value::as_array).flatten() {
             if let Some(id) = v.get("id").and_then(Value::as_str)
-                && has.contains(id)
+                && (has.contains(id) || left.contains(&drawn_id(d, &old.id, id)))
             {
                 return Err(Wrong::new(
                     format!("`{}` has an item `{id}` already", old.name),
@@ -316,7 +317,7 @@ impl Session {
                 .into());
             }
         }
-        renumber(d, &old.id, &mut new, &has)?;
+        renumber(d, &old.id, &mut new, &left)?;
         self.resolve_all(part, d, at, &mut new)?;
         for (list, items) in new {
             let (Some(Value::Array(all)), Value::Array(items)) =
@@ -376,16 +377,8 @@ impl Session {
         let mut given = look.clone();
         given.insert("on".to_owned(), on);
         let new = appearance_from_json(&given.into()).map_err(|ds| Wrong::of(&ds))?;
-        let named = |r: &rw_part::document::Reference| {
-            new.on.iter().any(|n| n.kind == r.kind && n.name == r.name)
-        };
-        for a in &mut d.doc.appearances {
-            a.on.retain(|r| !named(r));
-        }
-        d.doc.appearances.retain(|a| !a.on.is_empty());
-        if !look.is_empty() {
-            d.doc.appearances.push(new);
-        }
+        let on = new.on.clone();
+        d.doc.paint(&on, (!look.is_empty()).then_some(new));
         Ok(())
     }
 
@@ -632,13 +625,19 @@ fn renumber(
                         "use letters, digits and `_`",
                     ));
                 }
-                if !seen.insert(own.clone()) {
+                // As a reference to it is read, also when another item has got
+                // what the caller calls this one as its id.
+                let real = drawn_id(d, sketch, own);
+                let kept = has.contains(&real);
+                let id = if kept { &real } else { own };
+                if !seen.insert((kept, id.clone())) {
                     return Err(Wrong::new(
                         format!("two items have the id `{own}`"),
                         "give one of them another id",
                     ));
                 }
-                if has.contains(own) {
+                if kept {
+                    item.insert("id".to_owned(), real.into());
                     continue;
                 }
             }

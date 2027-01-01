@@ -7,7 +7,7 @@
     },
     "applied": {
       "type": "boolean",
-      "description": "Whether the edit was written. False for a dry run and a refused edit."
+      "description": "Whether the edit was written. False for a dry run, a refused edit, and\none whose file another program saved in the same moment: the file is\nleft as that program wrote it."
     },
     "refused": {
       "anyOf": [
@@ -124,7 +124,7 @@
       "items": {
         "type": "string"
       },
-      "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+      "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
     },
     "solids": {
       "anyOf": [
@@ -136,6 +136,16 @@
         }
       ],
       "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
+    },
+    "diagnostics": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "description": "With `solids`: all the checks would say of the rocket then, in place of\nwhat they say now. `delta.new_diagnostics` has those of a code and a path\nthat were not there; one that stays can have other numbers in its message."
     }
   },
   "required": [
@@ -1199,7 +1209,7 @@
         "section",
         "camera"
       ],
-      "description": "The part after an edit, cut open where the edit changed it. What it changed\nis orange, unless that is most of the part."
+      "description": "The part after an edit, cut open where the edit changed it. What it changed\nis teal, unless that is most of the part. A part that would stand in a narrow\ncolumn lies on its side, and of a long one there may be only the piece that\nchanged: `camera` says how it is seen."
     },
     "SectionCut": {
       "type": "object",
@@ -1539,7 +1549,7 @@
             "null"
           ],
           "format": "double",
-          "description": "The least that is left between the part and any wall around it, over its\nwhole length: the bore of `tube`, and every coupler, shoulder, ring and\nother custom part around the part there. `wall` says which. Below zero\nthe part does not fit: by how much too far out it reaches, or how deep it\nis in something that has no bore around it. A wall that tapers, as\ninside a nose cone, is not counted. Absent when it was not checked.",
+          "description": "The least that is left between the part and any wall around it, over its\nwhole length: the bore of `tube`, and every coupler, shoulder, ring and\nother custom part around the part there. `wall` says which. Below zero\nthe part does not fit: by how much too far out it reaches, by how much it\nor the other part is too wide for a hole of the two, or how deep it is in\nsomething that has no bore around it. A wall that tapers, as\ninside a nose cone, is not counted. Absent when it was not checked.",
           "x-unit-dimension": "length"
         },
         "wall": {

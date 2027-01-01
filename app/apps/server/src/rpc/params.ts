@@ -349,6 +349,7 @@ export function exportFileArgs(p: JsonObject): schema.ExportFileIn {
   if (optBool(p, "allow_outside") === true) out.allow_outside = true;
   const part = optStr(p, "part");
   if (part !== undefined) out.part = part;
+  if (optBool(p, "assembly") === true) out.assembly = true;
   const components = p.components;
   if (components !== undefined && components !== null) {
     if (!Array.isArray(components) || !components.every((id) => typeof id === "string" && id !== "")) throw new RpcFail("invalid_params", "components: expected an array of component ids");

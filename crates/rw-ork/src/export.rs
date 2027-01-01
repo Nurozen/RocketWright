@@ -131,26 +131,88 @@ impl Ctx<'_> {
         w.leaf(el, &[("type", kind.into()), ("density", fmt_num(d))], key);
     }
 
-    /// What every copy of a custom part weighs together, and where. The
-    /// format has nothing of such a shape: a mass object stands in for it,
-    /// and the export says so.
+    fn parent(&self, c: &EvalComponent) -> Option<&EvalComponent> {
+        c.parent.as_deref().and_then(|p| self.comp(p))
+    }
+
+    /// How many copies of `c` there are in each copy of its parent, and whether
+    /// it is copied with the parent at all.
+    fn own_copies(&self, c: &EvalComponent) -> (usize, bool) {
+        let of = self.parent(c).map_or(1, |p| p.instances.len());
+        let with = c.containment == AnchorKind::Inner && of > 1;
+        (c.instances.len().max(1) / if with { of } else { 1 }, with)
+    }
+
+    /// Whether `c` is written as a cluster, which repeats all that is in it.
+    fn is_cluster(&self, c: &EvalComponent) -> bool {
+        matches!(c.shape, EvalShape::InnerTube { .. })
+            && self.own_copies(c).0 > 1
+            && c.instances[0].pattern == Some(InstancePattern::Cluster)
+    }
+
+    /// How often what is written inside `c` is repeated, and which copies of `c`
+    /// are left when of each cluster only the first tube is taken.
+    fn repeats(&self, c: &EvalComponent) -> (usize, Vec<usize>) {
+        let (times, first) = match self.parent(c) {
+            Some(p) => self.repeats(p),
+            None => (1, vec![0]),
+        };
+        let (own, with) = self.own_copies(c);
+        let first = if with { first } else { vec![0] };
+        if self.is_cluster(c) {
+            return (times * own, first.iter().map(|i| i * own).collect());
+        }
+        let each = first
+            .iter()
+            .flat_map(|i| (0..own).map(move |n| i * own + n));
+        (times, each.collect())
+    }
+
+    /// What the copies of a custom part weigh together, and where. The format
+    /// has nothing of such a shape: a mass object stands in for it, and the
+    /// export says so. Inside a cluster it is that of one tube, in the axes of
+    /// that tube: the format repeats it in the others.
     fn part_lump(&mut self, c: &EvalComponent, p: &PlacedPart) -> Lump {
         let density = (c.material.as_deref())
             .and_then(|m| self.model.materials.get(m))
             .and_then(|m| m.density);
         let one = p.copy_mass(density).unwrap_or(0.0);
-        let copies = c.instances.len().max(1) as f64;
         let center = p.solid.as_ref().map_or([0.0; 3], |s| s.center);
         let at = p.pose(c.x_fore).apply(center);
+        let all = c.instances.len().max(1);
+        let parent = self.parent(c);
+        let (times, first) = parent.map_or((1, vec![0]), |p| self.repeats(p));
+        let (own, with) = self.own_copies(c);
+        // Each copy that is written, with the copy of the tube it is in.
+        let written: Vec<(usize, Option<usize>)> = match parent {
+            Some(_) if with && times > 1 => (first.iter())
+                .flat_map(|t| (0..own).map(move |n| (t * own + n, Some(*t))))
+                .collect(),
+            _ => (0..all).map(|n| (n, None)).collect(),
+        };
         let mut cg = [0.0; 3];
-        let still = [(0.0, [0.0; 3])];
-        let placed = c.instances.iter().map(|i| (i.roll, i.offset));
-        for (roll, offset) in placed.chain(still).take(copies as usize) {
+        for (n, tube) in &written {
+            let (roll, offset) =
+                (c.instances.get(*n)).map_or((0.0, [0.0; 3]), |i| (i.roll, i.offset));
             let (s, k) = (c.roll + roll).sin_cos();
             let (y, z) = (at[1] + c.radial, at[2]);
-            let p = [at[0], k * y - s * z, s * y + k * z];
+            let mut p = [at[0], k * y - s * z, s * y + k * z];
             for n in 0..3 {
-                cg[n] += (p[n] + offset[n]) / copies;
+                p[n] += offset[n];
+            }
+            if let (Some(t), Some(parent)) = (tube, parent) {
+                let tube = &parent.instances[*t];
+                let (s, k) = (parent.roll + tube.roll).sin_cos();
+                let (y, z) = (
+                    p[1] - tube.offset[1] - k * parent.radial,
+                    p[2] - tube.offset[2] - s * parent.radial,
+                );
+                // What is in a tube turns with it.
+                let (s, k) = tube.roll.sin_cos();
+                p = [p[0] - tube.offset[0], k * y + s * z, k * z - s * y];
+            }
+            for n in 0..3 {
+                cg[n] += p[n] / written.len() as f64;
             }
         }
         self.out.approximated.push(if p.solid.is_some() {
@@ -163,7 +225,7 @@ impl Ctx<'_> {
             )
         });
         Lump {
-            mass: one * copies,
+            mass: one * all as f64 / times as f64,
             cg,
         }
     }
@@ -674,10 +736,13 @@ impl Ctx<'_> {
     }
 
     fn cluster(&self, w: &mut Writer, c: &EvalComponent, od: f64) {
-        let n = c.instances.len();
-        if n < 2 || c.instances[0].pattern != Some(InstancePattern::Cluster) {
+        if !self.is_cluster(c) {
             return;
         }
+        // In a tube that is in a cluster itself, those of one tube.
+        let (n, with) = self.own_copies(c);
+        let of = self.parent(c).filter(|_| with);
+        let turned = of.map_or(0.0, |p| p.instances[0].roll);
         let preset = self
             .source
             .get(&c.id)
@@ -692,7 +757,10 @@ impl Ctx<'_> {
         let d = ((a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
         w.leaf("clusterconfiguration", &[], &name);
         w.num("clusterscale", if od > 0.0 { d / od } else { 1.0 });
-        w.num("clusterrotation", c.instances[0].roll * 180.0 / PI);
+        w.num(
+            "clusterrotation",
+            (c.instances[0].roll - turned) * 180.0 / PI,
+        );
     }
 }
 

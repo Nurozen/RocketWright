@@ -186,3 +186,33 @@ tools = [{ part = "battery" }]
         assert_eq!(key(&s), was);
     }
 }
+
+/// A `#` in the name of a file is not the one before the digest.
+#[test]
+fn two_fonts_alike_up_to_a_sharp_are_both_in_the_key() {
+    let d = TempDir::new("pf-sharp");
+    fixture_project(d.path());
+    let [one, two] = ["lib/fonts/A#1.ttf", "lib/fonts/A#2.ttf"];
+    put(&d, b"");
+    let set = |font: &str, bytes: &[u8]| std::fs::write(d.path().join(font), bytes).unwrap();
+    set(two, b"two");
+    let again = sign(one).replace(
+        "\n]",
+        &format!(
+            "\n  {{ id = \"t2\", type = \"text\", at = \"p1\", text = \"A\", height = \"5 mm\", font = \"{two}\" }},\n]"
+        ),
+    );
+    write(&d, &file("a"), &again);
+    let cad = Fake::new();
+    let mut s = open_with(&d, &cad);
+    let mut keys = BTreeSet::new();
+    // Without the first, with it, and with another in its place.
+    for bytes in [None, Some(b"one"), Some(b"new")] {
+        if let Some(b) = bytes {
+            set(one, b);
+            s.sync_from_disk(Origin::Watcher).unwrap();
+        }
+        keys.insert(s.model.parts["a"].key.clone());
+    }
+    assert_eq!(keys.len(), 3, "{keys:?}");
+}

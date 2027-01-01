@@ -18,8 +18,12 @@ time, so a file outlives any one kernel.
   default is what a missing one means, and must never change.
 - **One text per document.** Fixed key order, one spelling for a unit, one line
   for each sketch item and reference. `rw fmt` and every edit write that text,
-  so a changed number is one changed line. Comments stay beside what they were
-  written on; comments inside `[features.record]` do not.
+  so a changed number is one changed line. Comments stay with what they were
+  written on: a feature or sketch item by its id, a reference by what it names,
+  a look through `PartDoc::paint` (change `appearances` in no other way). What
+  was written inside something that gets one line, such as a
+  `[[features.entities]]` table, goes over that line. Only comments inside
+  `[features.record]` are not kept.
 - **Ids are given once.** `f3`, `l12`: letters and a number from the document's
   `next_id`, which only rises. Persistent names of faces are made from ids, so
   an id used again would silently mean another face. Ids of sketch items are one
@@ -39,6 +43,13 @@ The language is the rocket's (`rw_model::expr`), read with other roots
 `c.<id>.<field>` are the rocket's. The document only checks that an expression
 parses and that its own parameters exist; the session finds the values and
 sends the worker a number for each (`rw_part::worker::PartSource`).
+
+Reading and working out an expression are calls in calls, and a stack that runs
+out ends the program with everything else it was doing. So `expr.rs` has a limit
+for each way to go deeper: 64 parentheses, signs, powers or calls in one another
+and 500 operators in one expression (`RW-E040`), and so much of a chain of values
+that read one another (`RW-E046`). A test holds them to a small stack; a new kind
+of expression has to count too.
 
 ## The feature table
 
@@ -260,7 +271,7 @@ A component of `type = "part"` places a document: values for its parameters
 - **Mass** is volume times density, or the stated mass, for one copy, before the
   copies are placed. `override.mass` is that of all copies. The inertia of the
   row is scaled by the mass.
-- **What it is left out of**: aerodynamics (`RW-W152` for one on the outside),
+- **What it is left out of**: aerodynamics (`RW-W152` for one that is outside),
   `cut` (`RW-E057`), overlap and protrusion (it is no ring about the axis; it
   does take its volume out of a recovery bay), and the thin-wall check. It is
   not exported with the rocket's own parts but by its document, and an `.ork`
@@ -346,16 +357,23 @@ caller has to know beyond the types.
     pointer rests, until it no longer does, and the whole sketch gives way.
   - `turned` lists the arcs whose `start` and `end` a drag has exchanged.
     Exchange them in the document as well when the positions are written down.
-- **A DXF or an SVG** becomes ordinary entities, and nothing in the document says
-  where they came from. `rw-project`'s `linework` reads both, from the published
-  DXF Reference and SVG 2. Lines, circles, arcs and ellipses stay what they are.
-  A Bézier within 5e-4 of its radius of an arc is an arc, because that is how
-  other programs draw one; any other, a B-spline and a piece of an ellipse become
-  splines within 0.01 mm of the curve, or a thousandth of its size where that is
-  less. That holds because `pen.rs` works out the same spline through points as
-  the worker: change the two together. Ends within 1 µm are one point, so an
-  outline is closed. More than 1,500 curves, or 6,000 points on splines, are
-  refused.
+- **A DXF or an SVG** becomes ordinary entities, and nothing in the document
+  says where they came from. `rw-project`'s `linework` reads both, from the
+  published DXF Reference and SVG 2. An entity that an SVG declares as plain
+  text is read, as Illustrator writes them; one that is not known matters only
+  in an attribute that is read. Lines, circles, arcs and ellipses stay what they
+  are. A Bézier within 5e-4 of its radius of an arc is an arc, because that is
+  how other programs draw one. The error of theirs falls with the sixth power of
+  the turn, so an arc of less than a quarter has to be that much nearer, down to
+  what a spline keeps to; a gently bent curve is near to some large circle and
+  would lie visibly off it. Any other, a B-spline and a piece of an ellipse
+  become splines within 0.01 mm of the curve, or a thousandth of its size where
+  that is less. That holds because `pen.rs` works out the same spline through
+  points as the worker: change the two together. Ends within 1 µm are one point,
+  so an outline is closed; an arc whose ends meet is a circle when it goes
+  round, and what is shorter than that is left out and counted. More than 1,500
+  curves, or 6,000 points on splines, are refused before they are worked out:
+  one curve can hold the whole file, and the session waits for it.
 - **`apply_sketch_tool`** draws a shape in a sketch or changes it by a tool. It
   takes what `solve_sketch` takes, the tool with what was picked for it
   (`SketchTool`), and the document's `next_id`; it answers the whole changed

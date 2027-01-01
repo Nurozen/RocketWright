@@ -3,9 +3,12 @@
 Custom parts are built by a kernel that is pinned to one release
 (`third_party/solidcraft/PIN`). `make cad-sync-gate` answers one question
 about a checkout: is the product whole at the kernel it is pinned to? This page
-is for whoever moves the pin, a person or an agent. How to move it, file by
-file, is in [`third_party/solidcraft/README.md`](../../third_party/solidcraft/README.md),
-and what two moves came to is in [cad-kernel-bump-v0.78.0.md](cad-kernel-bump-v0.78.0.md)
+is for whoever moves the pin, a person or an agent. An agent has the whole
+procedure for one release as a skill, which points back here:
+[`.claude/skills/kernel-sync/SKILL.md`](../../.claude/skills/kernel-sync/SKILL.md).
+How to move the pin, file by file, is in
+[`third_party/solidcraft/README.md`](../../third_party/solidcraft/README.md), and
+what two moves came to is in [cad-kernel-bump-v0.78.0.md](cad-kernel-bump-v0.78.0.md)
 and [cad-kernel-bump-v0.79.0.md](cad-kernel-bump-v0.79.0.md).
 
 ## Before the pin moves
@@ -17,9 +20,10 @@ At the old pin, with nothing else changed:
    every part under `fixtures/`, the part locks as it saved them, the worker's
    size and what a rebuild costs. The last two are only worth something from
    the machine the gate will run on.
-2. `make cad-sync-gate`. With no older evidence, or right after step 1, it is a
-   rehearsal: the pin is held against itself and must pass. A line that fails
-   now is not the new kernel's doing.
+2. `make cad-sync-gate AGAINST=<old tag>`, a rehearsal: the pin is held against
+   itself and must pass. Without `AGAINST` the gate takes the evidence of the
+   version before, if there is one. A line that fails now is not the new kernel's
+   doing.
 3. `scripts/cad/fetch.sh --range <old tag> <new tag>`. Upstream writes the
    reason for each changed result, and for each change of the file format, into
    a small file in a `pending/` folder, and deletes those files when it cuts a

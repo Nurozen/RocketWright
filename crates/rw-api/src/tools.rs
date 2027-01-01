@@ -33,7 +33,8 @@ pub struct MutationOut {
     pub files: Vec<FileChange>,
     pub delta: CheckDelta,
     /// What the change left undone, in words: custom parts it affects that are
-    /// not rebuilt yet, so that their numbers read as pending.
+    /// not rebuilt yet, so that their numbers read as pending, and files that
+    /// another program saved in the same moment and that are left as they are.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
     /// For a dry run that asked with `solids`: how custom parts would fit their
@@ -41,6 +42,11 @@ pub struct MutationOut {
     /// no CAD worker to say so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solids: Option<Box<rw_check::SolidsReport>>,
+    /// With `solids`: all the checks would say of the rocket then, in place of
+    /// what they say now. `delta.new_diagnostics` has those of a code and a path
+    /// that were not there; one that stays can have other numbers in its message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<Vec<rw_model::Diagnostic>>,
 }
 
 /// One metric compared between two runs, versions, or a run and a golden.
@@ -198,7 +204,8 @@ pub struct ModelPatchIn {
     #[serde(default)]
     pub dry_run: bool,
     /// With `dry_run`: wait until the solids are checked as they would be, and
-    /// return what is found in `solids`. Every new place takes seconds, so ask
+    /// return what is found in `solids`, and in `diagnostics` all the checks
+    /// would say. Every new place takes seconds, so ask
     /// where a part comes to rest and not while it moves.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub solids: bool,
@@ -839,8 +846,9 @@ pub struct ExportFileIn {
     pub components: Vec<String>,
     /// A custom part of the project (`part_list`) to export by itself, whether
     /// or not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when
-    /// it is flat, with no component selected. It is written where it was drawn
-    /// unless `placement` is `print`. A STEP file has the part's exact surfaces,
+    /// it is flat. It has the values of its document; with the id of one component
+    /// that places it in `components`, those the component gives it. It is
+    /// written where it was drawn unless `placement` is `print`. A STEP file has the part's exact surfaces,
     /// also where this build cannot write STEP for components.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,

@@ -254,7 +254,9 @@ fn an_edit_shows_what_it_did() {
     let path = visual["path"].as_str().unwrap_or_else(|| panic!("{out}"));
     assert!(path.starts_with("renders/steps/tube."), "{path}");
     let png = std::fs::read(p.0.join(path)).unwrap();
-    assert_eq!(rw_cli::render3d::png_size(&png), Some((600, 168)));
+    let size = (640, visual["height"].as_u64().unwrap() as u32);
+    assert_eq!(rw_cli::render3d::png_size(&png), Some(size));
+    assert!((112..=224).contains(&size.1), "{size:?}");
     use base64::Engine as _;
     let sent = r["content"][1]["data"].as_str().unwrap();
     let sent = base64::engine::general_purpose::STANDARD.decode(sent);

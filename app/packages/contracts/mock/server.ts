@@ -556,7 +556,15 @@ export class MockRpc {
       }
       const label = str(params, "label", true) ?? `Patch ${ops.map((o) => (o as JsonObject).path).join(", ")}`;
       const salt = JSON.stringify(ops);
-      if (bool(params, "dry_run")) return this.dryRun(p, "tools/model_patch.output", salt);
+      if (bool(params, "dry_run")) {
+        const preview = this.dryRun(p, "tools/model_patch.output", salt);
+        // The check as it would be: here, as it is, with what the delta says is new.
+        if (bool(params, "solids")) {
+          preview.solids = clone(p.snap.check?.solids ?? { state: "unavailable" });
+          preview.diagnostics = clone([...(p.snap.check?.diagnostics ?? []), ...preview.delta.new_diagnostics]);
+        }
+        return preview;
+      }
       const out = this.commit(p, { title: label, origin: "ui", thread: "ui", tool: "model_patch", toolCall: null, salt });
       after(() => this.resourcesUpdated(p.info.projectId, COMMIT_URIS));
       return out;
@@ -729,7 +737,7 @@ export class MockRpc {
 
     "component.faces": (_c, params): ComponentFacesOut => {
       this.project(str(params, "projectId")!);
-      return { component: str(params, "component")!, faces: [], note: "there is no mesh to pick on: this is a mock" };
+      return { component: str(params, "component")!, faces: [], measured: [], note: "there is no mesh to pick on: this is a mock" };
     },
 
     // The fore end of a tube, across it.

@@ -93,6 +93,35 @@ fn a_file_is_drawn_into_a_sketch_in_one_step() {
     assert_eq!(all.iter().filter(|e| e["construction"] == true).count(), 6);
 }
 
+/// Ends that meet are one point, so an arc whose ends do is a whole circle, or
+/// nothing anybody sees.
+#[test]
+fn a_curve_that_ends_where_it_starts_is_told_by_its_length() {
+    let (d, _, mut s) = project("bring-round", &[]);
+    let all = "0 SECTION 2 ENTITIES 0 CIRCLE 10 0 20 0 40 5 0 ARC 10 0 20 0 40 9 50 0 51 359.9999 0 ARC 10 30 20 0 40 9 50 0 51 0.001 0 LINE 10 50 20 0 11 50.0001 21 0 0 CIRCLE 10 60 20 0 40 0.0001 0 CIRCLE 10 0 20 0 40 5 0 ENDSEC 0 EOF";
+    put(&d, "panel.dxf", &all.replace(' ', "\n"));
+    done(&mut s, "plate", blank());
+    let out = done(&mut s, "plate", import(json!({ "unit": "mm" })));
+    let notes = &out.sketches[0].notes;
+    assert!(notes[0].starts_with("2 curves of panel.dxf"), "{notes:?}");
+    assert_eq!(
+        notes[1..],
+        [
+            "1 that lay on another left out",
+            "3 too small to draw left out"
+        ]
+    );
+    let sketch = Value::Object(get(&mut s, "plate").features[0].fields.clone());
+    let all = sketch["entities"].as_array().unwrap();
+    let radii: Vec<&Value> = (all.iter())
+        .filter(|e| e["type"] == "circle")
+        .map(|e| &e["radius"])
+        .collect();
+    assert_eq!(radii, [&json!(5), &json!(9)]);
+    // No point is left of what was not drawn.
+    assert_eq!(all.len(), 3, "{all:?}");
+}
+
 #[test]
 fn what_cannot_be_brought_in_is_refused_with_the_reason() {
     let (d, _, mut s) = project("bring-not", &[]);

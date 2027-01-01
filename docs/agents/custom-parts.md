@@ -27,7 +27,7 @@ Lecturn part_edit is rw_part_edit.
    Either all of it is written or nothing.
 4. **Look.** Read the reply: `summary` first, then the bodies before and
    after, and the picture that comes with it: the part cut open where the edit
-   changed it, what changed in orange. part_names shows what faces and edges
+   changed it, what changed in teal. part_names shows what faces and edges
    there are and where. part_render draws the part larger, whole or from another
    side; `visual.section` and `visual.camera` of the reply give it the same cut.
 5. **Check.** part_measure for the sizes that matter to the person: a wall, a
@@ -501,8 +501,11 @@ put right or report what you find:
   (`clearance`) and what that is to (`wall`): the tube it is in, or a coupler, a
   shoulder, a ring or another custom part that is around it there. Quote both:
   "10 mm to the payload coupler". `tube_clearance` is the room in the tube alone.
-  `RW-E159` says a part does not go in its tube and by how much. A `clearance`
-  below zero to anything else in the tube is an overlap, listed as one. For a rod
+  `RW-E159` says a part does not go in its tube and by how much. A part that is
+  out through the wall is that too, unless it is mounted on an outer wall. A
+  `clearance` below zero to anything else in the tube is an overlap, listed as
+  one: by how much too wide the part is for the hole it is in, or how deep it is
+  in something without one. For a rod
   in a hole of a part it is mounted on, compare the two yourself with
   part_measure. Inside a nosecone or a transition, where the wall tapers, no room
   is given; an overlap there is still found.
@@ -514,6 +517,10 @@ put right or report what you find:
   each end, what lies in front of it within 5 mm and how far away it is. A hole
   whose feature has `keep_clear = true` is looked at every time, and a covered
   one is a warning (`RW-W155`).
+
+A placed part with a feature that does not build is an error (`RW-E160`): the
+part is without it, and looks finished. Mend, suppress or delete the feature;
+until then no export writes the part.
 
 It also says when a wall is thinner than the project prints (`RW-W156`) or a part
 is larger than the printer's bed (`RW-W157`). What it could not work out is a
@@ -531,7 +538,9 @@ Say which of the three you looked at. If one could not be checked, say that
 too.
 
 To print a part, export_file with `"placement": "print"` lays an `stl` or `3mf`
-of it on the bed, the side down that is down in the drawing.
+of it on the bed, the side down that is down in the drawing. The file has the
+values of the document: for a component that gives the part values of its own
+(`params`), name it in `components` beside `part`.
 
 To give all of it to somebody who works in another CAD program, export it as one
 STEP file: export_file with `{"format": "step", "assembly": true, "path":

@@ -44,6 +44,7 @@ an export, and `rw check` never reports them.
 | `RW-E043` | `expr-dimension` | error | An expression mixes dimensions or has the wrong dimension for its field. |
 | `RW-E044` | `expr-not-numeric` | error | An expression refers to a value that is not a number or quantity. |
 | `RW-E045` | `expr-domain` | error | An expression divides by zero or leaves the domain of a function. |
+| `RW-E046` | `expr-chain-too-long` | error | Expressions read one another in a chain too long to follow. |
 | `RW-E050` | `attach-missing` | error | A component other than the first body component has no `attach`. |
 | `RW-E051` | `attach-unknown-target` | error | `attach.to` names a component that does not exist. |
 | `RW-E052` | `attach-unknown-anchor` | error | `attach.to` names an anchor the target component does not have. |
@@ -88,6 +89,7 @@ an export, and `rw check` never reports them.
 | `RW-E157` | `protrusion` | error | An internal component sticks out of its parent tube. |
 | `RW-E158` | `solid-interference` | error | A custom part shares space with another solid: more than the `interference` of the project's `[cad]` table (0.01 mm^3 unless set). Faces that touch are no interference. |
 | `RW-E159` | `part-bore-fit` | error | A custom part does not fit in the tube it is in: it reaches beyond the wall of the bore, or out of an end where the rocket ends. |
+| `RW-E160` | `part-feature-failed` | error | A feature of a custom part does not build, or refers to something that is no longer there, so the part is without it. Such a part is not exported. |
 | `RW-E200` | `feed-graph-invalid` | error | A liquid engine's feed graph is inconsistent: an edge names an unknown node, a tank node names a component that is not a `tank`, the graph has no single `engine` node, or a tank has no open path to the engine. |
 | `RW-E201` | `engine-input-invalid` | error | A liquid engine input is out of range (a pressure, thrust, ratio, or volume that must be positive is not; a fraction outside 0..1; a tank fill larger than the tank; a node `volume` that disagrees with its tank geometry). |
 | `RW-E220` | `injector-pressure-drop` | error | The injector pressure drop lies outside 15-25% of chamber pressure (SP-125 p 137): lower risks chugging, higher wastes feed pressure. |
@@ -111,7 +113,7 @@ an export, and `rw check` never reports them.
 | `RW-W103` | `motor-substituted` | warning | An imported motor had no curve offline, so the nearest built-in generic curve by impulse class and diameter stands in for it. Accept it with `accept_substitution = true` on the configuration's motor. |
 | `RW-W150` | `fin-tab-short` | warning | A fin tab is shallower than the body wall, so it does not reach through it. |
 | `RW-W151` | `part-not-built` | warning | A placed custom part is not built for what the project says now, so its size, its material mass and its centre of mass are missing. |
-| `RW-W152` | `part-drag` | warning | A custom part is placed on the outside of the airframe, and its drag is not modelled. |
+| `RW-W152` | `part-drag` | warning | A custom part is on the outside of the airframe, placed there or moved out through the wall, and its drag is not modelled. |
 | `RW-W153` | `part-mount-pending` | warning | What a custom part is mounted on is not worked out for what the project says now, so the part is where `attach` alone puts it. |
 | `RW-W154` | `part-clearance` | warning | A custom part is closer to a wall around it, that of its tube or of something in the tube, than the `clearance` of the project's `[cad]` table. Off until a project sets one. |
 | `RW-W155` | `opening-covered` | warning | Something is within 5 mm of the mouth of a hole that its custom part marks `keep_clear`. |
@@ -129,3 +131,4 @@ an export, and `rw check` never reports them.
 | `RW-W304` | `export-sealed-cavity` | warning | An exported part encloses a sealed cavity, which a printer fills with support or trapped material. |
 | `RW-W305` | `export-step-volume-mismatch` | warning | A STEP solid's volume differs from the mesh of the same part by more than the tolerance allows. |
 | `RW-W306` | `export-bed-row` | warning | The solids of one 3MF file in print placement are laid out in one row along X that is longer than the printer bed (`bed`, 256 x 256 x 256 mm unless set). |
+| `RW-W307` | `export-own-values` | warning | A component of the rocket gives the exported custom part values of its own, and the file has those of the part's document. |

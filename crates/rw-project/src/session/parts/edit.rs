@@ -55,7 +55,7 @@ impl Session {
         let doc = if creates {
             None
         } else {
-            Some(self.document(id)?.clone())
+            Some(self.document_to_edit(id)?.clone())
         };
         self.at_revision(i)?;
         if i.ops.is_empty() {
@@ -129,13 +129,25 @@ impl Session {
                 }),
                 ..CommitOptions::default()
             };
+            let met = self.conflicts.len();
             out.mutation =
                 self.commit_with(next, writes, ctx, Some("part_edit"), title, options)?;
-            out.applied = !i.dry_run;
             out.revision = self.part_revision(id);
+            if self.met_another(met, id) {
+                out.summary = not_kept(id);
+                return Ok(out);
+            }
+            out.applied = !i.dry_run;
         }
         out.summary = summary(&out, was.as_ref(), &now);
         Ok(out)
+    }
+
+    /// Whether the part's file was left as another program saved it, by a
+    /// commit that began when there were `met` conflicts.
+    fn met_another(&self, met: usize, id: &str) -> bool {
+        let path = path_of(id);
+        self.conflicts.iter().skip(met).any(|c| c.path == path)
     }
 
     /// Refuses an edit of a part that is not the one the caller read.
@@ -232,8 +244,13 @@ impl Session {
         let writes = changes.into_iter().map(|c| (c.path, c.text)).collect();
         let title = ctx.label.clone().or_else(|| i.label.clone());
         let title = title.unwrap_or_else(|| format!("Delete the part {}", doc.name));
+        let met = self.conflicts.len();
         let done = self.commit(next, writes, i.dry_run, ctx, Some("part_edit"), title)?;
         let mut out = self.answer(i, done);
+        if self.met_another(met, id) {
+            out.summary = not_kept(id);
+            return Ok(out);
+        }
         out.applied = !i.dry_run;
         out.revision = self.part_revision(id);
         out.features = (doc.features.iter())
@@ -323,8 +340,17 @@ impl Session {
             delta: self.checker.delta(&self.report, &self.report, None),
             warnings: Vec::new(),
             solids: None,
+            diagnostics: None,
         }
     }
+}
+
+/// What an edit says whose file another program saved in the same moment.
+fn not_kept(id: &str) -> String {
+    format!(
+        "{} was saved by another program while this was written, and is left as that program wrote it. Read the part again (part_get) and send the edit once more.",
+        path_of(id)
+    )
 }
 
 /// A part's document and what is known of it, by the ids of its features.

@@ -412,6 +412,8 @@ fn the_room_of_a_part_is_to_the_nearest_wall_along_it() {
             &*turned(&[[0.0, 30.0, 5.0, 0.0], [70.0, 100.0, 5.0, 0.0]]),
         ),
         ("parts/collar.part.toml", &*turned(&[[0.0, 8.0, 14.0, 7.0]])),
+        ("parts/tight.part.toml", &*turned(&[[0.0, 20.0, 9.0, 4.9]])),
+        ("parts/plate.part.toml", &*turned(&[[0.0, 8.0, 14.0, 2.0]])),
     ];
     let Some((_d, mut s)) = with_kernel("rk-room", "simple", &parts) else {
         return;
@@ -437,7 +439,9 @@ fn the_room_of_a_part_is_to_the_nearest_wall_along_it() {
     let gone = |id: &str| json!({ "op": "remove", "path": format!("/c/{id}") });
     // The bore of the body is 28.2 mm: a rod of 10 mm has 9.1 mm.
     let mut look = |ops: Vec<serde_json::Value>, id: &str| {
-        patch(&mut s, json!(ops));
+        if !ops.is_empty() {
+            patch(&mut s, json!(ops));
+        }
         let r = check(&mut s, DesignCheckIn::default());
         let codes: Vec<String> = found(&r).iter().map(|(c, _)| (*c).to_owned()).collect();
         let fits = r.solids.unwrap().fits;
@@ -495,6 +499,20 @@ fn the_room_of_a_part_is_to_the_nearest_wall_along_it() {
         place("collar", "collar", "100 mm"),
     ];
     assert_eq!(look(collar, "rod"), is(2.0, "collar", 9.1, &[]));
+
+    // A hole that is too narrow for the rod: by what there is to take off, told
+    // of both, and not by how thick the rod is.
+    let tight = vec![gone("collar"), place("tight", "tight", "100 mm")];
+    assert_eq!(look(tight, "rod"), is(-0.1, "tight", 9.1, &["RW-E158"]));
+    assert_eq!(look(vec![], "tight"), is(-0.1, "rod", 5.1, &["RW-E158"]));
+    // Two plates that share 3 mm of their length, each with a small hole.
+    let plates = vec![
+        gone("rod"),
+        gone("tight"),
+        place("plate", "plate", "100 mm"),
+        place("other", "plate", "105 mm"),
+    ];
+    assert_eq!(look(plates, "plate"), is(-3.0, "other", 0.1, &["RW-E158"]));
 }
 
 /// An edit of the tube builds the carrier and the strips anew and checks them,
@@ -573,10 +591,19 @@ fn a_flat_part_is_drawn_as_its_sketch_is() {
         json!({ "format": "svg", "part": "light_strip", "dry_run": true }),
     );
     let e = e.unwrap_err();
-    println!("{}", e.message);
-    assert!(
-        e.message.starts_with("`light_strip` has no flat outline"),
-        "{e:?}"
+    assert_eq!(
+        e.message,
+        "DXF and SVG need a flat part: Light strip is not flat, because it has flat faces at 4 \
+         heights instead of two"
+    );
+    let e = exported(
+        &mut s,
+        json!({ "format": "dxf", "part": "carrier", "dry_run": true }),
+    );
+    assert_eq!(
+        e.unwrap_err().message,
+        "DXF and SVG need a flat part: Light carrier is not flat, because a round face of Bore is \
+         not square to its flat sides"
     );
     let back = rw_part::worker::Plate {
         thickness: 0.3,

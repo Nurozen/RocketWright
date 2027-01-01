@@ -521,6 +521,19 @@ fn keep_copy(
     Err(JournalError::File(path.to_string(), e))
 }
 
+/// Copies what `path` holds now to [`CONFLICTS`], and says where the copy is.
+/// `None`: there is no text.
+pub(crate) fn keep_found(
+    root: &Path,
+    path: &str,
+    now: &str,
+) -> Result<Option<String>, JournalError> {
+    match at(path, look(&root.join(path)))? {
+        Found::File(b) => Ok(keep_copy(root, path, &b, now)?.copy),
+        Found::Nothing | Found::Folder => Ok(None),
+    }
+}
+
 // ---- recovery -------------------------------------------------------------------
 
 /// Finishes the commit a journal on disk describes, with the step it would

@@ -2,6 +2,8 @@
 //! the triangles each one is.
 
 use rw_api::{ComponentFace, ComponentFacesIn, ComponentFacesOut};
+use rw_model::parts::PartLock;
+use rw_model::{EvalShape, EvaluatedModel, MountStatus, PatchOp};
 use rw_part::mesh::MeshFile;
 
 use super::mounts::night;
@@ -116,6 +118,50 @@ fn the_faces_of_a_tube_are_told_with_the_triangles_of_each() {
     assert_eq!(asked(&cad), 1);
     assert_eq!(named(&longer, "aft").at_mm, Some([600.0, 20.35, 0.0]));
     assert_ne!(longer.mesh, out.mesh);
+}
+
+/// What a preview is given of a face is what the lock has once a part is
+/// mounted there, and puts the part where the written one goes.
+#[test]
+fn a_measured_face_takes_a_part_before_it_is_written() {
+    let (_d, _cad, mut s) = night("fc-lent");
+    let out = faces_of(&mut s, "payload_tube").unwrap();
+    let framed = out.faces.iter().filter(|f| f.frame.is_some()).count();
+    assert!(framed > 0 && out.measured.len() == framed, "{out:?}");
+    assert!(s.store.lock().faces.is_empty());
+
+    let ops = json!([{ "op": "replace", "path": "/c/strip/mount",
+        "value": { "on": { "component": "payload_tube", "face": "bore" }, "turn": "10 deg" } }]);
+    let ops: Vec<PatchOp> = serde_json::from_value(ops).unwrap();
+    let (next, _) = s.store.preview(&ops).unwrap();
+    let sources = s.library.eval_sources(next.sources());
+    let eval = |lock: &PartLock| {
+        rw_model::eval::eval_with_parts(&sources, lock, &rw_model::EvalOptions::default())
+    };
+    let strip = |m: &EvaluatedModel| {
+        let c = m.components.iter().find(|c| c.id == "strip").unwrap();
+        let EvalShape::Part(p) = &c.shape else {
+            panic!("{c:?}");
+        };
+        (p.mount.clone().unwrap(), c.x_fore)
+    };
+    let mut lock = s.store.lock().clone();
+    assert_eq!(strip(&eval(&lock)).0.status, MountStatus::Pending);
+    lock.lend_faces(out.measured.clone());
+    let lent = strip(&eval(&lock));
+    assert_eq!(lent.0.status, MountStatus::Current);
+
+    let cmd = Command::ModelPatch(ModelPatchIn {
+        ops,
+        dry_run: false,
+        solids: false,
+        label: None,
+    });
+    patched(s.execute(&cmd, &ctx())).unwrap();
+    s.fill_parts().unwrap();
+    assert_eq!(strip(&s.model), lent);
+    let bore = out.measured.iter().find(|r| r.face == "bore").unwrap();
+    assert_eq!(s.store.lock().faces, std::slice::from_ref(bore));
 }
 
 #[test]

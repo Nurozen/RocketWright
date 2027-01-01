@@ -27,7 +27,7 @@ use rw_solid::produce::exportable;
 use super::ask::GaveUp;
 use super::settle::request;
 use super::solids::{apply, boxed, typed};
-use super::{Session, bad_answer, err, shapes, with_hint};
+use super::{Session, bad_answer, err, refuse_failed, shapes, with_hint};
 use crate::export_parts::{self, Computed, FileBytes, six};
 use crate::layout::sha256_hex;
 use crate::session::interop_cmd::export_path;
@@ -127,18 +127,23 @@ impl Session {
         Ok(out)
     }
 
-    /// Has the custom parts of `ids` built that are not. True when the project
-    /// has a row more for it.
+    /// Has the custom parts of `ids` built that are not, and refuses one that is
+    /// without a feature of its document. True when the project has a row more
+    /// for it.
     fn build_placed(&mut self, model: &EvaluatedModel, ids: &[String]) -> Result<bool, ApiError> {
-        let waiting: Vec<PartUse> = (super::placed(model))
-            .filter(|(id, p)| p.solid.is_none() && ids.iter().any(|i| i == id))
-            .map(|(_, p)| used_by(p))
-            .collect();
+        let mut uses: BTreeMap<String, (PartUse, bool)> = BTreeMap::new();
+        for (_, p) in super::placed(model).filter(|(id, _)| ids.iter().any(|i| i == id)) {
+            let used = used_by(p);
+            uses.insert(used.id(), (used, p.solid.is_none()));
+        }
         let mut filed = false;
-        for used in waiting {
+        for (id, (used, waits)) in uses {
             let doc = self.document(&used.document)?.clone();
-            self.look_at(&used, &doc, GaveUp::IsAnError, false)?;
-            filed |= self.file_built(&used.id());
+            let looked = self.look_at(&used, &doc, GaveUp::IsAnError, false)?;
+            if let Some(built) = &looked.built {
+                refuse_failed(&used.document, &doc, built)?;
+            }
+            filed |= waits && self.file_built(&id);
         }
         Ok(filed)
     }

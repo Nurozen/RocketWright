@@ -11,16 +11,19 @@
 //! takes too long takes no other with it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Duration;
 
 use rw_api::{ApiError, ApiErrorCode, Origin};
 use rw_check::{
     CheckReport, SolidCover, SolidLimits, SolidMeeting, SolidMeets, SolidOpening, SolidOpeningEnd,
-    SolidRef, SolidWall, SolidsReport, SolidsState, solid_diags,
+    SolidRef, SolidWall, SolidsReport, SolidsState, failed_features, solid_diags,
 };
 use rw_geom::{ComponentGeometry, Geometry};
 use rw_model::anchors::inner_radius;
 use rw_model::diag::Diagnostic;
 use rw_model::parts::{PartUse, Rocket};
+use rw_model::source::parse_source_with_warnings;
 use rw_model::{
     CadSettings, EvalComponent, EvalShape, EvaluatedModel, MountStatus, PartStatus, PlacedPart,
     SourceDoc, SourceSet,
@@ -28,8 +31,8 @@ use rw_model::{
 use rw_part::document::{FeatureKind, FieldValue, PartDoc, RefKind};
 use rw_part::looks::faces_of;
 use rw_part::worker::{
-    BuildPart, Call, CheckSolids, ComponentShape, Meets, Motion, Named, Output, PlacedSolid, STAY,
-    SolidAnswer, SolidAsk, SolidScene, SolidSource,
+    BuildPart, Call, CheckSolids, ComponentShape, Meets, Motion, Named, Output, PartBuilt,
+    PlacedSolid, STAY, SolidAnswer, SolidAsk, SolidScene, SolidSource,
 };
 use rw_solid::tree::compose;
 use rw_units::{Qty, UnitDim};
@@ -39,6 +42,7 @@ use super::shapes::{self, Taken};
 use super::{BuildTicket, Missing, Session, Task, err, room, with_hint};
 use crate::cad::{CadError, CadRole};
 use crate::export_parts::six;
+use crate::layout::MANIFEST;
 use crate::store::TomlStore;
 
 /// How far from the mouth of an opening something covers it, in mm (R9.1).
@@ -55,7 +59,7 @@ pub(super) enum Question {
 }
 
 impl Question {
-    fn name(&self) -> &str {
+    pub(super) fn name(&self) -> &str {
         match self {
             Question::Build(b) => &b.key,
             Question::Check(key, _) => key,
@@ -99,31 +103,49 @@ pub(in crate::session) struct Looked {
     pub report: SolidsReport,
     pub diagnostics: Vec<Diagnostic>,
     pub(super) missing: Vec<Question>,
+    /// The name of everything asked, answered or not.
+    asked: BTreeSet<String>,
     /// Of the openings asked about, those the part has no round hole for.
     pub unknown: Vec<String>,
 }
 
+/// The longest `timeout` there is: a day.
+const LONGEST: Duration = Duration::from_secs(24 * 3600);
+
 /// The settings of the project's manifest, and what cannot be read in them.
 struct Settings {
     limits: SolidLimits,
-    timeout: Option<f64>,
+    timeout: Option<Duration>,
     memory_mb: Option<u32>,
     wrong: Vec<Diagnostic>,
 }
 
+/// What cannot be read in the `[cad]` table of `doc`, if that is the manifest.
+pub(in crate::session) fn wrong_settings(path: &str, doc: &SourceDoc) -> Vec<Diagnostic> {
+    match doc {
+        SourceDoc::Project(m) => (m.cad.as_ref())
+            .map(|cad| settings_in(path, cad).wrong)
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
 fn settings(sources: &SourceSet) -> Settings {
+    let manifest = sources.docs.iter().find_map(|(path, d)| match d {
+        SourceDoc::Project(m) => Some((path, m.cad.as_ref()?)),
+        _ => None,
+    });
+    let none = CadSettings::default();
+    let (path, cad) = manifest.map_or(("", &none), |(path, cad)| (path.as_str(), cad));
+    settings_in(path, cad)
+}
+
+fn settings_in(path: &str, cad: &CadSettings) -> Settings {
     let mut out = Settings {
         limits: SolidLimits::default(),
         timeout: None,
         memory_mb: None,
         wrong: Vec::new(),
-    };
-    let manifest = sources.docs.iter().find_map(|(path, d)| match d {
-        SourceDoc::Project(m) => Some((path, m.cad.as_ref()?)),
-        _ => None,
-    });
-    let Some((path, cad)) = manifest else {
-        return out;
     };
     let CadSettings {
         clearance,
@@ -144,7 +166,7 @@ fn settings(sources: &SourceSet) -> Settings {
                 format!("`{name}` of [cad]: {message}"),
             )
             .with_hint("write a quantity with its unit, like \"0.2 mm\"");
-            d.file = Some(path.clone());
+            d.file = Some(path.to_owned());
             wrong.push(d);
         }
     };
@@ -159,8 +181,17 @@ fn settings(sources: &SourceSet) -> Settings {
         set("bed", si(&Some(side.clone())), &mut out.limits.bed[i]);
     }
     let mut seconds = 0.0;
-    set("timeout", si(timeout), &mut seconds);
-    out.timeout = (seconds > 0.0).then_some(seconds);
+    let time = match si(timeout) {
+        Ok(Some(s)) if s > LONGEST.as_secs_f64() => Err((
+            rw_model::diag::E_UNIT_SYNTAX,
+            "it is longer than a day, which is the most a build may take".to_owned(),
+        )),
+        time => time,
+    };
+    set("timeout", time, &mut seconds);
+    out.timeout = (seconds > 0.0)
+        .then(|| Duration::try_from_secs_f64(seconds).ok())
+        .flatten();
     out.memory_mb = *memory_mb;
     out.wrong = wrong;
     out
@@ -229,6 +260,8 @@ impl Body<'_> {
 /// A part at the values of one row, as it is sent.
 struct Used<'m> {
     first: &'m EvalComponent,
+    /// The first component of it that states no mass.
+    printed: Option<&'m EvalComponent>,
     placed: &'m PlacedPart,
     request: BuildPart,
     doc: &'m PartDoc,
@@ -242,6 +275,8 @@ pub(super) struct Table<'a> {
     /// The model from the station of each part asked about, by its bits.
     from: BTreeMap<u64, EvaluatedModel>,
     missing: BTreeMap<String, Question>,
+    /// The name of everything asked, answered or not.
+    asked: BTreeSet<String>,
     unknown: BTreeSet<String>,
 }
 
@@ -321,6 +356,7 @@ impl Table<'_> {
             asks: vec![ask],
         };
         let key = asked(&call, self.kernel.pin);
+        self.asked.insert(key.clone());
         if let Some(why) = self.kernel.cache.fault(&key) {
             return Some(SolidAnswer::NotChecked(why));
         }
@@ -339,12 +375,12 @@ impl Table<'_> {
         }
     }
 
-    /// The faces of a part, by name; `None` while its build is not at hand.
-    pub fn faces(&mut self, of: usize) -> Option<Result<Vec<Named>, String>> {
+    /// What the kernel made of a part; `None` while that is not at hand.
+    fn built(&mut self, of: usize) -> Option<Result<Arc<PartBuilt>, String>> {
         let request = &self.uses[of].request;
+        self.asked.insert(request.key.clone());
         if let Some(b) = self.kernel.cache.get(&request.key) {
-            let faces = b.named.iter().filter(|n| n.kind == RefKind::Face);
-            return Some(Ok(faces.cloned().collect()));
+            return Some(Ok(b));
         }
         if let Some(why) = self.kernel.cache.fault(&request.key) {
             return Some(Err(why));
@@ -352,6 +388,27 @@ impl Table<'_> {
         let q = Question::Build(Box::new(request.clone()));
         self.missing.insert(request.key.clone(), q);
         None
+    }
+
+    /// The faces of a part, by name; `None` while its build is not at hand.
+    pub fn faces(&mut self, of: usize) -> Option<Result<Vec<Named>, String>> {
+        let built = self.built(of)?;
+        Some(built.map(|b| {
+            let faces = b.named.iter().filter(|n| n.kind == RefKind::Face);
+            faces.cloned().collect()
+        }))
+    }
+
+    /// That a part comes out without some of its features. A row does not say
+    /// so, and neither would a check that only looks at what is there.
+    fn failed(&mut self, of: usize) -> Option<Diagnostic> {
+        // One the kernel gave up on is in what it could not check.
+        let built = self.built(of)?.ok()?;
+        let Used {
+            first, placed, doc, ..
+        } = self.uses[of];
+        let failed = super::failed(Some(doc), &built);
+        (!failed.is_empty()).then(|| failed_features(Some(&first.id), &placed.document, &failed))
     }
 }
 
@@ -456,6 +513,7 @@ fn look(
         uses: Vec::new(),
         from: BTreeMap::new(),
         missing: BTreeMap::new(),
+        asked: BTreeSet::new(),
         unknown: BTreeSet::new(),
     };
     let mut parts: Vec<Body<'_>> = Vec::new();
@@ -490,6 +548,7 @@ fn look(
                 };
                 table.uses.push(Used {
                     first: c,
+                    printed: None,
                     placed: p,
                     request,
                     doc,
@@ -497,6 +556,9 @@ fn look(
                 table.uses.len() - 1
             }
         };
+        if p.mass.is_none() {
+            table.uses[i].printed.get_or_insert(c);
+        }
         let pose = p.pose(c.x_fore);
         for (n, copy) in g.instances.iter().enumerate() {
             let at = super::rocket::at(&pose, copy);
@@ -523,9 +585,12 @@ fn look(
         for b in rest.filter(|b| a.near(b, 0.0)) {
             out.meetings.extend(table.meeting(a, b, limits));
         }
-        if let Some(tube) = room::tube_of(model, a.c)
-            && let Some(g) = of(&tube.id)
-        {
+        let tubes = room::tubes_of(model, a.c);
+        let tubes = tubes.into_iter().filter_map(|t| Some((t, of(&t.id)?)));
+        let tubes: Vec<_> = tubes.collect();
+        // Outside all of them it is told against the one that holds the others.
+        let around = tubes.iter().find(|(t, g)| room::in_bore(a, t, g));
+        if let Some((tube, g)) = around.or(tubes.last()).copied() {
             let met = &out.meetings;
             let fit = table.fit(a, (tube, g), &parts, &others, of, met);
             out.fits.extend(fit);
@@ -538,8 +603,10 @@ fn look(
             .collect();
         out.openings.extend(table.openings(a, &near, openings));
     }
+    let mut failed = Vec::new();
     for i in 0..table.uses.len() {
         out.walls.extend(table.wall(i));
+        failed.extend(table.failed(i));
     }
     let missing: Vec<Question> = table.missing.into_values().collect();
     out.state = match (missing.is_empty(), kernel.cache.is_worker_gone()) {
@@ -547,10 +614,12 @@ fn look(
         (false, true) => SolidsState::Unavailable,
         (false, false) => SolidsState::Pending,
     };
+    failed.extend(solid_diags(&out, limits));
     Looked {
-        diagnostics: solid_diags(&out, limits),
+        diagnostics: failed,
         report: out,
         missing,
+        asked: table.asked,
         unknown: table.unknown.into_iter().collect(),
     }
 }
@@ -710,15 +779,16 @@ impl Table<'_> {
     }
 
     /// The thinnest wall of a part that is printed: a stated mass is that of
-    /// something bought.
+    /// something bought, and the same part may be that in one place and printed
+    /// in another.
     fn wall(&mut self, of: usize) -> Option<SolidWall> {
-        let Used { first, placed, .. } = self.uses[of];
+        let Used {
+            printed, placed, ..
+        } = self.uses[of];
+        let component = printed?.id.clone();
         let solid = placed.solid.as_ref()?;
-        if placed.mass.is_some() {
-            return None;
-        }
         let mut out = SolidWall {
-            component: first.id.clone(),
+            component,
             thickness: None,
             faces: None,
             size: [0, 1, 2].map(|k| metres((solid.max[k] - solid.min[k]) * 1000.0)),
@@ -770,8 +840,25 @@ impl Session {
         let s = settings(store.sources());
         let rocket = Rocket::new(self.library.eval_sources(store.sources()), model);
         let mut looked = look(store, &rocket, model, &self.at_hand(), &s.limits, openings);
-        looked.diagnostics.extend(s.wrong);
+        (self.parts.cache).keep_for_report(std::mem::take(&mut looked.asked));
         Some(looked)
+    }
+
+    /// What cannot be read in the `[cad]` table of the files `known`. Said of any
+    /// project: a worker is limited by it before there is a part.
+    pub(in crate::session) fn wrong_cad_settings(
+        &self,
+        known: &BTreeMap<String, String>,
+    ) -> Vec<Diagnostic> {
+        if *known == *self.known {
+            return settings(self.store.sources()).wrong;
+        }
+        let Some(text) = known.get(MANIFEST) else {
+            return Vec::new();
+        };
+        parse_source_with_warnings(MANIFEST, text)
+            .map(|(doc, _)| wrong_settings(MANIFEST, &doc))
+            .unwrap_or_default()
     }
 
     /// The printer's bed as the manifest has it, in mm.
@@ -779,13 +866,17 @@ impl Session {
         (settings(self.store.sources()).limits.bed).map(|side| six(side * 1000.0))
     }
 
-    /// Gives the CAD worker what the manifest says it may take.
-    pub(in crate::session) fn limit_worker(&self) {
+    /// Gives the CAD worker what the manifest says it may take. With other limits
+    /// than before, what ran past those is tried again.
+    pub(in crate::session) fn limit_worker(&mut self) {
         let s = settings(self.store.sources());
-        self.cad.limit(
-            s.timeout.map(std::time::Duration::from_secs_f64),
-            s.memory_mb.map(|mb| u64::from(mb) << 20),
-        );
+        let memory = s.memory_mb.map(|mb| u64::from(mb) << 20);
+        self.cad.limit(s.timeout, memory);
+        let now = Some((s.timeout, memory));
+        let before = std::mem::replace(&mut self.parts.limits, now);
+        if before.is_some() && before != now {
+            self.parts.cache.forget_limits();
+        }
     }
 
     /// Fails and leaves a ticket when a command that may wait does without an
@@ -914,7 +1005,8 @@ pub(in crate::session) fn comparable(
     after: &CheckReport,
 ) -> Option<(CheckReport, CheckReport)> {
     use rw_check::diag as codes;
-    const OF_SOLIDS: [&str; 7] = [
+    const OF_SOLIDS: [&str; 8] = [
+        codes::E_PART_FEATURE,
         codes::E_SOLIDS_OVERLAP,
         codes::E_PART_BORE_FIT,
         codes::W_PART_CLEARANCE,

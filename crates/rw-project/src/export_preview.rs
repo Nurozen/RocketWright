@@ -88,6 +88,19 @@ pub(crate) fn internal(message: &str) -> ApiError {
     err(ApiErrorCode::Internal, message.to_string())
 }
 
+/// A preview is of parts on the printer's bed. The assembly is where the rocket
+/// has it, which the page draws already.
+pub(crate) fn refuse_assembly(i: &ExportFileIn) -> Result<(), ApiError> {
+    if !i.assembly {
+        return Ok(());
+    }
+    Err(err(
+        ApiErrorCode::InvalidInput,
+        "`assembly` has no preview: it is the rocket as it is drawn; export it, or preview \
+         its parts without `assembly`",
+    ))
+}
+
 impl Session {
     /// The preview of a part export: the solids a dry run of `i` reports,
     /// meshed, or the outline of a flat format as SVG. Writes nothing and
@@ -107,6 +120,7 @@ impl Session {
         i: &ExportFileIn,
         max_bytes: usize,
     ) -> Result<ExportPreview, ApiError> {
+        refuse_assembly(i)?;
         if !i.format.holds_parts() {
             return Err(err(
                 ApiErrorCode::InvalidInput,

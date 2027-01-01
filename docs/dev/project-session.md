@@ -102,12 +102,21 @@ file is a single rename and does not use any of this. Order:
   itself is **left as it is**. The step records the committed text, and the
   next look at the disk (`catch_up`, the watcher, or the next open) records
   the outside text as an external edit after it. "Expected" is the text the
-  session knows, so an edit it has not seen yet counts as outside text; a
-  file it knows does not parse counts as it is, so a restore can repair it.
+  session knows, so an edit it has not seen yet counts as outside text.
   A target deleted from outside is written again: there is no text to lose.
 - `Session::take_conflicts` returns the copies made by commits and by the
-  open since the last call; each is also a line on stderr. No tool output
-  carries them yet.
+  open since the last call; each is also a line on stderr and one of the
+  commit's `warnings`. A `part_edit` whose own file was left that way answers
+  `applied: false`.
+- **A file the session has seen and not taken in is not written**
+  (`refuse_unread`, for every commit). One that does not parse is refused as
+  `invalid_input`. While one does not parse, `sync` holds back every other
+  changed file too (`held_back`), because half of a checkout is no project; an
+  edit of one of those is a `conflict` until the broken file is mended. Two
+  things may still replace a broken file: a restore, which is how one is
+  repaired, and a commit that writes the part lock, which is made and not typed.
+  Both first copy what was there to `.rw/conflicts/`, since no step has it, and
+  say so in `warnings`.
 - An error after the commit point answers `outcome: "unknown"` and keeps the
   journal; the session finishes it before its next read of the disk or
   commit. Before that point an error leaves nothing behind.
@@ -195,8 +204,10 @@ wakes on every session event, builds pending parts and then measures pending
 faces one by one without the lock,
 and commits each as a step of kind `fill`, if the part still has the key it was
 built for. It writes nothing while a source file does not parse. A build that
-ended in a fault is not tried again until the part's key changes
-(`Session::part_states` says `Failed`); a missing worker is asked for again at
+ended in a fault is not tried again on its own until the part's key changes
+(`Session::part_states` says `Failed`), or until `[cad]` sets another limit than
+the one it ran past. Whoever asks for a build gets one more try
+(`Session::build_again`); a missing worker is asked for again at
 the next event. `Session::fill_parts` does one round in place.
 
 With nothing pending, `PartFiller` has the parts drawn whose rows are there and
@@ -223,11 +234,18 @@ that is being made (`making`), so that none is built twice.
 - `.rw/parts/<build key>.json` keeps every answer of the kernel (`cad/cache.rs`):
   the newest 1000, never needed, only faster. What it said of a component or of
   solids together is kept there too (`PartCache::tell`), under a hash of the
-  question. `.rw/cache/parts/<hash>.rwmesh`
+  question. Beside those 1000 stays what is in use, on disk and in memory: what a
+  running command or the filler has looked for (`PartCache::keep_all`), and what
+  the last look at the rocket's solids was made from. A rocket with many parts
+  needs more answers than the limit, and would otherwise ask for them in turns
+  for ever. A command that misses an answer it was given ends with an error, and
+  the filler notes it as one that cannot be kept. `.rw/cache/parts/<hash>.rwmesh`
   keeps the meshes that came with them (`cad/meshes.rs`), named by the hash of
-  their bytes, up to a size, least recently used out first. A caller that draws
+  their bytes, up to 512 MB and 2000 files, least recently used out first. A caller that draws
   the part asks for lost ones (`want_meshes`); that ticket is `spare`: when it
-  cannot be had the command goes on without the files. No reply holds a
+  cannot be had the command goes on without the files. One whose bytes are not
+  what its name says is removed by whoever looks for it, and so is made again
+  (`MeshStore::has`). No reply holds a
   mesh: it holds the hash. The app server gives the file out at
   `PART_MESH_PATH`, and the page checks the hash before it draws
   (`viewport/kernel-source.ts`).
@@ -300,7 +318,11 @@ that is being made (`making`), so that none is built twice.
   shape, split where it has edges and where a flat runs into a round. A piece
   gets the name of the one face that has its point there and the same area;
   otherwise it has none, and the face says `drawn: false`. The two sides of an
-  airfoil are such faces.
+  airfoil are such faces. `measured` has each face a mount can use as the row the
+  lock gets once a part is mounted there. The in-page core takes the rows beside
+  the sources (`faces` of `applyAndEval`), and so puts a part that is being
+  placed on such a face where the written one goes, to the bit. A row names the
+  solid it was measured on: a draft that changes the component has the part wait.
 - **`component_outlines`** (`outlines.rs`) says what of such a component a sketch
   can project, as curves in the sketch's axes, for the app's Project tool: an
   agent uses the names it knows. All of the component's edges and flat faces go
@@ -330,7 +352,8 @@ that is being made (`making`), so that none is built twice.
   has a session that cannot write and no filler beside it: when it had a part
   built, `Conn::call` opens a writer and runs it again on the cached result. A
   dry-run export does not: it writes nothing.
-- **`part_build`** (CLI only) is one round of the filler in place. Without an
+- **`part_build`** (CLI only) is one round of the filler in place, which also tries
+  once more what ended in a fault. Without an
   open project nothing else brings the rows of a hand edit, or of a component's
   own values.
 - **`set_param`** refuses a new name nothing in the resulting document uses
@@ -404,6 +427,11 @@ The findings are ordinary diagnostics, and the numbers behind them are
   - A wall that tapers (the cavity of a nose cone) is left out, because a cylinder
     does not say how far it is. That would take an ask for the distance of two
     solids, which the worker does not have.
+  - The tube is the nearest one above the part that has the part's middle in its
+    bore: what hangs on a motor tube may be beside it. A part that is in none is
+    measured against the last, unless it, or what it is fixed to, was put on an
+    outer wall (`meant_outside`). `RW-W152` is the static check's and goes by
+    where the part is, not by `attach`.
   - `RW-E159` goes by `tube_clearance`. What is in the tube and in the way is
     `RW-E158`, once.
 - **Who asks.** `design_check` always waits for the answers, and so do the edits
@@ -418,10 +446,14 @@ The findings are ordinary diagnostics, and the numbers behind them are
 - **A delta compares like with like.** While either of two reports still waits,
   `comparable` leaves the findings about solids out of the difference, so an
   edit does not seem to have solved what was only not looked at yet.
+- **A part without one of its features** (`RW-E160`) is found in its build, which
+  a row of the lock says nothing of: a check in a fresh clone has the placed
+  parts built for it. `refuse_failed` keeps such a part out of every export and
+  preview.
 - **A worker that is not there** is one warning for the project (`RW-W158`,
   `state: unavailable`). A question that ran into a fault is remembered with its
   reason and is a warning by itself; the session does not ask it again until
-  something about the question changes.
+  something about the question changes, or the limit it ran past does.
 - The page's own evaluator has no kernel, so its check has no such findings.
 - The stand-in's shapes are made up, so what it says of them is made up too. It
   finds nothing unless a document has `double: solids` in its text
@@ -681,15 +713,23 @@ the STEP kernel's statics under the worker thread.
   that shine to one side or all round (`draw3d/night.rs`), and the light given
   off is blurred over the picture. As in the app's `night.ts` no lamp casts a
   shadow and the strengths are set by eye; the two pictures are alike, not equal.
-- A written `part_edit` answers with a picture too (`visual`, not for the app's
-  own edits, which it draws itself): the part cut through a face the step made or
-  changed (`session/parts/step_picture.rs` chooses the plane), 600 by 168 px, in
-  `renders/steps/`. It is drawn after the commit, outside the session's lock, from
-  the meshes the build left; it builds nothing and its failure fails nothing. It
-  costs 70 to 100 ms of processor time on the electronics sled (release speed, a
-  loaded M-series laptop), most of it in the rasterizer.
   The part is built outside the session's lock when its meshes are not at hand.
   With no worker its row's box is drawn, marked, and `notes` says so.
+- A written `part_edit` answers with a picture too (`visual`, not for the app's
+  own edits, which it draws itself): the part cut through a face the step made
+  or changed, in `renders/steps/`. `session/parts/step_picture.rs` chooses the
+  plane (the one through the middle that shows the most, when most of the part
+  is new) and the frame: 640 px wide and 112 to 224 high, twice what the step
+  card shows, as high as the part needs. A part that would stand in a narrow
+  column lies down, and one too thin to see, or what changed in it, is taken
+  from nearer by. It is drawn on the app's dark ground (`ScenePaper::Dark`): the
+  cut in the grey of the viewport's cut rocket with a light outline, what is
+  behind it faint, and what the step made or changed in the accent, lighter. The
+  card shows it on the same ground, `#171c20`, which both files name. It is
+  drawn after the commit, outside the session's lock, from the meshes the build
+  left; it builds nothing and its failure fails nothing. It costs 70 to 100 ms
+  of processor time on the electronics sled (release speed, a loaded M-series
+  laptop), most of it in the rasterizer.
 - Pictures of the rocket with custom parts in it, or cut, or with something
   hidden or clear (`render`), go the same way (`session/parts/rocket.rs`). The
   other components are meshed by `rw-solid` one at a time, so that one that

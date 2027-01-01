@@ -452,7 +452,7 @@ A custom part can also have looks for single faces and bodies
 | `rw export <format> <path> --part <id> [--dry-run]` | write a custom part by itself, where it was drawn or with `--placement print` on the bed, whether it is in the rocket or not: `stl`, `3mf`, `step`, and `dxf` or `svg` when it is flat |
 | `rw export step <path> --assembly [--component <id>]` | one STEP file of the rocket or some of it, custom parts too, each part a named solid where the rocket has it |
 | `rw part list`, `rw part get <id> [--feature <f>] [--outline]` | the custom parts and the state of each; one part's parameters, features and bodies (`--outline`: the short form, with every size that can be changed and its name; `--meshes`: make its mesh files again if they are gone) |
-| `rw part build` | build every part that is `pending` and keep its numbers; exit `1` when one is left without. An edit, a measurement and an open project build by themselves |
+| `rw part build` | build every part that is `pending`, try each that `failed` once more, and keep the numbers; exit `1` when one is left without. An edit, a measurement and an open project build by themselves |
 | `rw part import-body <file.step> [--id <id>] [--replace] [--dry-run]` | take a STEP file of another program into `lib/bodies/<id>.step` as a body for a boolean feature; prints how many solids it has, their volume and box; exit `2` with `RW-E079` when it cannot be used |
 | `rw part help [<topic>...]` | the kinds of feature and the ops; with topics, the fields and an example of each |
 | `rw part edit <id> '<ops JSON>' [--dry-run] [--if-revision <r>] [--expect '<JSON>'] [--allow-errors] [--confirm-delete]` | make or change a custom part, all ops or none (`@file.json` or `-` for stdin); exit `1` and nothing written when it is refused |
@@ -719,6 +719,10 @@ examples to start from. The loop, over MCP or with `rw part ...`:
   `candidates` when a name fits nothing or several things. The CLI exits `1`.
   An edit that would leave a feature in error is refused too, unless
   `allow_errors` is true.
+- **A file somebody is editing by hand is left alone.** While `parts/<id>.part.toml`
+  has a mistake in it the edit is an `invalid_input` error, and while another
+  file of the project has one, a part that was also changed by hand is a
+  `conflict`: mend the file named in the hint first.
 - **`expect`** is what you believe the result is: `bodies`, `volume_mm3`,
   `size_mm`, `features`. When it is not so, the edit is refused and says what
   it is instead. Use it for anything you worked out beforehand.
@@ -1182,6 +1186,11 @@ Quote them; never work out a part's size or volume yourself.
   the side down that is down (-Z) in the drawing, so draw it the way it is to be
   printed or turn it in the slicer. `RW-W301` then says when it is larger than
   the bed, which is `--bed`, or else `bed` of `[cad]` in `rocketwright.toml`.
+  The file has the values of the part's document. Where the rocket gives the
+  part others, `RW-W307` says so, and `--part <id> --component <component>`
+  writes it with those.
+  A part with a feature that does not build is not exported, alone or in an
+  assembly (`RW-E160`).
 - **Selection.** Repeat `--component` for several parts. `--children` adds
   the parts mounted on and inside each one. `--merge` unions the selection
   into one solid, named after the first component (`body-merged`). Fins,
@@ -1406,6 +1415,7 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-E043` | `expr-dimension` | error | An expression mixes dimensions or has the wrong dimension for its field. |
 | `RW-E044` | `expr-not-numeric` | error | An expression refers to a value that is not a number or quantity. |
 | `RW-E045` | `expr-domain` | error | An expression divides by zero or leaves the domain of a function. |
+| `RW-E046` | `expr-chain-too-long` | error | Expressions read one another in a chain too long to follow. |
 | `RW-E050` | `attach-missing` | error | A component other than the first body component has no `attach`. |
 | `RW-E051` | `attach-unknown-target` | error | `attach.to` names a component that does not exist. |
 | `RW-E052` | `attach-unknown-anchor` | error | `attach.to` names an anchor the target component does not have. |
@@ -1450,6 +1460,7 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-E157` | `protrusion` | error | An internal component sticks out of its parent tube. |
 | `RW-E158` | `solid-interference` | error | A custom part shares space with another solid: more than the `interference` of the project's `[cad]` table (0.01 mm^3 unless set). Faces that touch are no interference. |
 | `RW-E159` | `part-bore-fit` | error | A custom part does not fit in the tube it is in: it reaches beyond the wall of the bore, or out of an end where the rocket ends. |
+| `RW-E160` | `part-feature-failed` | error | A feature of a custom part does not build, or refers to something that is no longer there, so the part is without it. Such a part is not exported. |
 | `RW-E200` | `feed-graph-invalid` | error | A liquid engine's feed graph is inconsistent: an edge names an unknown node, a tank node names a component that is not a `tank`, the graph has no single `engine` node, or a tank has no open path to the engine. |
 | `RW-E201` | `engine-input-invalid` | error | A liquid engine input is out of range (a pressure, thrust, ratio, or volume that must be positive is not; a fraction outside 0..1; a tank fill larger than the tank; a node `volume` that disagrees with its tank geometry). |
 | `RW-E220` | `injector-pressure-drop` | error | The injector pressure drop lies outside 15-25% of chamber pressure (SP-125 p 137): lower risks chugging, higher wastes feed pressure. |
@@ -1473,7 +1484,7 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-W103` | `motor-substituted` | warning | An imported motor had no curve offline, so the nearest built-in generic curve by impulse class and diameter stands in for it. Accept it with `accept_substitution = true` on the configuration's motor. |
 | `RW-W150` | `fin-tab-short` | warning | A fin tab is shallower than the body wall, so it does not reach through it. |
 | `RW-W151` | `part-not-built` | warning | A placed custom part is not built for what the project says now, so its size, its material mass and its centre of mass are missing. |
-| `RW-W152` | `part-drag` | warning | A custom part is placed on the outside of the airframe, and its drag is not modelled. |
+| `RW-W152` | `part-drag` | warning | A custom part is on the outside of the airframe, placed there or moved out through the wall, and its drag is not modelled. |
 | `RW-W153` | `part-mount-pending` | warning | What a custom part is mounted on is not worked out for what the project says now, so the part is where `attach` alone puts it. |
 | `RW-W154` | `part-clearance` | warning | A custom part is closer to a wall around it, that of its tube or of something in the tube, than the `clearance` of the project's `[cad]` table. Off until a project sets one. |
 | `RW-W155` | `opening-covered` | warning | Something is within 5 mm of the mouth of a hole that its custom part marks `keep_clear`. |
@@ -1491,4 +1502,5 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-W304` | `export-sealed-cavity` | warning | An exported part encloses a sealed cavity, which a printer fills with support or trapped material. |
 | `RW-W305` | `export-step-volume-mismatch` | warning | A STEP solid's volume differs from the mesh of the same part by more than the tolerance allows. |
 | `RW-W306` | `export-bed-row` | warning | The solids of one 3MF file in print placement are laid out in one row along X that is longer than the printer bed (`bed`, 256 x 256 x 256 mm unless set). |
+| `RW-W307` | `export-own-values` | warning | A component of the rocket gives the exported custom part values of its own, and the file has those of the part's document. |
 <!-- /generated:diagnostics -->

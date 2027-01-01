@@ -1015,7 +1015,7 @@
         },
         "solids": {
           "type": "boolean",
-          "description": "With `dry_run`: wait until the solids are checked as they would be, and\nreturn what is found in `solids`. Every new place takes seconds, so ask\nwhere a part comes to rest and not while it moves."
+          "description": "With `dry_run`: wait until the solids are checked as they would be, and\nreturn what is found in `solids`, and in `diagnostics` all the checks\nwould say. Every new place takes seconds, so ask\nwhere a part comes to rest and not while it moves."
         },
         "label": {
           "type": [
@@ -5019,7 +5019,7 @@
             "string",
             "null"
           ],
-          "description": "A custom part of the project (`part_list`) to export by itself, whether\nor not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when\nit is flat, with no component selected. It is written where it was drawn\nunless `placement` is `print`. A STEP file has the part's exact surfaces,\nalso where this build cannot write STEP for components."
+          "description": "A custom part of the project (`part_list`) to export by itself, whether\nor not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when\nit is flat. It has the values of its document; with the id of one component\nthat places it in `components`, those the component gives it. It is\nwritten where it was drawn unless `placement` is `print`. A STEP file has the part's exact surfaces,\nalso where this build cannot write STEP for components."
         },
         "assembly": {
           "type": "boolean",
@@ -6314,7 +6314,7 @@
         },
         "solids": {
           "type": "boolean",
-          "description": "With `dry_run`: wait until the solids are checked with the part there,\nand return in `solids` how it would fit its tube and meet what is near\nit."
+          "description": "With `dry_run`: wait until the solids are checked with the part there,\nand return in `solids` how it would fit its tube and meet what is near\nit, and in `diagnostics` all the checks would say of the rocket."
         }
       },
       "required": [

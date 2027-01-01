@@ -201,6 +201,7 @@ The Placement panel answers two questions about the solids themselves:
 |---|---|
 | `RW-E158` | Two solids overlap, with the volume they share |
 | `RW-E159` | A part does not fit in its tube |
+| `RW-E160` | A feature of a part does not build, so the part is without it and is not exported |
 | `RW-W155` | A hole that has to stay clear is covered |
 | `RW-W156` | A wall is thinner than your printer makes |
 | `RW-W157` | A part is larger than the printer's bed |
@@ -302,7 +303,7 @@ Before its first change of a turn, RocketWright keeps a snapshot, and
 - Building runs in a program of its own, so a hard part never freezes the
   window. A build that takes more than two minutes is stopped with a message that
   names the part, and nothing is written. `timeout = "5 min"` under `[cad]` in
-  `rocketwright.toml` gives it longer.
+  `rocketwright.toml` gives it longer, a day at most.
 - Custom parts need that program, which comes with the desktop app. If a message
   says the CAD worker is missing, `rw cad doctor` finds out why. The rest of the
   rocket works without it, with the numbers the parts had.
@@ -356,12 +357,16 @@ rw export dxf exports/plate.dxf --part camera_plate
 rw export step exports/rocket.step --assembly
 ```
 
+A file has the values of the part's own document. If a component gives the part
+values of its own, the export says so; add `--component` with the name of that
+component to write the part with its values.
+
 The rest of the commands:
 
 | Command | What it does |
 |---|---|
 | `rw part list` | The project's parts and where each stands |
-| `rw part build` | Builds parts you edited in a text editor, and compares those of another kernel |
+| `rw part build` | Builds parts you edited in a text editor, tries those that failed once more, and compares those of another kernel |
 | `rw part names camera_plate` | The faces, edges and corners that can be named |
 | `rw part render camera_plate` | A picture of the part, with no app open |
 | `rw part import-body battery.step --dry-run` | What is in a STEP file |

@@ -100,7 +100,7 @@
     },
     "solids": {
       "type": "boolean",
-      "description": "With `dry_run`: wait until the solids are checked with the part there,\nand return in `solids` how it would fit its tube and meet what is near\nit."
+      "description": "With `dry_run`: wait until the solids are checked with the part there,\nand return in `solids` how it would fit its tube and meet what is near\nit, and in `diagnostics` all the checks would say of the rocket."
     }
   },
   "required": [

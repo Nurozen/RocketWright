@@ -516,7 +516,8 @@ export interface CfdImportOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -525,6 +526,12 @@ export interface CfdImportOut {
    * no CAD worker to say so.
    */
   solids?: SolidsReport | null;
+  /**
+   * With `solids`: all the checks would say of the rocket then, in place of
+   * what they say now. `delta.new_diagnostics` has those of a code and a path
+   * that were not there; one that stays can have other numbers in its message.
+   */
+  diagnostics?: Diagnostic[] | null;
   dataset: CfdDataset;
 }
 
@@ -1075,6 +1082,13 @@ export interface ComponentFacesOut {
    * why.
    */
   mesh?: PartMesh | null;
+  /**
+   * Each face with a `frame` as the project keeps it once a part is mounted
+   * on it. Given to the in-page evaluation with the sources, they have a part
+   * that is only being placed there go where it will be. They hold for the
+   * component as it is: a draft that changes its shape has the part wait.
+   */
+  measured?: LockedFace[];
   note?: string | null;
 }
 
@@ -2447,8 +2461,9 @@ export interface ExportFileIn {
   /**
    * A custom part of the project (`part_list`) to export by itself, whether
    * or not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when
-   * it is flat, with no component selected. It is written where it was drawn
-   * unless `placement` is `print`. A STEP file has the part's exact surfaces,
+   * it is flat. It has the values of its document; with the id of one component
+   * that places it in `components`, those the component gives it. It is
+   * written where it was drawn unless `placement` is `print`. A STEP file has the part's exact surfaces,
    * also where this build cannot write STEP for components.
    */
   part?: string | null;
@@ -3234,7 +3249,8 @@ export interface ImportOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -3244,15 +3260,15 @@ export interface ImportOut {
    */
   solids?: SolidsReport | null;
   /**
-   * Imported component ids (`.ork`) or motor refs (motor file).
-   */
-  imported: string[];
-  /**
    * Import findings: `RW-W010 import-approximated` (something the file
    * holds that RocketWright approximated or skipped) and `RW-W103
    * motor-substituted`.
    */
   diagnostics?: Diagnostic[];
+  /**
+   * Imported component ids (`.ork`) or motor refs (motor file).
+   */
+  imported: string[];
 }
 
 export interface Injector {
@@ -3613,6 +3629,32 @@ export interface LiquidEngineDesign {
   assumptions: string[];
 }
 
+/**
+ * Where a face of a component that is no custom part is: what a mount onto it
+ * needs, and an evaluator, which has no solid, cannot work out.
+ */
+export interface LockedFace {
+  component: string;
+  /**
+   * The face's lasting name.
+   */
+  face: string;
+  /**
+   * The solid it was measured on ([`super::FaceUse::key`]). On another one
+   * the row says nothing.
+   */
+  key: string;
+  /**
+   * The kernel source that measured it.
+   */
+  pin: string;
+  /**
+   * In the component's own axes, from its fore end: x aft, z out of the
+   * solid.
+   */
+  frame: PartFrame;
+}
+
 export interface ManifestMotor {
   mount: string;
   designation: string;
@@ -3780,7 +3822,8 @@ export interface ModelPatchIn {
   dry_run?: boolean;
   /**
    * With `dry_run`: wait until the solids are checked as they would be, and
-   * return what is found in `solids`. Every new place takes seconds, so ask
+   * return what is found in `solids`, and in `diagnostics` all the checks
+   * would say. Every new place takes seconds, so ask
    * where a part comes to rest and not while it moves.
    */
   solids?: boolean;
@@ -4022,7 +4065,8 @@ export interface MutationOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -4031,6 +4075,12 @@ export interface MutationOut {
    * no CAD worker to say so.
    */
   solids?: SolidsReport | null;
+  /**
+   * With `solids`: all the checks would say of the rocket then, in place of
+   * what they say now. `delta.new_diagnostics` has those of a code and a path
+   * that were not there; one that stays can have other numbers in its message.
+   */
+  diagnostics?: Diagnostic[] | null;
 }
 
 export interface NoseCone {
@@ -4507,7 +4557,9 @@ export interface PartEditOut {
    */
   summary: string;
   /**
-   * Whether the edit was written. False for a dry run and a refused edit.
+   * Whether the edit was written. False for a dry run, a refused edit, and
+   * one whose file another program saved in the same moment: the file is
+   * left as that program wrote it.
    */
   applied: boolean;
   refused?: PartRefusal | null;
@@ -4564,7 +4616,8 @@ export interface PartEditOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -4573,6 +4626,12 @@ export interface PartEditOut {
    * no CAD worker to say so.
    */
   solids?: SolidsReport | null;
+  /**
+   * With `solids`: all the checks would say of the rocket then, in place of
+   * what they say now. `delta.new_diagnostics` has those of a code and a path
+   * that were not there; one that stays can have other numbers in its message.
+   */
+  diagnostics?: Diagnostic[] | null;
 }
 
 export interface PartEntry {
@@ -5080,7 +5139,8 @@ export interface PartImportBodyOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -5089,6 +5149,12 @@ export interface PartImportBodyOut {
    * no CAD worker to say so.
    */
   solids?: SolidsReport | null;
+  /**
+   * With `solids`: all the checks would say of the rocket then, in place of
+   * what they say now. `delta.new_diagnostics` has those of a code and a path
+   * that were not there; one that stays can have other numbers in its message.
+   */
+  diagnostics?: Diagnostic[] | null;
 }
 
 export interface PartListIn {}
@@ -5553,7 +5619,7 @@ export interface PartPlaceIn {
   /**
    * With `dry_run`: wait until the solids are checked with the part there,
    * and return in `solids` how it would fit its tube and meet what is near
-   * it.
+   * it, and in `diagnostics` all the checks would say of the rocket.
    */
   solids?: boolean;
 }
@@ -5585,7 +5651,8 @@ export interface PartPlaceOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -5594,6 +5661,12 @@ export interface PartPlaceOut {
    * no CAD worker to say so.
    */
   solids?: SolidsReport | null;
+  /**
+   * With `solids`: all the checks would say of the rocket then, in place of
+   * what they say now. `delta.new_diagnostics` has those of a code and a path
+   * that were not there; one that stays can have other numbers in its message.
+   */
+  diagnostics?: Diagnostic[] | null;
 }
 
 /**
@@ -6302,7 +6375,9 @@ export interface PartStepFeature {
 
 /**
  * The part after an edit, cut open where the edit changed it. What it changed
- * is orange, unless that is most of the part.
+ * is teal, unless that is most of the part. A part that would stand in a narrow
+ * column lies on its side, and of a long one there may be only the piece that
+ * changed: `camera` says how it is seen.
  */
 export interface PartStepPicture {
   /**
@@ -7541,8 +7616,9 @@ export interface SolidFit {
    * The least that is left between the part and any wall around it, over its
    * whole length: the bore of `tube`, and every coupler, shoulder, ring and
    * other custom part around the part there. `wall` says which. Below zero
-   * the part does not fit: by how much too far out it reaches, or how deep it
-   * is in something that has no bore around it. A wall that tapers, as
+   * the part does not fit: by how much too far out it reaches, by how much it
+   * or the other part is too wide for a hole of the two, or how deep it is in
+   * something that has no bore around it. A wall that tapers, as
    * inside a nose cone, is not counted. Absent when it was not checked.
    */
   clearance?: number | null;
@@ -7904,7 +7980,8 @@ export interface ThrustcurveFetchOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -7913,6 +7990,12 @@ export interface ThrustcurveFetchOut {
    * no CAD worker to say so.
    */
   solids?: SolidsReport | null;
+  /**
+   * With `solids`: all the checks would say of the rocket then, in place of
+   * what they say now. `delta.new_diagnostics` has those of a code and a path
+   * that were not there; one that stays can have other numbers in its message.
+   */
+  diagnostics?: Diagnostic[] | null;
   /**
    * Motor refs of the saved file (`lib:motors/Estes_C6.eng#C6`).
    */

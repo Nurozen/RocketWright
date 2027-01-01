@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use rw_model::diag::Diagnostic;
 use rw_part::document::sketch::{CONSTRAINTS, DIMENSIONS, ENTITIES, Geometry, SHAPES};
 use rw_part::document::{
-    Across, FeatureKind, FieldDef, FieldType, FieldValue, KINDS, PartDoc, Preset, QuantityKind,
-    RefKind, Reference, RegularPolygon, Value, add_feature_schema, feature_from_json,
+    Across, Appearance, FeatureKind, FieldDef, FieldType, FieldValue, KINDS, PartDoc, Preset,
+    QuantityKind, RefKind, Reference, RegularPolygon, Value, add_feature_schema, feature_from_json,
     feature_schema, feature_to_json, format, format_text, id_of, is_item_id, parse, path_of,
     to_json, validate,
 };
@@ -293,6 +293,165 @@ fn a_comment_on_a_list_or_inside_a_one_line_value_is_kept() {
     assert_eq!(format_text(PATH, &once).unwrap(), once);
 }
 
+/// A document with a comment at every place somebody can put one, in the forms
+/// TOML has for the same thing.
+const NOTED: &str = r##"# header: who drew this
+# header: and its licence
+
+format = 1
+name = "Bracket"
+
+[[features]]
+id = "f1"
+name = "Outline"
+kind = "sketch"
+on.plane = "xy" # on the floor
+
+# the corner
+[[features.entities]] # beside the corner
+id = "p1"
+type = "point"
+at = [1, 2] # measured on the real sled
+
+[[features.entities]]
+id = "p2"
+type = "point"
+# over the second corner
+at = [
+  10, # as the drawing says
+  0,
+]
+
+[[features.entities]]
+id = "j1"
+type = "projected"
+# before from
+from = { edge = "f0:x" } # the rail edge
+
+[[features.constraints]]
+id = "c1"
+type = "pierce"
+of = ["p1"]
+# before curve
+curve = { axis = "z" } # the long axis
+
+[[features]]
+id = "f2"
+name = "Hole"
+kind = "hole"
+points = [{ sketch_point = "f1/p2" }]
+diameter = "5 mm"
+# before both sides
+both_sides = false # one is enough
+
+[[features]]
+id = "f5"
+name = "Plate"
+kind = "extrude"
+distance = "3 mm"
+# over profiles
+[features.profiles] # beside profiles
+# above sketch
+sketch = "f1" # beside sketch
+
+[[appearances]]
+color = "#ff0000"
+# over on
+[[appearances.on]]
+# above face
+face = "f5:start" # beside face
+
+# trailing note
+"##;
+
+#[test]
+fn no_comment_outside_a_record_is_lost() {
+    let once = format_text(PATH, NOTED).unwrap();
+    let comments = NOTED.lines().filter_map(|l| {
+        let at = l.find("# ")?;
+        Some(&l[at..])
+    });
+    for c in comments {
+        assert_eq!(once.matches(c).count(), 1, "{c}\n{once}");
+    }
+    assert!(
+        once.starts_with("# header: who drew this\n# header: and its licence\n"),
+        "{once}"
+    );
+    assert!(once.ends_with("\n# trailing note\n"), "{once}");
+    // Each stands over the line that its item now is.
+    let lines: Vec<&str> = once.lines().map(str::trim).collect();
+    for (c, item) in [
+        ("# measured on the real sled", "{ id = \"p1\""),
+        ("# the rail edge", "{ id = \"j1\""),
+        ("# the long axis", "{ id = \"c1\""),
+        ("# beside sketch", "profiles = "),
+        ("# beside face", "{ face = \"f5:start\""),
+    ] {
+        let at = lines.iter().position(|l| *l == c).unwrap();
+        assert!(lines[at + 1].starts_with(item), "{c}\n{once}");
+    }
+    assert_eq!(format_text(PATH, &once).unwrap(), once);
+}
+
+/// A comment belongs to what a look or a reference is about, not to its number
+/// in the list.
+#[test]
+fn a_comment_goes_with_its_look_and_its_reference() {
+    let look = |at: &str, color: &str| {
+        format!(
+            "\n# why {at}\n[[appearances]]\non = [\n  {{ face = \"{at}\" }},\n]\ncolor = \"{color}\"\n"
+        )
+    };
+    let text = part(&(look("a", "#ff0000") + &look("b", "#ffffff") + &look("c", "#0000ff")));
+    let face = |n: &str| Reference::new(RefKind::Face, n);
+
+    let mut d = doc(&text);
+    d.paint(&[face("a")], None);
+    let out = format(&d);
+    assert!(!out.contains("why a"), "{out}");
+    for l in [look("b", "#ffffff"), look("c", "#0000ff")] {
+        assert!(out.contains(&l), "{out}");
+    }
+
+    // Painted again, a face keeps what was said of it.
+    let mut d = doc(&text);
+    let green = Appearance {
+        on: vec![face("a")],
+        color: Some("#00ff00".to_owned()),
+        ..Appearance::default()
+    };
+    d.paint(&[face("a")], Some(green));
+    let out = format(&d);
+    for l in [
+        look("b", "#ffffff"),
+        look("c", "#0000ff"),
+        look("a", "#00ff00"),
+    ] {
+        assert!(out.contains(&l), "{out}");
+    }
+
+    // One of two things a look is on goes, with its own comment.
+    let mut d = doc(&part(
+        "# both\n[[appearances]]\non = [\n { face = \"a\" }, # first\n { face = \"b\" }, # second\n]\ncolor = \"#ff0000\"\n",
+    ));
+    d.paint(&[face("a")], None);
+    let out = format(&d);
+    assert!(out.contains("# both\n[[appearances]]"), "{out}");
+    assert!(out.contains("{ face = \"b\" }, # second"), "{out}");
+    assert!(!out.contains("# first"), "{out}");
+
+    // The same for the edges of a fillet.
+    let mut d = doc(&part(
+        "[[features]]\nid = \"f9\"\nname = \"Rounds\"\nkind = \"fillet\"\nradius = \"1 mm\"\nedges = [\n { edge = \"a\" }, # front\n { edge = \"b\" }, # back\n]\n",
+    ));
+    let b = Reference::new(RefKind::Edge, "b");
+    (d.features[0].fields).insert("edges", FieldValue::References(vec![b]));
+    let out = format(&d);
+    assert!(out.contains("{ edge = \"b\" }, # back"), "{out}");
+    assert!(!out.contains("# front"), "{out}");
+}
+
 // ---- hashes ------------------------------------------------------------------------
 
 #[test]
@@ -399,6 +558,16 @@ fn ids_are_given_once() {
             .iter()
             .any(|i| is_item_id(i))
     );
+    // A number no count can go past is no id, and is no reason to stop.
+    for huge in ["f18446744073709551615", "f99999999999999999999999"] {
+        assert!(!is_item_id(huge));
+        let found = parse(
+            PATH,
+            &part(&TRIANGLE.replace("\"f1\"", &format!("\"{huge}\""))),
+        );
+        let found = found.expect_err("refused");
+        assert_eq!(found[0].code, "RW-E076", "{found:?}");
+    }
 
     let mut d = doc(&part(TRIANGLE));
     assert_eq!(d.next_id, 4, "above every id in use");

@@ -405,3 +405,151 @@ fn a_spline_goes_evenly_through_a_ring() {
         assert!((len(p) - 10.0).abs() < 1e-3, "{p:?}");
     }
 }
+
+/// A gently bent curve is no arc, though one of a large enough radius comes near.
+#[test]
+fn a_flat_bezier_is_followed_as_closely_as_any() {
+    let wide = |d: &str| {
+        svg(
+            &format!(r#"<path d="{d}"/>"#),
+            r#"width="400mm" height="200mm" viewBox="0 0 400 200""#,
+        )
+    };
+    for (d, [a, b, c, e]) in [
+        (
+            "M0 100C80 92 200 75 300 75",
+            [[0.0, 100.0], [80.0, 92.0], [200.0, 75.0], [300.0, 75.0]],
+        ),
+        (
+            "M0 100C100 97 200 102 300 100",
+            [[0.0, 100.0], [100.0, 97.0], [200.0, 102.0], [300.0, 100.0]],
+        ),
+    ] {
+        let got = wide(d);
+        assert_eq!(kinds(&got), ["spline"], "{d}");
+        assert!(got.off <= NEAR, "{d}: {}", got.off);
+        let drawn: Vec<P2> = got.curves[0].run();
+        for t in [0.1, 0.25, 0.5, 0.75, 0.9] {
+            let p = super::pen::at(&[a, b, c, e], t);
+            let near = (drawn.windows(2))
+                .map(|w| {
+                    let (u, v) = (
+                        super::pen::sub(w[1], w[0]),
+                        super::pen::sub([p[0], -p[1]], w[0]),
+                    );
+                    let t = ((u[0] * v[0] + u[1] * v[1]) / len(u).powi(2)).clamp(0.0, 1.0);
+                    len(super::pen::sub(v, super::pen::mul(u, t)))
+                })
+                .fold(f64::MAX, f64::min);
+            assert!(near < 0.05, "{d} at {t}: {near}");
+        }
+    }
+    // Arcs of any turn that a program drew as Beziers stay arcs, as exact as a
+    // file writes them, and go on in one.
+    for deg in [5.0_f64, 30.0, 60.0, 90.0] {
+        let (r, by) = (150.0, deg.to_radians());
+        let k = 4.0 / 3.0 * (by / 4.0).tan() * r;
+        let on = |t: f64| [r * t.cos(), r * t.sin()];
+        let mut d = format!("M{:.3} {:.3}", on(0.0)[0], on(0.0)[1]);
+        for i in 0..3 {
+            let (s, e) = (by * f64::from(i), by * f64::from(i + 1));
+            let (p, q) = (on(s), on(e));
+            let all = [
+                p[0] - k * s.sin(),
+                p[1] + k * s.cos(),
+                q[0] + k * e.sin(),
+                q[1] - k * e.cos(),
+                q[0],
+                q[1],
+            ];
+            d += &format!("C{}", all.map(|v| format!("{v:.3}")).join(" "));
+        }
+        let got = wide(&d);
+        assert_eq!(kinds(&got), ["arc"], "{deg}: {:?}", got.curves);
+        let [center, start, _] = arc(&got.curves[0]);
+        assert!(len(center) < 0.5, "{deg}: {center:?}");
+        assert!((dist(center, start) - r).abs() < 0.5, "{deg}");
+    }
+}
+
+/// The limits hold inside one thing of the file too, before it is followed.
+#[test]
+fn one_endless_curve_is_refused_at_once() {
+    let n = 200_000;
+    let mut text = String::from("0 SPLINE 70 0 71 3 40 0 40 0 40 0");
+    for i in 0..n - 2 {
+        text += &format!(" 40 {i}");
+    }
+    text += &format!(" 40 {0} 40 {0} 40 {0}", n - 3);
+    for i in 0..n {
+        text += &format!(" 10 {i} 20 {}", i % 2);
+    }
+    let started = std::time::Instant::now();
+    refused("a.dxf", &dxf(&text, ""), "more than 6000 points");
+    let wave = "c1 1 2 -1 3 0".repeat(n);
+    let text = format!(r#"<svg><path d="M0 0{wave}"/></svg>"#);
+    refused("a.svg", &text, "more than 6000 points");
+    // A damaged one, placed again and again.
+    let block = format!(
+        "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nA\n0\nLWPOLYLINE\n{}0\nENDBLK\n0\nENDSEC\n",
+        "10\n0\n20\n0\n".repeat(n)
+    );
+    let many = dxf("0 INSERT 2 A 70 30000 71 30000", &block);
+    refused("a.dxf", &many, "more than");
+    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+}
+
+#[test]
+fn entities_of_an_svg_are_read_or_passed_over() {
+    let with = |of: &str, inside: &str| {
+        format!(
+            r#"<?xml version="1.0"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
+<!ENTITY ns_extend "http://ns.adobe.com/Extensibility/1.0/">
+{of}]><svg xmlns:x="&ns_extend;" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">{inside}</svg>"#
+        )
+    };
+    let drawn = |text: &str| read("a.svg", text.as_bytes(), AS_IT_IS);
+    let line = r#"<path id="A &amp; B" d="M0 0L5 0"/>"#;
+    assert_eq!(kinds(&drawn(&with("", line)).unwrap()), ["line"]);
+    // One that nobody declared, where nothing is read.
+    let odd = r#"<path x:what="&lost;" d="M0 0L5 0"/>"#;
+    assert_eq!(kinds(&drawn(&with("", odd)).unwrap()), ["line"]);
+    // What is read has to be known.
+    let hidden = r#"<path style="&off;" d="M0 0L5 0"/><path d="&way;"/>"#;
+    let known = "<!ENTITY off 'display:none'>\n<!ENTITY way \"M0 0L5 0L5 5\">\n";
+    assert_eq!(
+        kinds(&drawn(&with(known, hidden)).unwrap()),
+        ["line", "line"]
+    );
+    refused("a.svg", &with("", r#"<path d="&way;"/>"#), "`&way;`");
+    // One made of others made of others is not followed.
+    let bomb: String = (0..40)
+        .map(|i| format!("<!ENTITY a{} \"{}\">", i + 1, format!("&a{i};").repeat(10)))
+        .collect();
+    let bomb = format!("<!ENTITY a0 \"M0 0L1 1\">{bomb}");
+    refused("a.svg", &with(&bomb, r#"<path d="&a40;"/>"#), "`&a40;`");
+    let long = format!("<!ENTITY a \"{}\">", "1".repeat(4000));
+    let times = format!(r#"<path d="{}"/>"#, "&a;".repeat(1_000_000));
+    refused("a.svg", &with(&long, &times), "is too long");
+}
+
+#[test]
+fn a_dxf_ends_where_it_says() {
+    let text = dxf("0 LINE 10 0 20 0 11 1 21 0", "");
+    for end in [
+        "\n",
+        "\n\n",
+        "\n\n\n",
+        "  \n\nleft over\nby a program\nhere\n",
+        "\u{1a}",
+    ] {
+        let got = read("a.dxf", format!("{text}{end}").as_bytes(), AS_IT_IS);
+        assert_eq!(kinds(&got.unwrap()), ["line"], "{end:?}");
+    }
+    // Cut off, with blank lines after it.
+    let cut = text.replace("0\nEOF\n", "");
+    for end in ["", "\n", "\n\n", "\n\n\n"] {
+        let got = read("a.dxf", format!("{cut}{end}").as_bytes(), AS_IT_IS);
+        assert_eq!(kinds(&got.unwrap()), ["line"], "{end:?}");
+    }
+}

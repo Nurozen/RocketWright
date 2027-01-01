@@ -30,6 +30,7 @@ use rw_sim::{RunSummary, SimError, SimInput};
 use super::phases::{golden_phases, phase_rows, run_phases};
 use super::{Session, SessionEvent, URI_RUNS, err, io_err, with_hint};
 use crate::jobs::{JobFailure, JobOutcome, JobQueue, JobSpec};
+use crate::layout::resolve_inside;
 use crate::runs::{CORE_VERSION, RunKey, RunStore, flight_core_version, status_of, stored_summary};
 use crate::{clock, fsutil};
 
@@ -400,6 +401,10 @@ impl Session {
                 ApiErrorCode::InvalidInput,
                 format!("`{dir}` is not a folder under renders/"),
             ));
+        }
+        // One that leads out of the project holds what is not the engine's.
+        if resolve_inside(&self.root, Path::new(dir)).is_none() {
+            return Ok(Vec::new());
         }
         let abs = self.root.join(dir);
         let entries = match std::fs::read_dir(&abs) {
@@ -961,6 +966,7 @@ impl Session {
             delta: CheckDelta::between(&self.report, &self.report, None),
             warnings: Vec::new(),
             solids: None,
+            diagnostics: None,
         })
     }
 

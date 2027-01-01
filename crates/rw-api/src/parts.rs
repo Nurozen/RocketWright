@@ -742,7 +742,9 @@ pub struct PartBodyChange {
 }
 
 /// The part after an edit, cut open where the edit changed it. What it changed
-/// is orange, unless that is most of the part.
+/// is teal, unless that is most of the part. A part that would stand in a narrow
+/// column lies on its side, and of a long one there may be only the piece that
+/// changed: `camera` says how it is seen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PartStepPicture {
     /// PNG path (project-relative).
@@ -762,7 +764,9 @@ pub struct PartEditOut {
     /// The result in a sentence. It opens with the number of bodies when that
     /// changed.
     pub summary: String,
-    /// Whether the edit was written. False for a dry run and a refused edit.
+    /// Whether the edit was written. False for a dry run, a refused edit, and
+    /// one whose file another program saved in the same moment: the file is
+    /// left as that program wrote it.
     pub applied: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<PartRefusal>,

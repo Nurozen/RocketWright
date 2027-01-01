@@ -55,6 +55,10 @@ pub const FORMAT: u32 = 1;
 pub const DIR: &str = "parts/";
 pub const SUFFIX: &str = ".part.toml";
 
+/// No id has a greater number: every one below it is a number exactly in JSON
+/// too, and there is room to count on.
+const MAX_ID: u64 = 9_000_000_000_000_000;
+
 /// The path of the document `id`.
 #[must_use]
 pub fn path_of(id: &str) -> String {
@@ -83,7 +87,7 @@ fn id_number(id: &str) -> Option<u64> {
     if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    digits.parse().ok()
+    digits.parse().ok().filter(|n| *n <= MAX_ID)
 }
 
 /// A part document.
@@ -265,9 +269,15 @@ impl PartDoc {
         id
     }
 
-    /// The id for a new feature.
+    /// The id for a new feature. One that is the name of a feature is passed
+    /// over: whoever says it means that feature.
     pub fn new_feature_id(&mut self) -> String {
-        self.take_id("f")
+        loop {
+            let id = self.take_id("f");
+            if self.features.iter().all(|f| f.name != id) {
+                return id;
+            }
+        }
     }
 
     /// Raises `next_id` above every id in the document. For whoever puts in a
@@ -280,6 +290,54 @@ impl PartDoc {
             .max()
             .unwrap_or(0);
         self.next_id = self.next_id.max(used + 1);
+    }
+
+    /// Gives what `on` names the look `look`, or none. What had another look
+    /// loses it, and a look that is on nothing any more goes. Its comments go
+    /// too, or to the look that takes its place.
+    pub fn paint(&mut self, on: &[Reference], look: Option<Appearance>) {
+        let named = |r: &Reference| on.iter().any(|n| n.kind == r.kind && n.name == r.name);
+        let mut comments = std::mem::take(&mut self.comments);
+        let put = |comments: &mut Comments, notes: Comments, i: usize| {
+            for (at, note) in notes {
+                let place = format!("/appearances/{i}{at}");
+                comments.entry(place).or_default().join(note);
+            }
+        };
+        let mut replaced = Comments::new();
+        let mut kept: Vec<Appearance> = Vec::new();
+        let mut moved = Comments::new();
+        for (i, mut a) in std::mem::take(&mut self.appearances)
+            .into_iter()
+            .enumerate()
+        {
+            let head = format!("/appearances/{i}");
+            let notes: Comments = comments
+                .iter()
+                .filter_map(|(at, note)| {
+                    let rest = at.strip_prefix(&head)?;
+                    (rest.is_empty() || rest.starts_with('/'))
+                        .then(|| (rest.to_owned(), note.clone()))
+                })
+                .collect();
+            a.on.retain(|r| !named(r));
+            if a.on.is_empty() {
+                for (at, note) in notes {
+                    replaced.entry(at).or_default().join(note);
+                }
+            } else {
+                put(&mut moved, notes, kept.len());
+                kept.push(a);
+            }
+        }
+        if let Some(look) = look {
+            put(&mut moved, replaced, kept.len());
+            kept.push(look);
+        }
+        comments.retain(|at, _| !at.starts_with("/appearances/"));
+        comments.extend(moved);
+        self.comments = comments;
+        self.appearances = kept;
     }
 
     /// A name no feature has: `Fillet`, then `Fillet 2`, and so on.

@@ -869,7 +869,7 @@
           "items": {
             "type": "string"
           },
-          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
         },
         "solids": {
           "anyOf": [
@@ -881,6 +881,16 @@
             }
           ],
           "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
+        },
+        "diagnostics": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "description": "With `solids`: all the checks would say of the rocket then, in place of\nwhat they say now. `delta.new_diagnostics` has those of a code and a path\nthat were not there; one that stays can have other numbers in its message."
         }
       },
       "required": [
@@ -1210,7 +1220,7 @@
             "null"
           ],
           "format": "double",
-          "description": "The least that is left between the part and any wall around it, over its\nwhole length: the bore of `tube`, and every coupler, shoulder, ring and\nother custom part around the part there. `wall` says which. Below zero\nthe part does not fit: by how much too far out it reaches, or how deep it\nis in something that has no bore around it. A wall that tapers, as\ninside a nose cone, is not counted. Absent when it was not checked.",
+          "description": "The least that is left between the part and any wall around it, over its\nwhole length: the bore of `tube`, and every coupler, shoulder, ring and\nother custom part around the part there. `wall` says which. Below zero\nthe part does not fit: by how much too far out it reaches, by how much it\nor the other part is too wide for a hole of the two, or how deep it is in\nsomething that has no bore around it. A wall that tapers, as\ninside a nose cone, is not counted. Absent when it was not checked.",
           "x-unit-dimension": "length"
         },
         "wall": {
@@ -7572,7 +7582,7 @@
           "items": {
             "type": "string"
           },
-          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
         },
         "solids": {
           "anyOf": [
@@ -7585,19 +7595,19 @@
           ],
           "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
         },
-        "imported": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Imported component ids (`.ork`) or motor refs (motor file)."
-        },
         "diagnostics": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/Diagnostic"
           },
           "description": "Import findings: `RW-W010 import-approximated` (something the file\nholds that RocketWright approximated or skipped) and `RW-W103\nmotor-substituted`."
+        },
+        "imported": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Imported component ids (`.ork`) or motor refs (motor file)."
         }
       },
       "required": [
@@ -8922,7 +8932,7 @@
         },
         "applied": {
           "type": "boolean",
-          "description": "Whether the edit was written. False for a dry run and a refused edit."
+          "description": "Whether the edit was written. False for a dry run, a refused edit, and\none whose file another program saved in the same moment: the file is\nleft as that program wrote it."
         },
         "refused": {
           "anyOf": [
@@ -9039,7 +9049,7 @@
           "items": {
             "type": "string"
           },
-          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
         },
         "solids": {
           "anyOf": [
@@ -9051,6 +9061,16 @@
             }
           ],
           "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
+        },
+        "diagnostics": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "description": "With `solids`: all the checks would say of the rocket then, in place of\nwhat they say now. `delta.new_diagnostics` has those of a code and a path\nthat were not there; one that stays can have other numbers in its message."
         }
       },
       "required": [
@@ -9795,7 +9815,7 @@
         "section",
         "camera"
       ],
-      "description": "The part after an edit, cut open where the edit changed it. What it changed\nis orange, unless that is most of the part."
+      "description": "The part after an edit, cut open where the edit changed it. What it changed\nis teal, unless that is most of the part. A part that would stand in a narrow\ncolumn lies on its side, and of a long one there may be only the piece that\nchanged: `camera` says how it is seen."
     },
     "SectionCut": {
       "type": "object",
@@ -10084,6 +10104,13 @@
           ],
           "description": "The component's mesh, for a program that lets a person pick on it: a file\nlike those of a custom part's bodies, whose faces have the names here.\n`body` is the component. Absent when it could not be made; `note` says\nwhy."
         },
+        "measured": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LockedFace"
+          },
+          "description": "Each face with a `frame` as the project keeps it once a part is mounted\non it. Given to the in-page evaluation with the sources, they have a part\nthat is only being placed there go where it will be. They hold for the\ncomponent as it is: a draft that changes its shape has the part wait."
+        },
         "note": {
           "type": [
             "string",
@@ -10160,6 +10187,38 @@
         "exact",
         "drawn"
       ]
+    },
+    "LockedFace": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "face": {
+          "type": "string",
+          "description": "The face's lasting name."
+        },
+        "key": {
+          "type": "string",
+          "description": "The solid it was measured on ([`super::FaceUse::key`]). On another one\nthe row says nothing."
+        },
+        "pin": {
+          "type": "string",
+          "description": "The kernel source that measured it."
+        },
+        "frame": {
+          "$ref": "#/$defs/PartFrame",
+          "description": "In the component's own axes, from its fore end: x aft, z out of the\nsolid."
+        }
+      },
+      "required": [
+        "component",
+        "face",
+        "key",
+        "pin",
+        "frame"
+      ],
+      "description": "Where a face of a component that is no custom part is: what a mount onto it\nneeds, and an evaluator, which has no solid, cannot work out."
     },
     "ComponentOutlinesOut": {
       "type": "object",
@@ -10381,7 +10440,7 @@
           "items": {
             "type": "string"
           },
-          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
         },
         "solids": {
           "anyOf": [
@@ -10393,6 +10452,16 @@
             }
           ],
           "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
+        },
+        "diagnostics": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "description": "With `solids`: all the checks would say of the rocket then, in place of\nwhat they say now. `delta.new_diagnostics` has those of a code and a path\nthat were not there; one that stays can have other numbers in its message."
         }
       },
       "required": [
@@ -10560,7 +10629,7 @@
           "items": {
             "type": "string"
           },
-          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
         },
         "solids": {
           "anyOf": [
@@ -10572,6 +10641,16 @@
             }
           ],
           "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
+        },
+        "diagnostics": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "description": "With `solids`: all the checks would say of the rocket then, in place of\nwhat they say now. `delta.new_diagnostics` has those of a code and a path\nthat were not there; one that stays can have other numbers in its message."
         }
       },
       "required": [
@@ -11848,7 +11927,7 @@
           "items": {
             "type": "string"
           },
-          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
         },
         "solids": {
           "anyOf": [
@@ -11860,6 +11939,16 @@
             }
           ],
           "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
+        },
+        "diagnostics": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "description": "With `solids`: all the checks would say of the rocket then, in place of\nwhat they say now. `delta.new_diagnostics` has those of a code and a path\nthat were not there; one that stays can have other numbers in its message."
         },
         "dataset": {
           "$ref": "#/$defs/CfdDataset"
@@ -12127,7 +12216,7 @@
           "items": {
             "type": "string"
           },
-          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
         },
         "solids": {
           "anyOf": [
@@ -12139,6 +12228,16 @@
             }
           ],
           "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
+        },
+        "diagnostics": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "description": "With `solids`: all the checks would say of the rocket then, in place of\nwhat they say now. `delta.new_diagnostics` has those of a code and a path\nthat were not there; one that stays can have other numbers in its message."
         },
         "imported": {
           "type": "array",

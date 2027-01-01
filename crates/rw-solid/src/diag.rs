@@ -41,6 +41,7 @@ codes! {
     W_SEALED_CAVITY = "RW-W304", "export-sealed-cavity", "An exported part encloses a sealed cavity, which a printer fills with support or trapped material.";
     W_STEP_VOLUME = "RW-W305", "export-step-volume-mismatch", "A STEP solid's volume differs from the mesh of the same part by more than the tolerance allows.";
     W_BED_ROW = "RW-W306", "export-bed-row", "The solids of one 3MF file in print placement are laid out in one row along X that is longer than the printer bed (`bed`, 256 x 256 x 256 mm unless set).";
+    W_OWN_VALUES = "RW-W307", "export-own-values", "A component of the rocket gives the exported custom part values of its own, and the file has those of the part's document.";
 }
 
 /// Looks a code up in [`CODES`].

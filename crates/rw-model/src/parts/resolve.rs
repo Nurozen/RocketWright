@@ -9,7 +9,7 @@ use super::mount::own_axes;
 use super::placed::{look_in, shape_digest, solid_digest};
 use super::{
     KEY_DIGITS, LockedParam, LockedPart, PartLock, USES_BODY, USES_COMPONENT, USES_FONT, USES_PART,
-    body_used, digest,
+    body_used, digest, font_used,
 };
 use crate::eval::eval_with_parts;
 use crate::expr::{self, ExprError, ExprErrorKind, Resolve, Roots, Scope, Val};
@@ -190,6 +190,12 @@ impl Rocket {
         scope
     }
 
+    /// Names the solid of `component` as it is now ([`FaceUse::key`]).
+    #[must_use]
+    pub fn solid_key(&self, component: &str) -> Option<String> {
+        solid_digest(&|id| look_in(&self.components, id), component)
+    }
+
     /// The faces parts are mounted on, each once.
     #[must_use]
     pub fn faces(&self) -> Vec<FaceUse> {
@@ -199,7 +205,7 @@ impl Rocket {
                 Some(FaceUse {
                     component: m.on.clone(),
                     face: m.at.clone(),
-                    key: solid_digest(&|id| look_in(&self.components, id), &m.on)?,
+                    key: self.solid_key(&m.on)?,
                 })
             })
             .collect();
@@ -364,9 +370,9 @@ impl<'l, 's, 'a> Resolver<'l, 's, 'a> {
                 }
             } else if let Some(component) = u.strip_prefix(USES_COMPONENT) {
                 (self.shape)(component).unwrap_or_else(|| UNRESOLVED.to_owned())
-            } else if u.starts_with(USES_FONT) {
-                let (font, digest) = u.split_once('#').unwrap_or((u, UNRESOLVED));
-                out.insert(font.to_owned(), digest.to_owned());
+            } else if let Some((font, digest)) = font_used(u) {
+                let digest = digest.unwrap_or(UNRESOLVED);
+                out.insert(format!("{USES_FONT}{font}"), digest.to_owned());
                 continue;
             } else {
                 value_text(PartValues::new(&part.params, overrides, self.rocket).resolve(u))
@@ -467,7 +473,7 @@ impl<'p, 's, 'a> PartValues<'p, 's, 'a> {
     fn read(&mut self, text: &str) -> Result<Val, ExprError> {
         if expr::is_expr(text) {
             let e = expr::parse_in(text, Roots::Part)?;
-            return expr::evaluate(&e, self);
+            return expr::evaluate_in(&e, text, self, |s| s.rocket.open());
         }
         parse_quantity(text)
             .map(|q| Val {

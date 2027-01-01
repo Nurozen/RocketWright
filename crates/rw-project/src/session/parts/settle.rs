@@ -86,7 +86,7 @@ impl Kernel<'_> {
             }
             Err(e) => {
                 if !unavailable(&e) {
-                    self.cache.note_fault(&key, e.to_string());
+                    self.cache.note_error(&key, &e, e.to_string());
                 }
                 Err(e)
             }
@@ -118,7 +118,7 @@ impl Kernel<'_> {
             }
             Err(e) => {
                 if !unavailable(&e) {
-                    self.cache.note_fault(key, e.message.clone());
+                    self.cache.note_error(key, &e, e.message.clone());
                 }
                 Err(e)
             }
@@ -300,6 +300,17 @@ fn measured(
     })
 }
 
+/// The name of the question [`measured`] asks about the component of `u`.
+pub(super) fn face_question(
+    lock: &PartLock,
+    rocket: &Rocket,
+    u: &FaceUse,
+    pin: &str,
+) -> Option<String> {
+    let shape = component_shape(lock, rocket, &u.component)?;
+    Some(asked(&BuildShape { shape }, pin))
+}
+
 /// Why the face `u` is not one a part can be mounted on, when that is known: a
 /// mount that waits for ever has to say so. Only what is in the cache is looked
 /// at.
@@ -337,7 +348,7 @@ pub(super) fn no_such_face(
 }
 
 /// A frame of the worker as the lock has it.
-fn in_si(f: &PartFrame) -> PartFrame {
+pub(super) fn in_si(f: &PartFrame) -> PartFrame {
     PartFrame {
         origin: f.origin.map(|x| decimals(x / 1000.0, DECIMALS)),
         x: f.x.map(|x| decimals(x, DECIMALS)),

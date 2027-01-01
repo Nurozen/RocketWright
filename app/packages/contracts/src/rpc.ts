@@ -264,7 +264,7 @@ export interface RpcMethods {
   /** Pushes `project.snapshot` once, then `project.patch` on every change. */
   "project.subscribe": { params: P; result: { subscriptionId: string; snapshot: ProjectSnapshot } };
   "project.unsubscribe": { params: { subscriptionId: string }; result: Record<string, never> };
-  /** UI edits: origin `ui`, thread `ui`. `dry_run` previews the delta; with `solids` it waits, for seconds, and says how custom parts would fit. */
+  /** UI edits: origin `ui`, thread `ui`. `dry_run` previews the delta; with `solids` it waits, for seconds, says how custom parts would fit, and has in `diagnostics` the whole check as it would be. */
   "model.patch": { params: P & { ops: PatchOp[]; dry_run?: boolean; solids?: boolean; label?: string }; result: MutationOut };
   /** The evaluated model at a version (`live`, `step:N`, `rev:NN`, `run:<id>`; Compare, M2.7). */
   "model.get": { params: P & { version?: string; config?: string }; result: ModelGetOut };
@@ -319,7 +319,9 @@ export interface RpcMethods {
   /**
    * The sidecar's `component_faces`: the faces of one of the rocket's own
    * components, by the names a mount may use, with their frames and a mesh to
-   * pick on (`PART_MESH_PATH`), in the rocket's axes. A custom part has
+   * pick on (`PART_MESH_PATH`), in the rocket's axes. `measured` is for the
+   * in-page core: `applyAndEval` takes it as `faces`, and a mount on any of
+   * these faces is then placed before it is written. A custom part has
    * `part.get` and `part.names`. No tool of an agent's.
    */
   "component.faces": { params: P & ComponentFacesIn; result: ComponentFacesOut };

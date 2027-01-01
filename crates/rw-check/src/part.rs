@@ -3,12 +3,17 @@
 //! one on the outside has no drag (`RW-W152`), and one mounted on something
 //! that is not worked out is not where its mount puts it (`RW-W153`).
 
+use rw_geom::Geometry;
+use rw_geom::frames::roll_about_x;
 use rw_mass::inactive_members;
-use rw_model::{AnchorKind, Diagnostic, EvalShape, EvaluatedModel, MountStatus, PartStatus};
+use rw_model::{
+    AnchorKind, Diagnostic, EvalComponent, EvalShape, EvaluatedModel, MountStatus, PartStatus,
+    PlacedPart,
+};
 
 use crate::diag::{self, diag};
 
-pub(crate) fn placed_part_diags(model: &EvaluatedModel) -> Vec<Diagnostic> {
+pub(crate) fn placed_part_diags(model: &EvaluatedModel, geometry: &Geometry) -> Vec<Diagnostic> {
     let skip = inactive_members(model);
     let mut out = Vec::new();
     for c in &model.components {
@@ -59,7 +64,7 @@ pub(crate) fn placed_part_diags(model: &EvaluatedModel) -> Vec<Diagnostic> {
                     .into(),
             ));
         }
-        if c.containment == AnchorKind::Surface {
+        if c.containment == AnchorKind::Surface || is_outside(model, geometry, c, p) {
             out.push(diag(
                 diag::W_PART_DRAG,
                 Some(format!("/c/{}/attach", c.id)),
@@ -77,4 +82,49 @@ pub(crate) fn placed_part_diags(model: &EvaluatedModel) -> Vec<Diagnostic> {
         }
     }
     out
+}
+
+/// Whether the middle of a copy of `c` is outside the airframe it is attached
+/// in: a `radial` or a mount can put it there, whatever `attach` says.
+fn is_outside(
+    model: &EvaluatedModel,
+    geometry: &Geometry,
+    c: &EvalComponent,
+    p: &PlacedPart,
+) -> bool {
+    let Some(solid) = &p.solid else { return false };
+    let of = |id: &str| geometry.components.iter().find(|g| g.id == id);
+    let mut up = c.parent.as_deref();
+    let hull = loop {
+        let Some(h) = up.and_then(|id| model.components.iter().find(|c| c.id == id)) else {
+            return false;
+        };
+        if matches!(
+            h.shape,
+            EvalShape::BodyTube { .. } | EvalShape::NoseCone { .. } | EvalShape::Transition { .. }
+        ) {
+            break h;
+        }
+        up = h.parent.as_deref();
+    };
+    let (Some(hull), Some(own)) = (of(&hull.id), of(&c.id)) else {
+        return false;
+    };
+    let radius = hull.outer.iter().fold(0.0_f64, |r, p| r.max(p.r));
+    let pose = p.pose(c.x_fore);
+    let corners = solid.corners().map(|q| pose.apply(q));
+    own.instances.iter().any(|i| {
+        let (mut min, mut max) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for q in corners.iter().map(|q| roll_about_x(*q, i.roll)) {
+            for k in 0..3 {
+                min[k] = min[k].min(q[k] + i.offset[k]);
+                max[k] = max[k].max(q[k] + i.offset[k]);
+            }
+        }
+        let middle = [1, 2].map(|k| (min[k] + max[k]) / 2.0);
+        let off = |h: &rw_geom::InstanceGeometry| {
+            (middle[0] - h.offset[1]).hypot(middle[1] - h.offset[2])
+        };
+        radius > 0.0 && hull.instances.iter().all(|h| off(h) > radius)
+    })
 }

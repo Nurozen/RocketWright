@@ -415,3 +415,74 @@ fn a_component_without_its_document_builds_nothing_and_says_so() {
     assert_eq!(volume_of(&s, "rail"), Some(21.0));
     assert!(s.model.diagnostics.is_empty(), "{:?}", s.model.diagnostics);
 }
+
+/// A file of the document is not the part that is in the rocket, and says so;
+/// with the component it is.
+#[test]
+fn an_export_has_the_values_of_the_component_it_names() {
+    use rw_api::{ExportFileIn, ExportOut};
+    let (d, _, mut s) = project("pp-export", &[("a", plain("10 mm")), ("b", plain("9 mm"))]);
+    two(&mut s);
+    let export = |s: &mut Session, more: Value| -> Result<ExportOut, ApiError> {
+        let mut i = json!({ "format": "stl", "part": "a", "path": "out/" });
+        (i.as_object_mut().unwrap()).extend(more.as_object().unwrap().clone());
+        let i: ExportFileIn = serde_json::from_value(i).unwrap();
+        let got = s.execute(&Command::ExportFile(i), &ctx())?;
+        let Response::ExportFile(o) = got else {
+            panic!("export_file");
+        };
+        Ok(o)
+    };
+    let volume = |o: &ExportOut| o.solids[0].volume_mm3;
+    let codes =
+        |o: &ExportOut| -> Vec<String> { o.diagnostics.iter().map(|d| d.code.clone()).collect() };
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-3, "{a} {b}");
+    let own = export(&mut s, json!({})).unwrap();
+    near(volume(&own), 21.0);
+    assert_eq!(codes(&own), ["RW-W307"]);
+    let said = &own.diagnostics[0];
+    assert!(
+        said.message.contains("`far` has a (length = 0.03 m)"),
+        "{said:?}"
+    );
+    assert!(!said.message.contains("`near`"), "{said:?}");
+
+    for (format, file) in [("stl", "far.stl"), ("3mf", "far.3mf"), ("step", "far.step")] {
+        let more = json!({ "format": format, "components": ["far"] });
+        let o = export(&mut s, more).unwrap();
+        near(volume(&o), 61.0);
+        assert_eq!(
+            (codes(&o), o.files[0].path.as_str()),
+            (vec![], &*format!("out/{file}"))
+        );
+        assert!(d.path().join("out").join(file).exists());
+    }
+    let preview = json!({ "format": "stl", "part": "a", "components": ["far"] });
+    let preview: ExportFileIn = serde_json::from_value(preview).unwrap();
+    let preview = s.part_preview_within(&preview, 1 << 20).unwrap();
+    assert_eq!(preview.solids[0].name, "far");
+    // The other one is as the document has it.
+    near(
+        volume(&export(&mut s, json!({ "components": ["near"] })).unwrap()),
+        21.0,
+    );
+    for (more, says) in [
+        (json!({ "components": ["near", "far"] }), "several"),
+        (
+            json!({ "components": ["body"] }),
+            "does not place the part `a`",
+        ),
+        (
+            json!({ "part": "b", "components": ["far"] }),
+            "does not place the part `b`",
+        ),
+    ] {
+        let e = export(&mut s, more).unwrap_err();
+        assert!(e.message.contains(says) && e.hint.is_some(), "{e:?}");
+    }
+    // A part nothing gives values to says nothing.
+    assert_eq!(
+        codes(&export(&mut s, json!({ "part": "b" })).unwrap()),
+        [""; 0]
+    );
+}

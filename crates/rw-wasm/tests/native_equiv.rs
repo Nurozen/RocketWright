@@ -42,7 +42,7 @@ fn eval_and_check_equal_the_session() {
     // The 12 concept-tree parts plus the stowed streamer and flight computer.
     assert_eq!(m.components.len(), 14);
 
-    let d = rw_wasm::api::apply_and_eval(&files, "[]").expect("apply_and_eval");
+    let d = rw_wasm::api::apply_and_eval(&files, "[]", "").expect("apply_and_eval");
     assert_eq!(&d.evaluated, s.model());
     assert_eq!(
         &d.check,
@@ -96,7 +96,7 @@ fn custom_parts_read_alike() {
 
     let alike = |s: &Session, status: PartStatus| {
         let files = files_json(s);
-        let got = rw_wasm::api::apply_and_eval(&files, "[]").unwrap();
+        let got = rw_wasm::api::apply_and_eval(&files, "[]", "").unwrap();
         assert_eq!(&got.evaluated, s.model());
         assert_eq!(got.check, page_report(s));
         assert!(got.check.inputs.contains_key(PART_LOCK));
@@ -137,12 +137,12 @@ fn custom_parts_read_alike() {
 
     // A draft that changes what the part reads: no stale number in the preview.
     let op = r#"[{"op":"replace","path":"/params/sled_gap/value","value":"4 mm"}]"#;
-    let draft = rw_wasm::api::apply_and_eval(&files_json(&s), op).unwrap();
+    let draft = rw_wasm::api::apply_and_eval(&files_json(&s), op, "").unwrap();
     assert_eq!(draft.evaluated.parts["sled"].status, PartStatus::Pending);
     assert_eq!(draft.evaluated.parts["sled"].row, None);
     // One that does not.
     let op = r#"[{"op":"replace","path":"/name","value":"Other"}]"#;
-    let draft = rw_wasm::api::apply_and_eval(&files_json(&s), op).unwrap();
+    let draft = rw_wasm::api::apply_and_eval(&files_json(&s), op, "").unwrap();
     assert_eq!(draft.evaluated.parts, s.model().parts);
     drop(s);
 
@@ -198,7 +198,7 @@ attach = { to = "sled_a.aft", at = "fore" }
     };
     let alike = |s: &Session| {
         let files = files_json(s);
-        let got = rw_wasm::api::apply_and_eval(&files, "[]").unwrap();
+        let got = rw_wasm::api::apply_and_eval(&files, "[]", "").unwrap();
         assert_eq!(&got.evaluated, s.model());
         assert_eq!(got.check, page_report(s));
         assert_eq!(got.evaluated.model_hash, s.model().model_hash);
@@ -239,7 +239,7 @@ attach = { to = "sled_a.aft", at = "fore" }
 
     // A draft of one copy's value: its row is gone at once, the other's is not.
     let op = r#"[{"op":"replace","path":"/c/sled_b/params/length","value":"90 mm"}]"#;
-    let draft = rw_wasm::api::apply_and_eval(&files_json(&s), op).unwrap();
+    let draft = rw_wasm::api::apply_and_eval(&files_json(&s), op, "").unwrap();
     assert_eq!(
         shape(&draft.evaluated, "sled_a").status,
         PartStatus::Current
@@ -302,7 +302,7 @@ mount = { on = { component = "airframe", face = "s1/aft", label = "Aft end" }, t
     };
     let status = |m: &rw_model::EvaluatedModel, id: &str| shape(m, id).mount.unwrap().status;
     let alike = |s: &Session| {
-        let got = rw_wasm::api::apply_and_eval(&files_json(s), "[]").unwrap();
+        let got = rw_wasm::api::apply_and_eval(&files_json(s), "[]", "").unwrap();
         assert_eq!(&got.evaluated, s.model());
         assert_eq!(got.check, page_report(s));
         got.evaluated
@@ -365,7 +365,7 @@ mount = { on = { component = "airframe", face = "s1/aft", label = "Aft end" }, t
     // both of what they sit on; one of its bore only the face.
     let draft = |field: &str, value: &str| {
         let op = format!(r#"[{{"op":"replace","path":"/c/airframe/{field}","value":"{value}"}}]"#);
-        let got = rw_wasm::api::apply_and_eval(&files_json(&s), &op).unwrap();
+        let got = rw_wasm::api::apply_and_eval(&files_json(&s), &op, "").unwrap();
         (
             status(&got.evaluated, "on_part"),
             status(&got.evaluated, "on_face"),
@@ -383,6 +383,19 @@ mount = { on = { component = "airframe", face = "s1/aft", label = "Aft end" }, t
         draft("name", "Tube"),
         (MountStatus::Current, MountStatus::Current)
     );
+
+    // A face that nothing was mounted on before has no row; the page that had
+    // it measured gives it along.
+    let rows = std::mem::take(&mut lock.faces);
+    let mut files: BTreeMap<String, String> = serde_json::from_str(&files_json(&s)).unwrap();
+    files.insert(PART_LOCK.to_owned(), lock.to_text());
+    let files = serde_json::to_string(&files).unwrap();
+    let with = |faces: &str| {
+        let got = rw_wasm::api::apply_and_eval(&files, "[]", faces).unwrap();
+        got.evaluated
+    };
+    assert_eq!(status(&with(""), "on_face"), MountStatus::Pending);
+    assert_eq!(with(&serde_json::to_string(&rows).unwrap()), built);
 }
 
 #[test]
@@ -430,7 +443,7 @@ fn draft_preview_equals_the_committed_patch() {
     )
     .unwrap();
     let preview =
-        rw_wasm::api::apply_and_eval(&files, &serde_json::to_string(&ops).unwrap()).unwrap();
+        rw_wasm::api::apply_and_eval(&files, &serde_json::to_string(&ops).unwrap(), "").unwrap();
     let ctx = CallCtx {
         origin: Origin::Ui,
         thread: None,

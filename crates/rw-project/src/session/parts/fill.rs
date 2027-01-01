@@ -23,7 +23,7 @@ use rw_model::{EvalPart, PartRow, PartStatus};
 use rw_part::document::path_of;
 use rw_part::worker::{BuildPart, CadError, PartBuilt};
 
-use super::settle::{Kernel, Wanted, no_such_face, request, row};
+use super::settle::{Kernel, Wanted, face_question, no_such_face, request, row};
 use super::upgrade::{Rebuilt, explained};
 use super::{BuildTicket, Missing, PartRules, Session, SharedSession, Task, err, unavailable};
 use crate::cad::cache::PartCache;
@@ -112,7 +112,7 @@ type Step<'a> = dyn FnMut(&mut Session) -> Result<Option<Job>, ApiError> + 'a;
 /// Builds everything pending that can be built. `with` gives the session to a
 /// step; it is free in between, while the kernel works. `solids`: then has the
 /// meshes made and the solids checked too, for the people who look at them.
-fn fill(
+pub(super) fn fill(
     solids: bool,
     mut with: impl FnMut(&mut Step<'_>) -> Result<Option<Job>, ApiError>,
 ) -> Result<(), ApiError> {
@@ -124,7 +124,13 @@ fn fill(
         job.or_else(|| s.next_drawing())
             .or_else(|| s.next_solids().map(Job::Solids))
     };
-    let mut job = with(&mut |s| Ok(next(s, None)))?;
+    let mut keep = None;
+    // The questions about solids that were answered in this run.
+    let mut answered: BTreeSet<String> = BTreeSet::new();
+    let mut job = with(&mut |s| {
+        keep = Some(s.parts.cache.keep_all());
+        Ok(next(s, None))
+    })?;
     while let Some(now) = job {
         job = match now {
             Job::Fill { id, key, ticket } => {
@@ -156,7 +162,14 @@ fn fill(
                 with(&mut |s| Ok(if gone { None } else { next(s, None) }))?
             }
             Job::Solids(ticket) => {
-                let gone = ticket.build().is_err();
+                let (cache, names) = (ticket.cache.clone(), ticket.names());
+                // Asked again, it would be asked for ever.
+                let lost: Vec<&String> = names.iter().filter(|n| answered.contains(*n)).collect();
+                for name in &lost {
+                    cache.note_fault(name, "its answer could not be kept".to_owned());
+                }
+                let gone = lost.is_empty() && ticket.build().is_err();
+                answered.extend(names.into_iter().filter(|n| cache.fault(n).is_none()));
                 with(&mut |s| {
                     if s.look_again() {
                         s.emit(SessionEvent {
@@ -209,7 +222,7 @@ impl Comparison {
         if let Err(e) = built.as_ref()
             && !unavailable(e)
         {
-            self.cache.keep_fault(&self.request.key, &e.to_string());
+            self.cache.keep_fault(&self.request.key, e);
         }
         built
     }
@@ -263,6 +276,23 @@ impl Session {
     /// Without a worker they stay pending, which is no error.
     pub fn fill_parts(&mut self) -> Result<(), ApiError> {
         fill(false, |step| step(self))
+    }
+
+    /// [`Session::fill_parts`] for somebody who asks for it: what ended in a fault
+    /// is tried once more, which nobody does on their own.
+    pub(in crate::session) fn build_again(&mut self) -> Result<(), ApiError> {
+        let (lock, rocket, pin) = (self.store.lock(), self.rocket(), self.cad.kernel_pin());
+        for used in rocket.uses(lock).values() {
+            if let Some(key) = rocket.part(lock, used).0.key {
+                (self.parts.cache).forget_fault(&parts::build_key(&key, pin));
+            }
+        }
+        for face in rocket.faces() {
+            if let Some(asked) = face_question(lock, &rocket, &face, pin) {
+                self.parts.cache.forget_fault(&asked);
+            }
+        }
+        self.fill_parts()
     }
 
     /// Keeps what a comparison found, and tells whoever shows the parts: an

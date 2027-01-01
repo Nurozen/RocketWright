@@ -136,9 +136,10 @@ impl Cx {
         );
     }
 
+    /// A table in a field is met twice, as the field and as the table.
     fn keep(&mut self, place: String, note: &Note) {
-        if !note.is_empty() {
-            self.comments.insert(place, note.clone());
+        if !note.is_empty() && self.comments.get(&place) != Some(note) {
+            self.comments.entry(place).or_default().join(note.clone());
         }
     }
 }
@@ -475,9 +476,13 @@ fn document(cx: &mut Cx, tree: &Node) -> PartDoc {
     }
     t.finish(cx, nothing_more);
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )] // clamped
     {
-        doc.next_id = next.clamp(1.0, 9e15) as u64;
+        doc.next_id = next.clamp(1.0, super::MAX_ID as f64) as u64;
     }
     // A hand edit may have used a number without counting it.
     doc.count_ids();
@@ -585,15 +590,24 @@ fn item_id(cx: &mut Cx, t: &mut Fields<'_>, example: &str) -> Option<String> {
     Some(id)
 }
 
-/// Where comments of a list's item are kept: by its id when it has one.
+/// Where comments of a list's item are kept: by its id, or by what it points
+/// at, so that they stay with it when others come and go.
 pub(super) fn place_of(list: &str, n: &Node, i: usize) -> String {
-    let id = match &n.val {
-        Val::Table(entries) => entries.iter().find(|e| e.key == "id"),
-        _ => None,
+    let text = |is: &dyn Fn(&str) -> bool| {
+        let Val::Table(entries) = &n.val else {
+            return None;
+        };
+        entries.iter().find_map(|e| match &e.node.val {
+            Val::Text(t) if is(&e.key) => Some((e.key.as_str(), t)),
+            _ => None,
+        })
     };
-    match id.map(|e| &e.node.val) {
-        Some(Val::Text(id)) => format!("{list}/{id}"),
-        _ => format!("{list}/{i}"),
+    if let Some((_, id)) = text(&|k| k == "id") {
+        return format!("{list}/{id}");
+    }
+    match text(&|k| RefKind::from_key(k).is_some()) {
+        Some((kind, name)) => format!("{list}/{kind} {name}"),
+        None => format!("{list}/{i}"),
     }
 }
 
@@ -768,7 +782,7 @@ fn field(cx: &mut Cx, n: &Node, d: &FieldDef, ptr: &str, place: &str) -> Option<
             let had = cx.found.len();
             let mut out = Vec::new();
             for (i, n) in items.iter().enumerate() {
-                let (ptr, place) = (format!("{ptr}/{i}"), format!("{place}/{i}"));
+                let (ptr, place) = (format!("{ptr}/{i}"), place_of(place, n, i));
                 out.extend(reference(cx, n, &ptr, &place, of));
             }
             let len = items.len();
@@ -1043,7 +1057,8 @@ fn sketch(cx: &mut Cx, t: &mut Fields<'_>) -> Sketch {
             )
             .and_then(|n| {
                 let of = [RefKind::SketchCurve, RefKind::Edge, RefKind::Axis];
-                reference(cx, n, &format!("{ptr}/curve"), "", &of)
+                let place = format!("{}/curve", c.place);
+                reference(cx, n, &format!("{ptr}/curve"), &place, &of)
             })
         } else {
             None
@@ -1310,8 +1325,9 @@ fn entity(cx: &mut Cx, t: &mut Fields<'_>) -> Option<Entity> {
         }
         _ => {
             let from = t.need(cx, "from", "name the edge, corner or flat face to project")?;
+            let place = format!("{}/from", t.place);
             Geometry::Projected {
-                from: reference(cx, from, &t.at("from"), "", PROJECTED)?,
+                from: reference(cx, from, &t.at("from"), &place, PROJECTED)?,
             }
         }
     };
@@ -1457,7 +1473,7 @@ fn appearance(cx: &mut Cx, n: &Node, ptr: &str) -> Option<Appearance> {
             cx,
             n,
             &format!("{at}/{i}"),
-            &format!("{at}/{i}"),
+            &place_of(&at, n, i),
             &of,
         ));
     }

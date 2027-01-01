@@ -18,6 +18,8 @@ use rw_api::{
 };
 use rw_model::PartLook;
 use rw_model::components::appearance;
+use rw_model::diag::Diagnostic;
+use rw_model::parts::{PartUse, used_by};
 use rw_part::looks::land;
 use rw_part::mesh::MeshFile;
 use rw_part::worker::{
@@ -31,7 +33,7 @@ use rw_solid::write::threemf::ThreeMfObject;
 use rw_solid::{ExportOptions, MeshSolid};
 
 use super::read::thread;
-use super::{Missing, Session, bad_answer, err, with_hint};
+use super::{Missing, Session, bad_answer, err, refuse_failed, with_hint};
 use crate::export_parts::{self, Computed, FileBytes, six};
 use crate::layout::sha256_hex;
 use crate::session::interop_cmd::export_path;
@@ -140,12 +142,15 @@ impl Session {
         let chord = gate(i)?;
         let options = options(i, chord, self.bed_mm())?;
         let target = export_path(i)?;
-        let looked = self.look_now(id)?;
+        let (used, name_of) = self.exported_use(i)?;
+        let looked = self.look_now_at(&used)?;
         let built =
             (looked.built).ok_or_else(|| bad_answer("a part was looked at and is not there"))?;
-        let name = self.document(id)?.name.clone();
+        let doc = self.document(id)?;
+        refuse_failed(id, doc, &built)?;
+        let name = doc.name.clone();
 
-        let flat = self.flat(i, &looked.request, &built)?;
+        let flat = self.flat(i, id, &looked.request, &built)?;
         let shape = if i.format == ExportFormat::Step {
             let format = PartFormat::Step {
                 product: name.clone(),
@@ -153,7 +158,7 @@ impl Session {
             let (said, bytes) = self.exported(looked.request, format)?;
             Shape::Step(said, bytes)
         } else if is_drawing(i.format) {
-            let plates = flat.clone().map_err(|why| not_flat(id, &why))?;
+            let plates = flat.clone().map_err(|why| not_flat(&why))?;
             let drawn = plates
                 .iter()
                 .map(|p| self.drawing(&looked.request, p, chord));
@@ -162,7 +167,7 @@ impl Session {
             Shape::Meshes(self.meshed(id, looked.request, &built, chord)?)
         };
         let names = (&*self.model.name, &*name);
-        let computed = files(i, id, names, &built, chord, options.bed_mm, shape)?;
+        let computed = files(i, &name_of, names, &built, chord, options.bed_mm, shape)?;
 
         // The rocket's hash says nothing of a part, so the digest does.
         let digest = {
@@ -176,12 +181,77 @@ impl Session {
         let targets = export_parts::targets(&self.root, target, &names, i.allow_outside)?;
         let mut out = export_parts::deliver(computed, &targets, i.dry_run)?;
         out.threads = self.threads(id, &built);
+        if i.components.is_empty() {
+            out.diagnostics.extend(self.own_values(id));
+        }
         out.options = Some(options);
         out.formats = formats(flat.err());
         let can = out.formats.iter().filter(|f| f.writable);
         out.writable_formats = can.map(|f| f.format).collect();
         out.approval = Some(export_parts::approval(&hash, names, digest));
         Ok(out)
+    }
+
+    /// The use of the part `i` is about, and what its files are named after: the
+    /// part as its document has it, or as the component in `components` does.
+    pub(super) fn exported_use(&self, i: &ExportFileIn) -> Result<(PartUse, String), ApiError> {
+        let id = i.part.as_deref().unwrap_or_default();
+        // What is wrong with the document comes first.
+        self.document(id)?;
+        let Some(c) = i.components.first() else {
+            return Ok((PartUse::plain(id), id.to_owned()));
+        };
+        let placed = super::placed(&self.model).find(|(name, _)| name == c);
+        match placed {
+            Some((_, p)) if p.document == id && p.key.is_some() => Ok((used_by(p), c.clone())),
+            Some((_, p)) if p.document == id => Err(with_hint(
+                err(
+                    ApiErrorCode::InvalidInput,
+                    format!("the values `{c}` gives the part `{id}` cannot be used"),
+                ),
+                "design_check says what is wrong with them",
+            )),
+            _ => {
+                let by = self.placed_by(id);
+                let by: Vec<String> = by.iter().map(|c| format!("`{c}`")).collect();
+                Err(with_hint(
+                    err(
+                        ApiErrorCode::InvalidInput,
+                        format!("`{c}` does not place the part `{id}`"),
+                    ),
+                    match by.is_empty() {
+                        true => format!("no component places `{id}`; leave `components` out"),
+                        false => format!("it is placed by {}", by.join(", ")),
+                    },
+                ))
+            }
+        }
+    }
+
+    /// That components have the part `id` at values its document does not have:
+    /// a file of the document is then not the part that is in the rocket.
+    fn own_values(&self, id: &str) -> Option<Diagnostic> {
+        let plain = self.model.parts.get(id)?.key.as_ref();
+        let other: Vec<(&str, String)> = (super::placed(&self.model))
+            .filter(|(_, p)| p.document == id && p.key.is_some() && p.key.as_ref() != plain)
+            .map(|(c, p)| (c, used_by(p).id()))
+            .collect();
+        let (first, _) = *other.first().as_ref()?;
+        let each: Vec<String> = (other.iter())
+            .map(|(c, values)| format!("`{c}` has {values}"))
+            .collect();
+        let what = format!(
+            "the file has the part `{id}` with the values of its document; in the rocket {}",
+            each.join("; ")
+        );
+        let hint = format!(
+            "to export it as `{first}` has it, give `components` [\"{first}\"] too \
+             (--component {first})"
+        );
+        Some(
+            rw_solid::diag::warning(rw_solid::diag::W_OWN_VALUES, Some(first), what)
+                .with_hint(hint),
+        )
     }
 
     /// The bodies of the part `id` as the writers take them.
@@ -222,17 +292,18 @@ impl Session {
     fn flat(
         &mut self,
         i: &ExportFileIn,
+        id: &str,
         part: &BuildPart,
         built: &PartBuilt,
     ) -> Result<Result<Vec<Plate>, String>, ApiError> {
-        let unknown = || Ok(Err("whether it is flat was not looked at".to_owned()));
+        let unknown = || Ok(Err("whether this one is was not looked at".to_owned()));
         if is_drawing(i.format) {
-            return self.plates(part, built);
+            return self.plates(id, part, built);
         }
         if !i.dry_run || !matches!(self.parts.missing, Missing::Ask { meshes: true, .. }) {
             return unknown();
         }
-        let flat = self.plates(part, built);
+        let flat = self.plates(id, part, built);
         if let (Err(_), Some(t)) = (&flat, &mut self.parts.ticket) {
             t.spare = true;
         }
@@ -265,14 +336,12 @@ impl Session {
     }
 }
 
-pub(super) fn not_flat(id: &str, why: &str) -> ApiError {
+const NEEDS_FLAT: &str = "DXF and SVG need a flat part";
+
+pub(super) fn not_flat(why: &str) -> ApiError {
     with_hint(
-        err(
-            ApiErrorCode::InvalidInput,
-            format!("`{id}` has no flat outline to cut along: {why}"),
-        ),
-        "a plate has two flat sides and every edge square to them; export another shape as \
-         stl, 3mf or step",
+        err(ApiErrorCode::InvalidInput, format!("{NEEDS_FLAT}: {why}")),
+        "export it as stl, 3mf or step",
     )
 }
 
@@ -290,6 +359,8 @@ pub(super) fn gate(i: &ExportFileIn) -> Result<f64, ApiError> {
     let step = i.format == ExportFormat::Step;
     let refused = (i.part_options().into_iter()).find(|o| match *o {
         "part" | "bed" => false,
+        // The one that places the part, for its values ([`Session::exported_use`]).
+        "components" => i.components.len() != 1,
         "tolerance" => step,
         // The worker writes it, and it turns and moves nothing.
         "placement" => step && i.placement == Some(ExportPlacement::Print),
@@ -300,8 +371,9 @@ pub(super) fn gate(i: &ExportFileIn) -> Result<f64, ApiError> {
         None => {}
         Some("components") => {
             return wrong(
-                "`part` and `components` are both given".to_owned(),
-                "export the custom part and the components in two calls",
+                "`part` is given with several `components`".to_owned(),
+                "give the one component whose values the part is to have, and export other \
+                 components in another call",
             );
         }
         Some("tolerance") => {
@@ -384,7 +456,8 @@ fn formats(round: Option<String>) -> Vec<ExportFormatAvailability> {
         ExportFormatAvailability {
             format,
             writable: reason.is_none(),
-            reason: reason.map(|why| format!("DXF and SVG need a flat part: {why}")),
+            reason: reason
+                .map(|why| format!("{NEEDS_FLAT}: {why}. Export it as STL, 3MF or STEP.")),
         }
     };
     FORMATS.into_iter().map(of).collect()

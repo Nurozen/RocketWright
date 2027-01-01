@@ -565,9 +565,9 @@ current folder. How the source is pinned and patched, and how to move the pin:
   `RW_CAD_WORKER` these are skipped.
 - `make cad-bench` measures the time budgets of custom parts on this machine and
   prints a table; it is never a gate. It times the CLI as the app ships it
-  (`make bin-shipped`, `target/release/rocketwright`) and refuses the one in
-  `target/rw-plain`, in which the session takes five to ten times as long. What
-  it said last is in [cad-foundation.md](cad-foundation.md).
+  (`make bin-shipped`, `target/release/rocketwright`) and refuses any
+  build for testing, in which the session takes five to ten times as long. What it
+  said last is in [cad-foundation.md](cad-foundation.md).
 - `make cad-sync-gate` says whether everything still holds at the pinned kernel,
   for whoever moves the pin: [cad-kernel-sync.md](cad-kernel-sync.md).
 - `rocketwright cad doctor` says whether custom parts work: the pin this build
@@ -584,14 +584,20 @@ refuses to limit a process:
 
 | Limit | Value | Then |
 | --- | --- | --- |
-| One request | 120 s, or `timeout` of `[cad]` in `rocketwright.toml` | The worker is killed, the caller gets `cad_deadline`, the next request starts another |
+| One request | 120 s, or `timeout` of `[cad]` in `rocketwright.toml`, a day at most (a longer one is a finding of the check, and not used) | The worker is killed, the caller gets `cad_deadline`, the next request starts another |
 | Memory | 4 GB, or `memory_mb` of `[cad]` (256 at least) | The same, with `cad_memory`; polled every 50 ms, so it can be passed for a moment |
 | From start to greeting | 30 s | `cad_deadline` |
 | Nothing to do | 300 s | The worker ends |
 
 A worker keeps the last 12 parts it built, and as many component solids and STEP
 files. What outlasts it is on disk: 1,000 answers in `.rw/parts/` and 2,000 mesh
-files in `.rw/cache/parts/`, the oldest swept first. Both can be deleted.
+files or 512 MB of them in `.rw/cache/parts/`. The oldest answer and the mesh that
+was not used for longest are swept first. Answers a running command or
+the last check of the rocket works with are kept beside those 1,000. Both can be
+deleted. A sweep
+takes only files with a name the engine gives, and a folder that is a link is not
+used at all (`fsutil::own_dir`): a project from somebody else may have one that
+leads to the user's own files.
 
 Nothing else needs a worker: without one, everything but custom parts works,
 and those answer `cad_unavailable`. `RW_CAD_WORKER` names another program to

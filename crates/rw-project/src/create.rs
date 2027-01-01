@@ -460,6 +460,7 @@ pub fn create_project(
             delta,
             warnings: Vec::new(),
             solids: None,
+            diagnostics: None,
         }
     });
     if i.dry_run {
@@ -556,6 +557,7 @@ pub fn import_project(
                 delta,
                 warnings: Vec::new(),
                 solids: None,
+                diagnostics: None,
             },
             imported: plan.imported.clone(),
             diagnostics: plan.diagnostics.clone(),

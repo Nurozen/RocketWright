@@ -290,6 +290,13 @@ fn an_evaluation_error_on_the_part_refuses_export_and_preview() {
         .unwrap_err();
     assert_eq!(e.code, ApiErrorCode::InvalidInput, "{e:?}");
     assert!(!codes(&e).is_empty());
+    // The rocket as one STEP file is no print to look at.
+    let whole = ExportFileIn {
+        assembly: true,
+        ..of(ExportFormat::Step, &["nose"], None)
+    };
+    let e = s.export_preview(&whole).unwrap_err();
+    assert!(e.message.contains("`assembly` has no preview"), "{e:?}");
     // The whole rocket holds the ring: refused too.
     assert!(export(&mut s, of(ExportFormat::Stl, &[], Some("out/rocket.stl"))).is_err());
     assert_eq!(tree(d.path()), before, "nothing was written");

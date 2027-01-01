@@ -135,6 +135,7 @@ impl Session {
                 delta: CheckDelta::between(&self.report, &self.report, None),
                 warnings: Vec::new(),
                 solids: None,
+                diagnostics: None,
             },
             dataset,
         })

@@ -43,6 +43,35 @@ fn with_block(tag: &str) -> (TempDir, Arc<Fake>, Session) {
     (d, cad, s)
 }
 
+/// A mesh file somebody damaged is made again, and the picture is of the part
+/// and no box: also when neither its length nor its time says so.
+#[test]
+fn a_damaged_mesh_is_made_again_for_a_picture() {
+    let (d, cad, mut s) = with_block("pp-damaged");
+    let good = picture(&mut s, &of("block")).unwrap().scene.request;
+    let all = || std::fs::read_dir(d.path().join(crate::cad::MESH_CACHE)).unwrap();
+    let file = all().next().unwrap().unwrap().path();
+    let bytes = std::fs::read(&file).unwrap();
+    let mut flipped = bytes.clone();
+    *flipped.last_mut().unwrap() ^= 1;
+    for (harm, hidden) in [(&b""[..], false), (&flipped, false), (&flipped, true)] {
+        let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+        std::fs::write(&file, harm).unwrap();
+        let time = match hidden {
+            true => written,
+            false => written - std::time::Duration::from_secs(60),
+        };
+        let f = std::fs::File::options().write(true).open(&file).unwrap();
+        f.set_modified(time).unwrap();
+        cad.asked();
+        let p = picture(&mut s, &of("block")).unwrap();
+        assert_eq!(p.scene.notes, [""; 0]);
+        assert_eq!(p.scene.request, good);
+        assert_eq!(cad.asked(), ["block"]);
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    }
+}
+
 #[test]
 fn a_part_that_is_not_placed_is_drawn_as_the_document_has_it() {
     let (_d, cad, mut s) = with_block("pp-plain");

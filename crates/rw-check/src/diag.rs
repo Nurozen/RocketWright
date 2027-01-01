@@ -31,12 +31,13 @@ codes! {
     E_PROTRUSION = "RW-E157", "protrusion", Error, "An internal component sticks out of its parent tube.";
     E_SOLIDS_OVERLAP = "RW-E158", "solid-interference", Error, "A custom part shares space with another solid: more than the `interference` of the project's `[cad]` table (0.01 mm^3 unless set). Faces that touch are no interference.";
     E_PART_BORE_FIT = "RW-E159", "part-bore-fit", Error, "A custom part does not fit in the tube it is in: it reaches beyond the wall of the bore, or out of an end where the rocket ends.";
+    E_PART_FEATURE = "RW-E160", "part-feature-failed", Error, "A feature of a custom part does not build, or refers to something that is no longer there, so the part is without it. Such a part is not exported.";
     W_MOTOR_UNRESOLVED = "RW-W101", "motor-unresolved", Warning, "A configured motor was not resolved to a thrust curve, so it is missing from mass and motor checks.";
     W_LOW_THRUST_TO_WEIGHT = "RW-W102", "low-thrust-to-weight", Warning, "The liftoff thrust-to-weight ratio is below 5.";
     W_MOTOR_SUBSTITUTED = "RW-W103", "motor-substituted", Warning, "An imported motor had no curve offline, so the nearest built-in generic curve by impulse class and diameter stands in for it. Accept it with `accept_substitution = true` on the configuration's motor.";
     W_FIN_TAB_SHORT = "RW-W150", "fin-tab-short", Warning, "A fin tab is shallower than the body wall, so it does not reach through it.";
     W_PART_PENDING = "RW-W151", "part-not-built", Warning, "A placed custom part is not built for what the project says now, so its size, its material mass and its centre of mass are missing.";
-    W_PART_DRAG = "RW-W152", "part-drag", Warning, "A custom part is placed on the outside of the airframe, and its drag is not modelled.";
+    W_PART_DRAG = "RW-W152", "part-drag", Warning, "A custom part is on the outside of the airframe, placed there or moved out through the wall, and its drag is not modelled.";
     W_MOUNT_PENDING = "RW-W153", "part-mount-pending", Warning, "What a custom part is mounted on is not worked out for what the project says now, so the part is where `attach` alone puts it.";
     W_PART_CLEARANCE = "RW-W154", "part-clearance", Warning, "A custom part is closer to a wall around it, that of its tube or of something in the tube, than the `clearance` of the project's `[cad]` table. Off until a project sets one.";
     W_OPENING_COVERED = "RW-W155", "opening-covered", Warning, "Something is within 5 mm of the mouth of a hole that its custom part marks `keep_clear`.";
