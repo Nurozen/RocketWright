@@ -14,7 +14,6 @@ import { OVERLAY_SELECTOR } from "../../apps/web/src/embed/bridge.ts";
 import { createHash } from "node:crypto";
 import { buildSurfacePacket } from "../bar/packet.ts";
 import { BAR_DATA_DIR, FABRICATE_CRITIC_PROMPT_PATH, isSurfaceId, PARTS_CRITIC_PROMPT_PATH, REPO_ROOT, SURFACE_CRITIC_PROMPT_PATH, SURFACES, type SurfaceId } from "../bar/paths.ts";
-import { createPreferences } from "../../apps/desktop/src/preferences.ts";
 import { STAND_IN_NOTE, stepMeta } from "../bar/seed-steps.ts";
 import { chooseSidecar, loadSurfaces, NO_STEP_NOTE, sidecarKindOf, surfaceFailures, surfacePromptPath, type SurfaceSpec } from "../bar/surfaces.ts";
 import { headCommit, notBuiltLine, parseArgs, SEEDED_RECENTS, seedSurfaceFixture, SURFACE_CAPTURE_DIR, SURFACE_CLOCK_MS, surfaceDesktopArgs, surfaceReport, surfaceScript, writeCaptureManifest, writeSurfaceSeed } from "../bar/visual.ts";
@@ -260,7 +259,6 @@ describe("custom-part surfaces", () => {
       expect(s.seed, id).toMatchObject({ fixture: "night-launch-lit", parts: true });
       expect(surfacePromptPath(s), id).toBe(PARTS_CRITIC_PROMPT_PATH);
       expect(s.mockup_differences?.length, id).toBeGreaterThan(0);
-      expect(s.settings?.partsWorkspace === true, id).toBe(id.startsWith("s-parts-"));
     });
   });
 
@@ -290,12 +288,6 @@ describe("custom-part surfaces", () => {
     expect(load({ seed: { ...seed, fixture: "simple" } })).toThrow(/fixtures\/simple has no custom parts/);
     expect(load({ references: ["../README.md"] })).toThrow(/not a file name/);
     expect(load({ thread: "s-nope" })).toThrow(/thread s-nope is not a fixture/);
-  });
-
-  it("writes the settings a surface needs into the profile main reads", () => {
-    const f = seedSurfaceFixture("zero-project", SURFACE_CLOCK_MS, (dir) => mkdirSync(dir, { recursive: true }), null, { partsWorkspace: true });
-    temps.push(f.scratch);
-    expect(createPreferences({ file: join(f.profile, "preferences.json"), readOnly: true }).get().partsWorkspace).toBe(true);
   });
 });
 

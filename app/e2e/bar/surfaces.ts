@@ -80,8 +80,6 @@ export interface SurfaceSpec {
   mockup_differences?: string[];
   /** The canned thread in the agent pane: a bundle of `tests/fixtures/lecturn/`. The capture's server then serves the seed hook, and no other. */
   thread?: string;
-  /** Tabs behind a setting that is off as shipped: the capture's profile turns it on. */
-  settings?: { partsWorkspace?: boolean };
   /** What must be in the page, and the overlay's element when the surface has one. Null until the surface is built. */
   ready: string | null;
   overlay: string | null;

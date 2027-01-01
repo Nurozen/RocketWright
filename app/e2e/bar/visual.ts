@@ -211,7 +211,6 @@ export const SEEDED_RECENTS = [
  * surface has one, else the sample rocket. Recent omits what the window has
  * open, so none of these is that project: the same three rows show whichever
  * way the window boots.
- * `settings` are choices of the Settings dialog the profile already has.
  * `init` runs `rw init <dir> --name=<name> --template=<template>`.
  */
 export function seedSurfaceFixture(
@@ -219,7 +218,6 @@ export function seedSurfaceFixture(
   clockMs: number,
   init: (dir: string, name: string, template: string) => void,
   seeded: { name: string; write: (dir: string) => void } | null = null,
-  settings: SurfaceSpec["settings"] = undefined,
 ): SurfaceFixture {
   const scratch = realpathSync(mkdtempSync(join(SCRATCH, "rw-bar-surface-")));
   const documents = join(scratch, "Documents");
@@ -235,7 +233,6 @@ export function seedSurfaceFixture(
     return { dir, name: r.name, lastOpened: new Date(clockMs - r.ageMs).toISOString() };
   });
   writeFileSync(join(profile, "recents.json"), `${JSON.stringify({ version: 1, recents, lastActive: null }, null, 2)}\n`);
-  if (settings !== undefined) writeFileSync(join(profile, "preferences.json"), `${JSON.stringify(settings, null, 2)}\n`);
   let project: string | null = null;
   if (boot === "project") {
     project = join(location, seeded?.name ?? "Sample rocket");
@@ -350,7 +347,7 @@ async function captureSurface(id: SurfaceId, dir: string, packets: boolean, size
   Object.assign(env, lecturn.env);
   const fixture = seedSurfaceFixture(spec.boot, SURFACE_CLOCK_MS, (projectDir, name, template) => {
     execFileSync(rw, ["init", projectDir, `--name=${name}`, `--template=${template}`, "--json"], { stdio: "ignore" });
-  }, spec.seed === undefined ? null : { name: spec.seed.name, write: (projectDir) => writeSurfaceSeed(spec.seed!, projectDir, rw) }, spec.settings);
+  }, spec.seed === undefined ? null : { name: spec.seed.name, write: (projectDir) => writeSurfaceSeed(spec.seed!, projectDir, rw) });
   env["RW_SEEDED_PROFILE"] = fixture.profile;
   env["RW_DOCUMENTS_DIR"] = fixture.documents;
   env["RW_BAR_CAPTURE_DIR"] = dir;

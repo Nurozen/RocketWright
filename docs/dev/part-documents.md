@@ -448,8 +448,8 @@ caller has to know beyond the types.
 ## In the app
 
 The Parts page (`app/apps/web/src/pages/parts/`, state in
-`state/slices/parts.ts`, `partFeatures.ts` and `partSketch.ts`) is behind the `partsWorkspace`
-setting until the workspace is whole. Each of its actions is one `part.edit`, so
+`state/slices/parts.ts`, `partFeatures.ts` and `partSketch.ts`) is shown unless
+the `partsWorkspace` setting is turned off. Each of its actions is one `part.edit`, so
 one step of the history.
 
 - **Duplicate** has no op of its own. The page sends the ops that make the part

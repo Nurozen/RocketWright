@@ -91,7 +91,7 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     look: "studio",
     brightness: NIGHT_BRIGHTNESS,
     units: "mm",
-    partsWorkspace: false,
+    partsWorkspace: true,
     setPartsWorkspace(on): void {
       if (ctx.get().ui.partsWorkspace !== on) ctx.patch("ui", { partsWorkspace: on });
     },

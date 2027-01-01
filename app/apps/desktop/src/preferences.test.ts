@@ -105,7 +105,7 @@ describe("createPreferences", () => {
   it("keeps the good fields of a partly corrupt file", () => {
     const good = join(dir, "partial.json");
     writeFileSync(good, JSON.stringify({ window: { x: "no" }, view: { section: true }, lastTab: 7, defaultDisplayUnits: { length: "in" } }));
-    expect(createPreferences({ file: good }).get()).toEqual({ window: null, view: { section: true }, lastTab: null, defaultDisplayUnits: { length: "in" }, partsWorkspace: false });
+    expect(createPreferences({ file: good }).get()).toEqual({ window: null, view: { section: true }, lastTab: null, defaultDisplayUnits: { length: "in" }, partsWorkspace: true });
   });
 
   it("waits to write window and view changes, then writes the latest", async () => {
@@ -132,12 +132,13 @@ describe("createPreferences", () => {
     expect(onDisk()).toMatchObject({ defaultDisplayUnits: { length: "in" } });
   });
 
-  it("writes the Parts tab's setting at once, and reads anything but true as off", async () => {
+  it("writes the Parts tab's setting at once, and reads anything but false as on", async () => {
     const prefs = createPreferences({ file, debounceMs: 60_000 });
-    expect(prefs.get().partsWorkspace).toBe(false);
-    await prefs.update(prefsPatch({ partsWorkspace: true }));
-    expect(onDisk()).toMatchObject({ partsWorkspace: true });
-    expect(prefsPatch({ partsWorkspace: "yes" })).toEqual({ partsWorkspace: false });
+    expect(prefs.get().partsWorkspace).toBe(true);
+    await prefs.update(prefsPatch({ partsWorkspace: false }));
+    expect(onDisk()).toMatchObject({ partsWorkspace: false });
+    expect(createPreferences({ file }).get().partsWorkspace).toBe(false);
+    expect(prefsPatch({ partsWorkspace: "yes" })).toEqual({ partsWorkspace: true });
   });
 
   it("does not rewrite when the default unit is unchanged", async () => {
@@ -176,6 +177,6 @@ describe("createPreferences", () => {
     const first = createPreferences({ file });
     await first.update({ lastTab: "configurations", view: { section: true }, window: { x: 5, y: 6, width: 1200, height: 700 } });
     await first.flush();
-    expect(createPreferences({ file }).get()).toEqual({ window: { x: 5, y: 6, width: 1200, height: 700 }, view: { section: true }, lastTab: "configurations", defaultDisplayUnits: null, partsWorkspace: false });
+    expect(createPreferences({ file }).get()).toEqual({ window: { x: 5, y: 6, width: 1200, height: 700 }, view: { section: true }, lastTab: "configurations", defaultDisplayUnits: null, partsWorkspace: true });
   });
 });

@@ -157,7 +157,7 @@ test.describe.serial("component export on the desktop", () => {
 
   test("every page tab takes a click in this window, with the chat pane and with the Export parts panel", async () => {
     const tabs = page.getByTestId("workspace.local-tab");
-    for (const label of ["Components", "Configurations", "Fabricate", "Components", "Fabricate", "Assembly"]) {
+    for (const label of ["Components", "Parts", "Configurations", "Fabricate", "Components", "Fabricate", "Assembly"]) {
       const tab = tabs.filter({ hasText: label });
       await tab.click({ timeout: 10_000 });
       await expect(tab).toHaveAttribute("aria-selected", "true");

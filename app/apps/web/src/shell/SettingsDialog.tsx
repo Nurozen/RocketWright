@@ -46,7 +46,7 @@ export function SettingsDialog({ host, onClose, onOpenProviders, onPartsWorkspac
       (p) => {
         if (!live) return;
         setUnits(lengthOf(p.defaultDisplayUnits));
-        setParts(p.partsWorkspace === true);
+        setParts(p.partsWorkspace !== false);
       },
       (e: unknown) => {
         if (live) setError(`Could not read your settings: ${errorText(e)}`);
@@ -118,7 +118,7 @@ export function SettingsDialog({ host, onClose, onOpenProviders, onPartsWorkspac
           <span>Show the Parts tab</span>
         </label>
         <p id={partsHintId} className="rw-ui-field__hint">
-          A workspace under Design for parts of your own, made from sketches and features. It is still being built.
+          A workspace under Design for parts of your own, made from sketches and features.
         </p>
       </div>
       {onOpenProviders !== undefined && (

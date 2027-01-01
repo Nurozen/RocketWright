@@ -310,9 +310,6 @@
     "mockup_differences": [
       "Values, names and proportions are drawn, not the fixture's: where they differ, the capture is right."
     ],
-    "settings": {
-      "partsWorkspace": true
-    },
     "thread": "s-parts-studio",
     "references": [
       "01-part-studio-window.png",
@@ -355,9 +352,6 @@
       "The strap slots are drawn with round ends. The sled's are square.",
       "The dimension values are not the sled's."
     ],
-    "settings": {
-      "partsWorkspace": true
-    },
     "references": [
       "03-sketch-constraint-state-colours.png",
       "04-sketch-constraints-dimensions-manager.png",
@@ -393,9 +387,6 @@
       "Values, names and proportions are drawn, not the fixture's: where they differ, the capture is right.",
       "The message names a 1.8 mm wall. The sled's walls are 2 mm, so rounding both edges builds up to 1 mm."
     ],
-    "settings": {
-      "partsWorkspace": true
-    },
     "references": [
       "06-extrude-dialog-live-preview.png",
       "07-fillet-dialog-feature-error.png"
@@ -472,9 +463,6 @@
       "The carrier's proportions and the 8 mm in the label are not the fixture's.",
       "Not required: the Pause button, the ring that shows the plan's progress, the dashed marker for the hole's old position, and the \"Agent is working\" chip, which shows only while the agent is writing."
     ],
-    "settings": {
-      "partsWorkspace": true
-    },
     "thread": "s-parts-agent",
     "references": [
       "02-feature-list-rollback-bar.png"

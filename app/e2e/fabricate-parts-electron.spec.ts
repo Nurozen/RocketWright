@@ -104,9 +104,6 @@ test.describe.serial("custom parts in Fabricate on the desktop", () => {
   test("the Parts page exports the open part to STEP", async () => {
     test.setTimeout(240_000);
     await page.getByTestId("fabricate.cancel").click();
-    await page.getByRole("button", { name: "Settings" }).first().click();
-    await page.getByText("Show the Parts tab").click();
-    await page.keyboard.press("Escape");
     await page.getByRole("tab", { name: "Parts", exact: true }).click();
     await page.locator('[data-testid="parts.tab"][data-part="carrier"]').click();
     await page.getByTestId("parts.menu").click();

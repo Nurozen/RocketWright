@@ -94,9 +94,6 @@ export function addPart(aux: AuxProject, part: string, ops: readonly unknown[]):
 export async function openPart(page: Page, aux: AuxProject, part: string): Promise<boolean> {
   await page.goto(`${WEB}?rpc=${encodeURIComponent(aux.rpc)}&http=${encodeURIComponent(aux.http)}&page=01`);
   await expect(viewport(page)).toHaveAttribute("data-ready", "true", { timeout: 60_000 });
-  await page.getByRole("button", { name: "Settings" }).first().click();
-  await page.getByText("Show the Parts tab").click();
-  await page.keyboard.press("Escape");
   if ((await vp<string>(page, "backend")) === "none") return false;
   await page.getByRole("tab", { name: "Parts", exact: true }).click();
   await clickPart(page, part);

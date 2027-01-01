@@ -91,7 +91,7 @@ export interface AppShellProps {
   railFooter?: ReactNode;
   /** State page id, exposed as `data-page` for page-specific shell sizing. */
   page?: string;
-  /** Show the Parts tab under Design (a setting, off as shipped). */
+  /** Show the Parts tab under Design (a setting, on as shipped). */
   partsWorkspace?: boolean;
 }
 
@@ -124,7 +124,7 @@ export function AppShell({
   railNav,
   railFooter,
   page,
-  partsWorkspace = false,
+  partsWorkspace = true,
 }: AppShellProps) {
   const thread = model.threads.find((t) => t.id === model.selectedThreadId);
   const tabLabel = TOP_TABS.find((t) => t.id === activeTab)?.label ?? "";
