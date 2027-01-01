@@ -10,6 +10,7 @@ are closed.
 | [A pointed nose is not read](#a-pointed-nose-in-a-step-file-is-not-read) | nothing: patched here | a new issue |
 | [A second round that ends on the first](#a-round-that-would-end-on-another-round-is-refused) | a refusal with a smaller radius that works | a comment on their #20515 |
 | [Thickening leaves the surface](#thickening-leaves-the-surface-behind) | nothing | a new issue |
+| [A film too thin for the boolean](#what-two-solids-share-has-no-volume-when-it-is-thinner-than-1e-5-mm) | nothing: it is contact | a new issue, not yet tried with their program |
 | [A null read in an unoptimised program](#a-fillet-reads-through-a-null-pointer-when-the-link-is-not-optimised) | nothing: the worker is optimised | not ready, see there |
 
 ## Trying a draft
@@ -141,6 +142,35 @@ in the part the document describes.
 >
 > *Actual.* The design has two bodies, `Wall` (800 mm³) and the `Sheet` it was
 > made from, until a Remove takes the second away.
+
+## What two solids share has no volume when it is thinner than 1e-5 mm
+
+Neither answer is wrong. A frame of a part is kept to a nanometre, so a strip
+sits up to 5e-7 mm inside the flat it was put on: the proof sees that, and the
+boolean takes the two faces for one. A wire hole under the strip hides it from
+the proof, which gives no answer near a curved edge.
+
+*Here:* `cad/crates/rw-cad/src/placed/meet.rs`, `only_a_film`. Where the proof
+says that they share something and the boolean gives nothing in either order, one
+solid is moved out of the way by less than 2e-5 mm and the proof is asked again.
+If nothing is shared then, what was shared was thinner than that everywhere, and
+the answer is contact. If not, the pair stays unchecked.
+
+> **`interiors_disjoint`: say how deep an overlap is that the boolean does not see**
+>
+> *Reproduce.* Two blocks of 40 x 30 x 20 mm, one on the other and 5e-7 mm into
+> it. `interiors_disjoint` and `boolean(Intersect)`, which has nothing to give.
+>
+> *Expected.* A way to tell this from a real overlap that the boolean missed: the
+> depth, or a tolerance to pass.
+>
+> *Actual.* `Some(false)` and `None`. The proof works to 1e-9 of the size of the
+> two, the boolean to their tolerance of 2e-5 mm. `penetration_at` cannot settle
+> it for a printed carrier and a light strip in contact: with a tolerance of 1e-5
+> and two million polls its bracket is 0 to 6 mm.
+>
+> *And then.* With the strip 1.6e-9 mm off the carrier's flat, over a wire hole,
+> the proof took 32 s and was left open; 5e-7 mm off, it took 0.06 s.
 
 ## A fillet reads through a null pointer when the link is not optimised
 
