@@ -1,5 +1,6 @@
 /** Where the things of a sketch are on its plane (mm), and what is near a place on it. Pure. */
 import type { schema } from "@rw/contracts";
+import { splineRun } from "./spline.ts";
 import { ORIGIN, X_AXIS, Y_AXIS, type Entity, type P2, type SketchFields, type Solved } from "./model.ts";
 
 type Curve = schema.PartSketchCurve;
@@ -10,8 +11,8 @@ export type Geo = { readonly id: string; readonly construction: boolean; readonl
   | { readonly kind: "circle"; readonly center: P2; readonly radius: number }
   /** Counter-clockwise from `a` to `b`. */
   | { readonly kind: "arc"; readonly center: P2; readonly radius: number; readonly a: P2; readonly b: P2 }
-  /** Splines, ellipses, texts and what is projected, as lines short enough to look round. */
-  | { readonly kind: "path"; readonly runs: readonly (readonly P2[])[]; readonly of: string }
+  /** Splines, ellipses, texts and outlines that are projected, as lines short enough to look round. `whole`: nothing can be put on it, for its pieces have no names. */
+  | { readonly kind: "path"; readonly runs: readonly (readonly P2[])[]; readonly of: string; readonly whole?: true; /** Of an ellipse: from its centre to an end of the short axis. */ readonly short?: readonly [P2, P2] }
 );
 
 export const sub = (a: P2, b: P2): P2 => [a[0] - b[0], a[1] - b[1]];
@@ -47,7 +48,7 @@ export function arcPoints(center: P2, radius: number, from: number, by: number):
 }
 
 /** A point of a B-spline (de Boor), for drawing it. */
-function splinePoint(degree: number, knots: readonly number[], points: readonly P2[], weights: readonly number[] | undefined, t: number): P2 {
+export function splinePoint(degree: number, knots: readonly number[], points: readonly P2[], weights: readonly number[] | undefined, t: number): P2 {
   let k = degree;
   while (k < points.length - 1 && t >= knots[k + 1]!) k++;
   const d = Array.from({ length: degree + 1 }, (_, j) => {
@@ -85,7 +86,7 @@ export function curvePoints(c: Curve): P2[] {
 }
 
 /** An ellipse by its centre, one end of its long axis and half its short one. */
-function ellipsePoints(c: P2, major: P2, minor: number): P2[] {
+export function ellipsePoints(c: P2, major: P2, minor: number): P2[] {
   const u = sub(major, c);
   const v: P2 = [-unit(u)[1] * minor, unit(u)[0] * minor];
   return Array.from({ length: 65 }, (_, i) => {
@@ -124,8 +125,26 @@ function geo(e: Entity, at: ReadonlyMap<string, P2>, radius: number | undefined,
   if (e.type === "circle") return c ? { ...base, kind: "circle", center: c, radius: radius ?? e.radius ?? 0 } : null;
   if (e.type === "arc") return a && b && c ? { ...base, kind: "arc", center: c, radius: (dist(a, c) + dist(b, c)) / 2, a, b } : null;
   const major = p(e.major);
-  if (e.type === "ellipse" && c && major) return { ...base, kind: "path", of: e.type, runs: [ellipsePoints(c, major, radius ?? Number(e["minor_radius"] ?? 0))] };
-  return drawn === undefined ? null : { ...base, kind: "path", of: e.type, runs: drawn.map(curvePoints) };
+  if (e.type === "ellipse" && c && major) {
+    const minor = radius ?? Number(e["minor_radius"] ?? 0);
+    const u = unit(sub(major, c));
+    return { ...base, kind: "path", of: e.type, runs: [ellipsePoints(c, major, minor)], short: [c, add(c, [-u[1], u[0]], minor)] };
+  }
+  if (e.type === "spline") {
+    const through = (e.through ?? []).map(p);
+    return through.length < 2 || through.includes(undefined) ? null : { ...base, kind: "path", of: e.type, runs: [splineRun(through as P2[], e["closed"] === true)] };
+  }
+  if (drawn === undefined) return null;
+  const outline = e.type === "projected" && (e["from"] as { face?: string } | undefined)?.face !== undefined;
+  const [only] = drawn;
+  // An edge that is projected is a line or a round one like any other, for what is put on it.
+  if (e.type === "projected" && !outline && drawn.length === 1 && only !== undefined && only.type !== "spline") {
+    if (only.type === "line") return { ...base, kind: "line", a: only.from as P2, b: only.to as P2 };
+    if (only.type === "circle") return { ...base, kind: "circle", center: only.center as P2, radius: only.radius };
+    const [from, to] = [only.from as P2, only.to as P2];
+    return { ...base, kind: "arc", center: only.center as P2, radius: only.radius, a: only.ccw ? from : to, b: only.ccw ? to : from };
+  }
+  return { ...base, kind: "path", of: e.type, runs: drawn.map(curvePoints), ...(outline || e.type === "text" ? { whole: true } : {}) };
 }
 
 /** Lines to draw a curve by. */

@@ -83,6 +83,17 @@ const all = (f: SketchFields): readonly { readonly id: string }[] => LISTS.flatM
 /** The points a curve is drawn through or from. */
 export const pointsOf = (e: Entity): string[] => [e.start, e.end, e.center, e.major, typeof e.at === "string" ? e.at : undefined, ...(e.through ?? [])].filter((x) => x !== undefined);
 
+/** What a text says and how, as the document writes it. */
+export interface Lettering {
+  readonly text: string;
+  readonly font: string;
+  readonly height: string;
+  readonly turn?: string;
+  readonly align?: string;
+  readonly bold?: boolean;
+  readonly italic?: boolean;
+}
+
 // ---- drawing -----------------------------------------------------------------------
 
 /** Adds to a sketch, giving each new thing an id that nothing in it has. */
@@ -110,6 +121,19 @@ export class Draft {
   /** Counter-clockwise from `start` to `end`. */
   arc(center: string, start: string, end: string, construction = false): string {
     return this.put("entities", "a", { type: "arc", center, start, end, ...(construction ? { construction } : {}) });
+  }
+  ellipse(center: string, major: string, minor: number, construction = false): string {
+    return this.put("entities", "e", { type: "ellipse", center, major, minor_radius: minor, ...(construction ? { construction } : {}) });
+  }
+  spline(through: readonly string[], closed: boolean, construction = false): string {
+    return this.put("entities", "b", { type: "spline", through, ...(closed ? { closed } : {}), ...(construction ? { construction } : {}) });
+  }
+  /** `at` is the point it starts at, ends at or is about, as it is aligned. */
+  text(at: string, words: Lettering, construction = false): string {
+    return this.put("entities", "t", { type: "text", at, ...words, ...(construction ? { construction } : {}) });
+  }
+  projected(from: Ref, construction = false): string {
+    return this.put("entities", "j", { type: "projected", from, ...(construction ? { construction } : {}) });
   }
   constrain(type: string, ...of: readonly string[]): string {
     return this.put("constraints", "k", { type, of });
@@ -184,7 +208,8 @@ export function settled(fields: SketchFields, s: Solved): SketchFields {
     entities: fields.entities.map((e) => {
       if (e.type === "point") return s.points[e.id] === undefined ? e : { ...e, at: s.points[e.id]! };
       const radius = s.radii?.[e.id];
-      if (radius !== undefined) return { ...e, [e.type === "ellipse" ? "minor_radius" : "radius"]: radius };
+      // A projected edge has one too, and keeps it to itself.
+      if (radius !== undefined && (e.type === "circle" || e.type === "ellipse")) return { ...e, [e.type === "ellipse" ? "minor_radius" : "radius"]: radius };
       return turned.has(e.id) ? { ...e, start: e.end!, end: e.start! } : e;
     }),
   };

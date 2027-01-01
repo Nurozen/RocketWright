@@ -520,6 +520,29 @@ one step of the history.
   constraints the worker's `draw` tool makes, because a pointer cannot wait for
   an answer; the other tools are a dry run of `sketch_tool` whose answer becomes
   the drawing.
+- **Curves the page draws and curves it is given.** A spline is drawn by
+  `sketch/spline.ts` from its points, by the rule the worker uses (cubic pieces
+  by the length of the chords, free ends, or round without a seam), because
+  they move while it is dragged and an answer comes later. Its test holds it to
+  numbers of the worker's: change the two together. A text, and what is
+  projected, are only ever drawn from the answer (`solved.drawn`). One edge that
+  is projected is a line or a round curve that takes constraints; a text, or
+  the outline of a face, is `whole` and takes none, as the reader has it.
+- **A text is solved before it is added**, because a letter the font does not
+  have makes the sketch fail. The font that comes with the CAD worker has no
+  bold letters, so Bold is offered only for a font file of the project.
+- **Projecting.** What is clicked is picked on the part as it is before the
+  sketch. Nothing tells the page which faces and edges a component of the
+  rocket has: `ON_COMPONENT` in `sketch/onBase.ts` lists the names
+  `rw-part/src/worker/typed.rs` gives them, each is asked for in turn, about
+  0.3 s apiece, and those that come back are offered. Change the two together.
+- **DXF and SVG** are read in the page (`sketch/files/`), from the published
+  DXF reference and SVG 2; no session method takes either. Lines, circles,
+  arcs, ellipses and splines through points stay what they are. A Bézier that
+  is round to 5e-4 of its radius is an arc; any other, a B-spline and a piece of
+  an ellipse become splines within 3e-4 of their size, and the form says how
+  far off that is. Ends within 1 µm are one point. Nothing is constrained, and
+  more than 1,500 curves are refused.
 - **Who solves a sketch.** `part.sketch`, asked with the window's drawing
   through any sketch the part has. A part's first sketch has none to ask
   through: a dry run with a tool that says nothing of the drawing stands in, so

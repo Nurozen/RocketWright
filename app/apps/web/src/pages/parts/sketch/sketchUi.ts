@@ -16,6 +16,19 @@ export interface OpenField {
   twice: boolean;
 }
 
+/** What the forms of the polygon and of text say, as it is typed. */
+export interface Wording {
+  sides: string;
+  text: string;
+  /** `Liberation Sans`, or the path of a font of the project. */
+  font: string;
+  height: string;
+  turn: string;
+  align: "left" | "center" | "right";
+  bold: boolean;
+  italic: boolean;
+}
+
 export interface SketchUiState {
   tool: SketchTool;
   /** The arc and the rectangle used last: their buttons bring that one back. */
@@ -33,11 +46,17 @@ export interface SketchUiState {
   /** The sizes of what was just drawn, that can be typed. */
   sizes: { made: readonly string[]; list: readonly PlacedSize[] } | null;
   form: FormState | null;
+  /** What the next polygon or text is; it stays for the one after. */
+  wording: Wording;
+  /** Why the last click with it drew nothing. */
+  wordingWhy: string | null;
+  /** Lines of what could be put in the sketch, while it is only looked at (mm). */
+  ghost: readonly (readonly P2[])[] | null;
   /** The outlines that do not close are marked. */
   faults: boolean;
 }
 
-export const IDLE: SketchUiState = { tool: "select", last: {}, construction: false, drawing: null, picks: [], marks: false, labels: {}, field: null, sizes: null, form: null, faults: false };
+export const IDLE: SketchUiState = { tool: "select", last: {}, construction: false, drawing: null, picks: [], marks: false, labels: {}, field: null, sizes: null, form: null, wording: { sides: "6", text: "", font: "Liberation Sans", height: "10 mm", turn: "0 deg", align: "left", bold: false, italic: false }, wordingWhy: null, ghost: null, faults: false };
 
 export interface SketchUi {
   get(): SketchUiState;
@@ -57,7 +76,7 @@ export function createSketchUi(): SketchUi {
   return {
     get: () => state,
     set,
-    reset: () => set({ ...IDLE, marks: state.marks, last: state.last }),
+    reset: () => set({ ...IDLE, marks: state.marks, last: state.last, wording: state.wording }),
     subscribe(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);

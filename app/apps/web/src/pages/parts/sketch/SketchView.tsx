@@ -11,15 +11,17 @@ import type { SketchMode, Units } from "../../../state/types.ts";
 import { overlayOpen } from "../../assembly/partOps.ts";
 import type { PreviewView } from "../../fabricate/previewView.ts";
 import { pageKey } from "../PartPicking.tsx";
-import { applyForm, constrain, construction, drawing as fieldsNow, geometryNow, remove, takeTool, type Deck } from "./commands.ts";
+import { applyForm, constrain, construction, drawing as fieldsNow, drawOptions, geometryNow, plainWhy, projectIn, remove, takeTool, type Deck } from "./commands.ts";
 import { constraintWords, fitting, kindOfConstraint, marksOf, spread, thingWords } from "./constrain.ts";
 import { dimensionOf, kindOf, linesOf, measure, middleOf, placed, takesMore, type DimensionLines } from "./dims.ts";
-import { aimed, begin, clicked, sketched, stepOf, type Drawing } from "./draw.ts";
+import { aimed, begin, clicked, ended, sketched, stepOf, type Drawing, type Finished } from "./draw.ts";
 import { DimensionField, PlacedSizes } from "./fields.tsx";
 import { sheetOf, SHEET, type Sheet, type SketchFrame } from "./frame.ts";
 import { add, boxed, extent, hits, mid, nearestOn, runsOf, sub, type Geo, type Geometry } from "./geom.ts";
 import { plain, type Snap } from "./infer.ts";
 import { standing, type Dimension, type P2, type SketchFields } from "./model.ts";
+import { refTo, traceOf, underOf, type Base } from "./onBase.ts";
+import { ImportPanel, ProjectPanel, TextPanel, WordingPanel } from "./panels.tsx";
 import { SketchStatus } from "./SketchStatus.tsx";
 import { useSketchUi, type SketchUi } from "./sketchUi.ts";
 import { ToolPanel } from "./ToolPanel.tsx";
@@ -43,6 +45,10 @@ export interface SketchViewProps {
   host: RefObject<HTMLDivElement | null>;
   /** Null while its place on the part is not known. */
   at: SketchFrame | null;
+  /** The part before the sketch, for what of it is projected; null where nothing is drawn of it. */
+  base: Base | null;
+  /** Frames the drawing anew. */
+  onFit: () => void;
   /** A new object with each frame drawn, so the drawing follows the camera. */
   frame: unknown;
 }
@@ -54,7 +60,7 @@ interface Pointer {
   free: boolean;
 }
 
-export function SketchView({ store, ui, sketch, view, host, at, frame }: SketchViewProps) {
+export function SketchView({ store, ui, sketch, view, host, at, base, onFit, frame }: SketchViewProps) {
   void frame;
   const state = useSketchUi(ui);
   const units = useAppState(store, (s) => s.ui.units);
@@ -77,10 +83,12 @@ export function SketchView({ store, ui, sketch, view, host, at, frame }: SketchV
   const p = pointer === null || sheet === null ? null : sheet.from(pointer.x, pointer.y);
   const reach = sheet === null ? 1 : REACH_PX / sheet.scale;
   const snap = d === null || p === null ? null : aimed(d, p, { all, reach, ...skipOf(d) }, pointer!.free);
-  const over = d !== null || p === null || box !== null ? null : overOf(all, p, reach, state.tool, ui);
+  const projecting = state.tool === "project" && base !== null;
+  const under = !projecting || pointer === null || camera === null ? null : underOf(base, camera, pointer.x, pointer.y, at);
+  const over = d !== null || projecting || p === null || box !== null ? null : overOf(all, p, reach, state.tool, ui);
 
-  const latest = useRef({ all, d, place, state, over, sketch, reach });
-  latest.current = { all, d, place, state, over, sketch, reach };
+  const latest = useRef({ all, d, place, state, over, sketch, reach, base, at });
+  latest.current = { all, d, place, state, over, sketch, reach, base, at };
 
   useEffect(() => {
     ui.reset();
@@ -104,6 +112,14 @@ export function SketchView({ store, ui, sketch, view, host, at, frame }: SketchV
     [],
   );
 
+  const finish = useCallback(
+    (f: Finished): void => {
+      ui.set({ drawing: f.next, sizes: f.sizes.length === 0 ? null : { made: f.made, list: f.sizes }, picks: [], wordingWhy: null });
+      void store.getState().parts.draw(f.fields, f.inferred);
+    },
+    [store, ui],
+  );
+
   const click = useCallback(
     (to: Pointer, more: boolean): void => {
       const { all: g, d: drawn, state: s, place: on, reach: r } = latest.current;
@@ -113,13 +129,28 @@ export function SketchView({ store, ui, sketch, view, host, at, frame }: SketchV
       store.getState().parts.clearSketchError();
       if (drawn !== null) {
         const where = aimed(drawn, q, { all: g, reach: r, ...skipOf(drawn) }, to.free);
-        const got = clicked(fields, drawn, where, s.construction);
+        const options = drawOptions(deck, drawn.tool, s.wording);
+        if ("why" in options) return ui.set({ wordingWhy: options.why });
+        const got = clicked(fields, drawn, where, s.construction, options);
         // Twice on one spot ends a run of lines.
         if (got === null) return ui.set({ drawing: begin(drawn.tool) });
         if ("drawing" in got) return ui.set({ drawing: got.drawing, sizes: null });
-        const { finished: f } = got;
-        ui.set({ drawing: f.next, sizes: f.sizes.length === 0 ? null : { made: f.made, list: f.sizes }, picks: [] });
-        void store.getState().parts.draw(f.fields, f.inferred);
+        if (drawn.tool === "text") {
+          // Letters the font does not have would leave a text that nobody sees.
+          void store
+            .getState()
+            .parts.tryDraw(got.finished.fields)
+            .then((s) => ("why" in s ? ui.set({ wordingWhy: plainWhy(s.why) }) : finish(got.finished)));
+          return;
+        }
+        return finish(got.finished);
+      }
+      if (s.tool === "project") {
+        const { base: part, at: lies } = latest.current;
+        const c = view.current?.pickCamera();
+        const t = part === null || c === undefined ? null : underOf(part, c, to.x, to.y, lies);
+        const ref = t === null ? null : refTo(t);
+        if (t !== null) void (ref === null ? Promise.resolve("It has no lasting name, so nothing can follow it.") : projectIn(deck, ref)).then((why) => ui.set({ wordingWhy: why }));
         return;
       }
       const hit = overOf(g, q, r, s.tool, ui);
@@ -147,7 +178,7 @@ export function SketchView({ store, ui, sketch, view, host, at, frame }: SketchV
       }
       ui.set({ picks: s.picks.includes(hit.id) ? s.picks.filter((x) => x !== hit.id) : [...s.picks, hit.id], field: null, sizes: null });
     },
-    [deck, store, ui, units],
+    [deck, store, ui, units, view, finish],
   );
 
   // The host hears the pointer before the camera does: the left button draws, and never turns the view.
@@ -242,7 +273,12 @@ export function SketchView({ store, ui, sketch, view, host, at, frame }: SketchV
       const take = (): void => e.preventDefault();
       if (e.key === "Escape") {
         take();
-        back(deck);
+        // A curve that goes on is done when it is left, as a run of lines is.
+        const options = s.drawing === null ? null : drawOptions(deck, s.tool, s.wording);
+        const fields = fieldsNow(deck);
+        const done = s.drawing === null || options === null || "why" in options || fields === null ? null : ended(fields, s.drawing, s.construction, options);
+        if (done !== null) finish(done.finished);
+        else back(deck);
         return;
       }
       if (e.key.startsWith("Arrow") && atView && canvas !== null) {
@@ -317,12 +353,15 @@ export function SketchView({ store, ui, sketch, view, host, at, frame }: SketchV
   });
   const typed = state.field === null ? null : labelAt(sheet, linesOf(state.field.dimension, all, state.field.offset, gap));
   const spots = spread(marks.map((m) => ({ at: m.from, out: m.out })), typed === null ? numbers : [...numbers, { ...typed, w: 86 }]);
-  const live = d === null || snap === null ? null : sketched(d, snap);
+  const live = d === null || snap === null ? null : sketched(d, snap, { sides: Math.min(64, Math.max(3, Math.round(Number(state.wording.sides)) || 3)) });
   // Where a new dimension goes: with the pointer until it is put down.
   const pending = state.tool === "dimension" && state.field === null && p !== null ? pendingOf(all, state.picks, p) : null;
   const curves = [...all.values()].filter((g) => g.builtIn !== true && g.kind !== "point");
   const points = [...all.values()].filter((g): g is Geo & { kind: "point" } => g.builtIn !== true && g.kind === "point");
   const faults = state.faults ? (sketch.solved?.regions?.faults ?? []) : [];
+  const trace = under === null || camera === null ? null : traceOf(base!, under, camera);
+  /** A text that is there says what it says in the same form it was made with. */
+  const text = state.tool === "select" && state.picks.length === 1 ? sketch.fields.entities.find((e) => e.id === state.picks[0] && e.type === "text") : undefined;
   const cls = (g: Geo): Record<string, string | undefined> => ({
     "data-state": stand.of(g.id),
     "data-over": over?.id === g.id || target?.includes(g.id) === true ? "true" : undefined,
@@ -335,6 +374,7 @@ export function SketchView({ store, ui, sketch, view, host, at, frame }: SketchV
     <div className="rw-sketch" data-testid="sketch" data-tool={state.tool} data-status={sketch.solved?.status ?? "none"} data-asking={sketch.asking || sketch.working ? "true" : undefined} data-stale={sketch.stale ? "true" : undefined}>
       <svg className="rw-sketch__sheet" width="100%" height="100%" aria-hidden>
         <Grid sheet={sheet} units={units} />
+        {trace !== null && ("d" in trace ? <path className="rw-sketch__under" data-testid="sketch.under" data-filled={trace.filled ? "true" : undefined} data-nameless={under!.name === "" ? "true" : undefined} d={trace.d} /> : <circle className="rw-sketch__under" data-testid="sketch.under" cx={trace.x} cy={trace.y} r={6} />)}
         <Axes sheet={sheet} over={over?.id ?? null} target={target} picked={picked} />
         {curves.map((g) => (
           <g key={g.id} className="rw-sketch__curve" data-testid="sketch.curve" data-id={g.id} data-kind={g.kind} {...cls(g)}>
@@ -354,6 +394,7 @@ export function SketchView({ store, ui, sketch, view, host, at, frame }: SketchV
         {sketch.fields.dimensions.map((x) => (state.field?.id === x.id ? null : <DimensionShape key={x.id} sheet={sheet} lines={linesOf(x, all, offsetOf(x.id), gap)} driven={x.driven === true} conflict={stand.conflicts.includes(x.id)} picked={picked.has(x.id)} />))}
         {state.field !== null && <DimensionShape sheet={sheet} lines={linesOf(state.field.dimension, all, state.field.offset, gap)} driven={false} conflict={false} picked />}
         {pending !== null && <DimensionShape sheet={sheet} lines={linesOf(pending.dimension, all, pending.offset, gap)} driven={false} conflict={false} picked />}
+        {state.ghost !== null && <path className="rw-sketch__live" data-testid="sketch.ghost" d={state.ghost.map((r) => pathOf(sheet, r)).join("")} />}
         {live?.runs.map((r, i) => (
           <path key={i} className="rw-sketch__live" data-testid="sketch.live" data-construction={state.construction ? "true" : undefined} d={pathOf(sheet, r)} />
         ))}
@@ -410,7 +451,11 @@ export function SketchView({ store, ui, sketch, view, host, at, frame }: SketchV
         {state.field !== null && <DimensionField deck={deck} field={state.field} is={sizeWords(measure(state.field.dimension, all) ?? 0, kindOf(state.field.dimension), units)} at={labelAt(sheet, linesOf(state.field.dimension, all, state.field.offset, gap))} />}
       </div>
       <ToolPanel deck={deck} sketch={sketch} all={all} />
-      <SketchStatus deck={deck} sketch={sketch} known={at !== null} hint={state.field !== null ? (state.field.twice ? "" : "Type a size or an expression; Enter accepts, Escape leaves it") : hintOf(d, state.tool, state.picks.length, over === null ? null : thingWords(sketch.fields, over.id))} />
+      {(state.tool === "polygon" || state.tool === "text") && <WordingPanel deck={deck} />}
+      {text !== undefined && <TextPanel key={text.id} deck={deck} id={text.id} sketch={sketch} />}
+      {state.tool === "project" && <ProjectPanel deck={deck} why={state.wordingWhy} />}
+      {state.tool === "import" && <ImportPanel deck={deck} onDone={onFit} />}
+      <SketchStatus deck={deck} sketch={sketch} known={at !== null} hint={state.field !== null ? (state.field.twice ? "" : "Type a size or an expression; Enter accepts, Escape leaves it") : under !== null ? `${base!.words.full(under)}${under.name === "" ? ": it has no lasting name, so nothing can follow it" : ""}` : hintOf(d, state.tool, state.picks.length, over === null ? null : thingWords(sketch.fields, over.id))} />
     </div>
   );
 }
@@ -505,7 +550,7 @@ function back({ store, ui }: Deck): void {
   if (s.field !== null) return ui.set({ field: null });
   if (s.sizes !== null && s.drawing?.chain == null) return ui.set({ sizes: null });
   if (s.drawing !== null && s.drawing.places.length > 0) return ui.set({ drawing: begin(s.drawing.tool), sizes: null });
-  if (s.tool !== "select") return ui.set({ tool: "select", drawing: null, form: null, sizes: null, picks: [] });
+  if (s.tool !== "select") return ui.set({ tool: "select", drawing: null, form: null, sizes: null, picks: [], wordingWhy: null, ghost: null });
   if (s.picks.length > 0) return ui.set({ picks: [] });
   store.getState().parts.cancelSketch();
 }

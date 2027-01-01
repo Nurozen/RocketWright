@@ -42,7 +42,7 @@ export function placeAt(p: P2, { all, reach, skip }: Reach): Snap {
   const point = near.find((g) => g.kind === "point");
   if (point?.kind === "point") return { at: point.at, on: { type: "coincident", of: point.id }, way: null };
   for (const g of near) if (g.kind === "line" && g.builtIn !== true && dist(p, mid(g.a, g.b)) <= reach * 1.4) return { at: mid(g.a, g.b), on: { type: "midpoint", of: g.id }, way: null };
-  const curve = near.find((g) => g.kind !== "point" && !(g.kind === "path" && g.of === "text"));
+  const curve = near.find((g) => g.kind !== "point" && !(g.kind === "path" && g.whole === true));
   return curve === undefined ? plain(p) : { at: nearestOn(curve, p), on: { type: "coincident", of: curve.id }, way: null };
 }
 

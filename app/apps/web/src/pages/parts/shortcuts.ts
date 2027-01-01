@@ -26,6 +26,8 @@ export const SHORTCUTS: readonly { group: string; keys: readonly Shortcut[] }[] 
       { keys: "R", what: "Rectangle" },
       { keys: "C", what: "Circle" },
       { keys: "A", what: "Arc" },
+      { keys: "S", what: "Spline; Enter or a double click ends it" },
+      { keys: "P", what: "Project what is there of the part or the rocket" },
       { keys: "D", what: "Dimension" },
       { keys: "T", what: "Trim" },
       { keys: "Q", what: "Guide lines: turn what is picked, or what comes next, to construction" },

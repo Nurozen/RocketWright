@@ -1,9 +1,12 @@
+import type { schema } from "@rw/contracts";
 import { describe, expect, it } from "vitest";
-import { aimed, begin, clicked, sketched, stepOf, type Drawing, type DrawTool, type Finished } from "./draw.ts";
+import { dimensionOf, linesOf, measure } from "./dims.ts";
+import { aimed, begin, clicked, ended, sketched, stepOf, type Drawing, type DrawTool, type Finished } from "./draw.ts";
 import { boxed, extent, geometryOf, hits } from "./geom.ts";
-import { lineEnd, plain, rimAt, type Snap } from "./infer.ts";
+import { lineEnd, placeAt, plain, rimAt, type Snap } from "./infer.ts";
 import { Draft, emptySketch, type P2, type SketchFields } from "./model.ts";
 
+const OPTIONS = { sides: 6, lettering: { text: "N42", font: "Liberation Sans", height: "8 mm", align: "center" } };
 const empty = emptySketch({ plane: "xy" });
 const all = (f: SketchFields) => geometryOf(f, null);
 const said = (f: SketchFields) => f.constraints.map((c) => [c.type, ...c.of].join(" "));
@@ -14,7 +17,7 @@ function draw(fields: SketchFields, tool: DrawTool, places: P2[], { free = false
   let f = fields;
   let last: Finished | null = null;
   for (const p of places) {
-    const got = clicked(f, d, aimed(d, p, { all: all(f), reach: 0.5 }, free), false);
+    const got = clicked(f, d, aimed(d, p, { all: all(f), reach: 0.5 }, free), false, OPTIONS);
     if (got === null) throw new Error("it ended in nothing");
     if ("drawing" in got) d = got.drawing;
     else {
@@ -51,7 +54,7 @@ describe("what the tools draw", () => {
     const one = draw(empty, "line", [[5, 5], [9, 9]], { free: true });
     expect(one.next.chain).not.toBeNull();
     expect(stepOf(one.next)).toContain("Escape stops");
-    expect(clicked(one.fields, one.next, plain([9, 9]), false)).toBeNull();
+    expect(clicked(one.fields, one.next, plain([9, 9]), false, OPTIONS)).toBeNull();
   });
 
   it("an arc runs counter-clockwise whichever way it was clicked, about the middle that three places have", () => {
@@ -74,12 +77,57 @@ describe("what the tools draw", () => {
     expect(extent(all(s))).toEqual({ min: [expect.closeTo(2), expect.closeTo(2)], max: [expect.closeTo(28), expect.closeTo(8)] });
   });
 
+  it("a polygon has its corners on a round guide and its sides equal, and turns with the corner that was clicked", () => {
+    const f = draw(empty, "polygon", [[0, 0], [10, 0.1]]);
+    const sides = f.fields.entities.filter((e) => e.type === "line");
+    expect(sides).toHaveLength(6);
+    expect(f.fields.entities.find((e) => e.type === "circle")).toMatchObject({ construction: true, radius: 10 });
+    expect(said(f.fields).map((s) => s.split(" ")[0]).toSorted()).toEqual([...Array<string>(8).fill("coincident"), ...Array<string>(5).fill("equal")]);
+    expect(extent(all(f.fields))!.max).toEqual([expect.closeTo(10, 6), expect.closeTo(10, 6)]);
+    expect(f.sizes).toEqual([{ title: "Across corners", dimension: { type: "diameter", of: [f.fields.entities.find((e) => e.type === "circle")!.id] } }]);
+    expect(f.fields.shapes).toEqual([{ id: expect.any(String), type: "polygon", name: "Polygon 1", members: sides.map((s) => s.id) }]);
+  });
+
+  it("an ellipse is a centre, an end of one axis and how far the other goes, and takes a size on each", () => {
+    const f = draw(empty, "ellipse", [[0, 0], [20, 0.2], [3, 8]]);
+    const e = f.fields.entities.at(-1)!;
+    expect(e).toMatchObject({ type: "ellipse", minor_radius: 8 });
+    expect(said(f.fields)).toEqual([expect.stringMatching(/^coincident p\d origin$/), `horizontal ${e.center} ${e.major}`]);
+    const g = all(f.fields);
+    const radius = dimensionOf([g.get(e.id)!], null)!;
+    expect(radius).toEqual({ type: "radius", of: [e.id] });
+    expect(measure(radius, g)).toBe(8);
+    expect(linesOf(radius, g, [5, 0], 0.1)!.line.map((p) => p[1])).toEqual([expect.closeTo(0), expect.closeTo(8)]);
+    expect(f.sizes.map((s) => measure(s.dimension, g))).toEqual([20, 8]);
+    expect(clicked(empty, { ...begin("ellipse"), places: [plain([0, 0]), plain([9, 0])] }, plain([4, 0]), false, OPTIONS)).toBeNull();
+  });
+
+  it("a spline goes on until it is ended, clicked twice on one spot, or closed on its first point", () => {
+    let d = begin("spline");
+    for (const p of [[0, 5], [10, 8], [20, 5]] as P2[]) d = (clicked(empty, d, plain(p), false, OPTIONS) as { drawing: Drawing }).drawing;
+    expect(stepOf(d)).toContain("closes it");
+    const open = ended(empty, d, false, OPTIONS)!.finished;
+    expect(open.fields.entities.at(-1)).toEqual({ id: "b4", type: "spline", through: ["p1", "p2", "p3"] });
+    expect(clicked(empty, d, plain([20, 5]), false, OPTIONS)).toEqual({ finished: open });
+    const first = aimed(d, [0.3, 5.2], { all: all(empty), reach: 0.5 }, false);
+    expect(first.at).toEqual([0, 5]);
+    expect((clicked(empty, d, first, false, OPTIONS) as { finished: Finished }).finished.fields.entities.at(-1)).toMatchObject({ closed: true });
+    expect(ended(empty, { ...begin("spline"), places: [plain([0, 0])] }, false, OPTIONS)).toBeNull();
+    // It is seen as it will be, before the solver has said anything.
+    const seen = all(open.fields).get("b4")!;
+    expect(seen.kind === "path" && seen.runs[0]!.some((p) => Math.hypot(p[0] - 10, p[1] - 8) < 1e-9)).toBe(true);
+  });
+
+  it("a text is put down with what its form says", () => {
+    expect(draw(empty, "text", [[3, 4]], { free: true }).fields.entities).toEqual([{ id: "p1", type: "point", at: [3, 4] }, { id: "t2", type: "text", at: "p1", ...OPTIONS.lettering }]);
+  });
+
   it("the size beside the pointer is that of what a click would make", () => {
     const d = { ...begin("circle"), places: [plain([0, 0])] };
-    expect(sketched(d, plain([3, 4])).sizes).toEqual([{ title: "Diameter", kind: "length", size: 10 }]);
-    expect(sketched(begin("line"), plain([3, 4]))).toEqual({ runs: [], sizes: [] });
+    expect(sketched(d, plain([3, 4]), OPTIONS).sizes).toEqual([{ title: "Diameter", kind: "length", size: 10 }]);
+    expect(sketched(begin("line"), plain([3, 4]), OPTIONS)).toEqual({ runs: [], sizes: [] });
     const slot = { ...begin("slot"), places: [plain([0, 0]), plain([10, 0])] };
-    expect(sketched(slot, plain([4, 3])).sizes.map((s) => s.size)).toEqual([10, 6]);
+    expect(sketched(slot, plain([4, 3]), OPTIONS).sizes.map((s) => s.size)).toEqual([10, 6]);
   });
 });
 
@@ -117,6 +165,20 @@ describe("what a place is held to", () => {
 
   it("is a rim that touches a line, or another round one", () => {
     expect(say(rimAt([45.6, 8.9], [40, 20], { all: all(d.fields), reach: 0.6 }))).toContain("tangent");
+  });
+});
+
+describe("what is projected", () => {
+  const j = (from: Record<string, string>) => ({ ...empty, entities: [{ id: "j1", type: "projected", from }] }) as unknown as SketchFields;
+  const line: schema.PartSketchCurve = { type: "line", from: [0, 0], to: [10, 0] };
+  it("is a line or a round one for what is put on it, and an outline takes nothing", () => {
+    expect(geometryOf(j({ edge: "a" }), { points: { "j1.start": [0, 0] }, drawn: { j1: [line] } }).get("j1")).toMatchObject({ kind: "line", a: [0, 0], b: [10, 0] });
+    // The kernel can go round an arc either way.
+    const arc = geometryOf(j({ edge: "a" }), { points: {}, drawn: { j1: [{ type: "arc", center: [0, 0], radius: 5, from: [0, 5], to: [5, 0], ccw: false }] } }).get("j1");
+    expect(arc).toMatchObject({ kind: "arc", a: [5, 0], b: [0, 5] });
+    const face = { all: geometryOf(j({ face: "f" }), { points: {}, drawn: { j1: [line] } }), reach: 0.5 };
+    expect(face.all.get("j1")).toMatchObject({ kind: "path", whole: true });
+    expect(placeAt([5, 0.1], face).on?.of).not.toBe("j1");
   });
 });
 

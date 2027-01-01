@@ -1,7 +1,7 @@
 /** The constraints: their names, what each can be put on, and where their marks stand. */
 import type { IconName } from "../../../shell/Icon.tsx";
 import { add, angleAt, mid, onCircle, sub, sweep, unit, type Geo, type Geometry } from "./geom.ts";
-import type { Constraint, Entity, P2, SketchFields } from "./model.ts";
+import { pointsOf, type Constraint, type Entity, type P2, type SketchFields } from "./model.ts";
 
 type Takes = "point" | "line" | "round" | "ellipse" | "curve";
 
@@ -42,7 +42,7 @@ const fits = (g: Geo, takes: Takes): boolean => {
     case "ellipse":
       return g.kind === "path" && g.of === "ellipse";
     case "curve":
-      return g.kind !== "point" && !(g.kind === "path" && g.of === "text");
+      return g.kind !== "point" && !(g.kind === "path" && g.whole === true);
   }
 };
 
@@ -84,9 +84,10 @@ export function thingWords(fields: SketchFields, id: string): string {
   const shape = fields.shapes.find((s) => s.members.includes(e.id));
   if (shape !== undefined) return `${shape.name}, ${shape.type === "slot" ? `${e.type === "arc" ? "end" : "side"} ${shape.members.filter((m) => fields.entities.find((x) => x.id === m)?.type === e.type).indexOf(e.id) + 1}` : `side ${shape.members.indexOf(e.id) + 1}`}`;
   if (e.type !== "point") return cap(nth(e));
-  const curve = fields.entities.find((x) => x.start === e.id || x.end === e.id || x.center === e.id);
+  const curve = fields.entities.find((x) => pointsOf(x).includes(e.id));
   if (curve === undefined) return cap(nth(e));
   if (curve.center === e.id) return `Centre of ${thingWords(fields, curve.id).toLowerCase()}`;
+  if (curve.type === "spline" || curve.type === "text") return curve.type === "text" ? `Place of ${thingWords(fields, curve.id).toLowerCase()}` : `Point ${curve.through!.indexOf(e.id) + 1} of ${thingWords(fields, curve.id).toLowerCase()}`;
   const other = fields.entities.find((x) => x !== curve && x.construction === curve.construction && (x.start === e.id || x.end === e.id));
   return other === undefined ? `End of ${thingWords(fields, curve.id).toLowerCase()}` : `Corner of ${thingWords(fields, curve.id).toLowerCase()} and ${thingWords(fields, other.id).toLowerCase()}`;
 }

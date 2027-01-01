@@ -8,7 +8,7 @@ import type { SizeKind } from "./values.ts";
 
 /** Trim, split and extend are done with the click; the others have a form. */
 export type EditTool = "trim" | "extend" | "split" | "fillet" | "chamfer" | "offset" | "mirror" | "linear_pattern" | "circular_pattern";
-export type SketchTool = "select" | DrawTool | EditTool | "dimension" | `constrain:${string}`;
+export type SketchTool = "select" | DrawTool | "project" | "import" | EditTool | "dimension" | `constrain:${string}`;
 
 export interface ToolInfo {
   title: string;
@@ -26,6 +26,12 @@ export const TOOLS: Readonly<Record<string, ToolInfo>> = {
   arc: { title: "Arc", icon: "sk-arc", key: "A", hint: "" },
   center_arc: { title: "Arc by its centre", icon: "sk-center-arc", hint: "" },
   slot: { title: "Slot", icon: "sk-slot", hint: "" },
+  polygon: { title: "Polygon", icon: "sk-polygon", hint: "" },
+  ellipse: { title: "Ellipse", icon: "sk-ellipse", hint: "" },
+  spline: { title: "Spline", icon: "sk-spline", key: "S", hint: "" },
+  text: { title: "Text", icon: "sk-text", hint: "" },
+  project: { title: "Project", icon: "sk-project", key: "P", hint: "Click an edge, a corner or a flat face of the part, or take one of the rocket's from the list" },
+  import: { title: "DXF or SVG", icon: "sk-import", hint: "Bring in the curves of a drawing" },
   point: { title: "Point", icon: "sk-point", hint: "" },
   trim: { title: "Trim", icon: "sk-trim", key: "T", hint: "Click the piece of a curve to cut away" },
   extend: { title: "Extend", icon: "sk-extend", hint: "Click a curve near the end that is to reach the next one" },
@@ -40,7 +46,7 @@ export const TOOLS: Readonly<Record<string, ToolInfo>> = {
   ...Object.fromEntries(CONSTRAINTS.map((c) => [`constrain:${c.type}`, { title: c.title, icon: c.icon, hint: c.hint }])),
 };
 
-const DRAWN: ReadonlySet<string> = new Set<DrawTool>(["line", "rectangle", "center_rectangle", "circle", "arc", "center_arc", "slot", "point"]);
+const DRAWN: ReadonlySet<string> = new Set<DrawTool>(["line", "rectangle", "center_rectangle", "circle", "arc", "center_arc", "slot", "polygon", "ellipse", "spline", "text", "point"]);
 export const isDrawTool = (t: SketchTool): t is DrawTool => DRAWN.has(t);
 
 // ---- the forms ----------------------------------------------------------------------

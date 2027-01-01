@@ -384,6 +384,8 @@ export interface PartSketching {
   tryDraw(fields: SketchFields): Promise<Solved | { why: string }>;
   /** How a sketch of the open part stands as it is saved; null when that cannot be told. */
   solvedSketch(id: string): Promise<Solved | null>;
+  /** What an edge, a corner or a flat face looks like on the open sketch's plane, as `j1`; or why nothing of it is seen there. */
+  outlineOf(from: Ref): Promise<Solved | { why: string }>;
   /** A tool of the worker's (`part.help sketch_tool`): false, with the reason in `error`, when it cannot be done. */
   applyTool(tool: Readonly<Record<string, unknown>>): Promise<boolean>;
   /** Moves what the pointer holds. Null lets go of it where it is. */

@@ -290,6 +290,20 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
         return { why: message(e) };
       }
     },
+    async outlineOf(from): Promise<Solved | { why: string }> {
+      const { sketch: s, doc } = slice();
+      if (s?.fields == null || doc === null) return { why: "The sketch was closed." };
+      const alone: SketchFields = { ...s.fields, entities: [{ id: "j1", type: "projected", from }], constraints: [], dimensions: [], shapes: [] };
+      const by = host(doc, s);
+      try {
+        if (by === null || from["component"] === undefined) return await solve(doc, s, alone);
+        // The rocket is the same for whichever sketch asks, so there is nothing to ask twice.
+        const { client, projectId } = ctx.conn();
+        return (await client.call("part.sketch", { projectId, part: doc.part, feature: by, sketch: alone })).solved;
+      } catch (e) {
+        return { why: message(e) };
+      }
+    },
     async solvedSketch(id): Promise<Solved | null> {
       const { doc } = slice();
       if (doc === null) return null;

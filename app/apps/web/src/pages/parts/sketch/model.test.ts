@@ -49,9 +49,12 @@ describe("a drawing", () => {
   it("is written with its points and radii where the solver put them, and with the arcs that turned over exchanged", () => {
     const d = new Draft(emptySketch({ plane: "xy" }));
     const [c, s, e] = [d.point([0, 0]), d.point([1, 0]), d.point([0, 1])] as const;
-    const [arc, circle] = [d.arc(c, s, e), d.circle(c, 3)];
-    const f = settled(d.fields, solved({ points: { [s]: [2, 0] }, radii: { [circle]: 4 }, turned: [arc] }));
-    expect(f.entities).toMatchObject([{ at: [0, 0] }, { at: [2, 0] }, { at: [0, 1] }, { start: e, end: s }, { radius: 4 }]);
+    const [arc, circle, oval] = [d.arc(c, s, e), d.circle(c, 3), d.ellipse(c, s, 1)];
+    // The radius of an edge that is projected is the edge's, and no field of the document.
+    const rim = d.projected({ edge: "bore|fore", component: "bay" });
+    const f = settled(d.fields, solved({ points: { [s]: [2, 0] }, radii: { [circle]: 4, [oval]: 1.5, [rim]: 12 }, turned: [arc] }));
+    expect(f.entities).toMatchObject([{ at: [0, 0] }, { at: [2, 0] }, { at: [0, 1] }, { start: e, end: s }, { radius: 4 }, { minor_radius: 1.5 }, {}]);
+    expect(f.entities.at(-1)).toEqual({ id: rim, type: "projected", from: { edge: "bore|fore", component: "bay" } });
   });
 
   it("stands by what is free, and in conflict where what fights is said of it", () => {

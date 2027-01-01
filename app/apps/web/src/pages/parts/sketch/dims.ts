@@ -6,6 +6,8 @@ import type { SizeKind } from "./values.ts";
 export type NewDimension = Pick<Dimension, "type" | "of" | "along" | "supplement">;
 
 const round = (g: Geo): boolean => g.kind === "circle" || g.kind === "arc";
+/** What a length is along: a line, or the short axis of an ellipse, which its radius is. */
+const stretch = (g: Geo, type: string): readonly [P2, P2] | null => (g.kind === "line" && type === "length" ? [g.a, g.b] : g.kind === "path" && type === "radius" ? (g.short ?? null) : null);
 const parallel = (a: Geo & { kind: "line" }, b: Geo & { kind: "line" }): boolean => Math.abs(cross(unit(sub(a.b, a.a)), unit(sub(b.b, b.a)))) < 1e-6;
 
 /** Another thing can still be picked for a dimension that is on this one. */
@@ -21,7 +23,7 @@ export function dimensionOf(picked: readonly Geo[], label: P2 | null): NewDimens
   if (b === undefined) {
     if (a.builtIn === true) return null;
     if (a.kind === "line") return { type: "length", of: [a.id] };
-    return a.kind === "circle" ? { type: "diameter", of: [a.id] } : a.kind === "arc" ? { type: "radius", of: [a.id] } : null;
+    return a.kind === "circle" ? { type: "diameter", of: [a.id] } : a.kind === "arc" || (a.kind === "path" && a.short !== undefined) ? { type: "radius", of: [a.id] } : null;
   }
   const middle = (g: Geo): Geo => (round(g) ? { id: g.id, construction: false, kind: "point", at: (g as Geo & { kind: "circle" }).center } : g);
   if (round(a) || round(b)) return null;
@@ -68,7 +70,7 @@ export function measure(d: Pick<Dimension, "type" | "of" | "along" | "supplement
     case "length":
       return a.kind === "line" ? dist(a.a, a.b) : null;
     case "radius":
-      return a.kind === "circle" || a.kind === "arc" ? a.radius : null;
+      return a.kind === "circle" || a.kind === "arc" ? a.radius : a.kind === "path" && a.short !== undefined ? dist(...a.short) : null;
     case "diameter":
       return a.kind === "circle" || a.kind === "arc" ? 2 * a.radius : null;
     case "distance": {
@@ -112,7 +114,8 @@ export interface DimensionLines {
 export function linesOf(d: Pick<Dimension, "type" | "of" | "along" | "supplement">, all: Geometry, offset: P2, gap: number): DimensionLines | null {
   const [a, b] = d.of.map((id) => all.get(id));
   if (a === undefined) return null;
-  if (d.type === "radius" || d.type === "diameter") {
+  const own = stretch(a, d.type);
+  if ((d.type === "radius" || d.type === "diameter") && own === null) {
     if (a.kind !== "circle" && a.kind !== "arc") return null;
     const label = add(a.center, offset);
     const angle = angleAt(a.center, label);
@@ -134,7 +137,7 @@ export function linesOf(d: Pick<Dimension, "type" | "of" | "along" | "supplement
     const line = arcPoints(at, r, from, by);
     return { label: onCircle(at, r, from + by / 2), witness: [], line, arrows: [{ at: line[0]!, to: add(line[0]!, sub(line[0]!, line[1]!)) }, { at: line.at(-1)!, to: add(line.at(-1)!, sub(line.at(-1)!, line.at(-2)!)) }] };
   }
-  const [p, q] = d.type === "length" ? (a.kind === "line" ? [a.a, a.b] : [null, null]) : ends(a, b);
+  const [p, q] = own ?? (d.type === "length" ? [null, null] : ends(a, b));
   if (p === null || q === null) return null;
   const middle = mid(p, q);
   const along: P2 = d.along === "x" ? [1, 0] : d.along === "y" ? [0, 1] : unit(sub(q, p));
@@ -170,7 +173,7 @@ export function middleOf(d: Pick<Dimension, "type" | "of">, all: Geometry): P2 |
   if (a === undefined) return null;
   if (a.kind === "circle" || a.kind === "arc") return a.center;
   if (d.type === "angle") return a.kind === "line" && b?.kind === "line" ? meet(a.a, a.b, b.a, b.b) : null;
-  const [p, q] = d.type === "length" ? (a.kind === "line" ? [a.a, a.b] : [null, null]) : ends(a, b);
+  const [p, q] = stretch(a, d.type) ?? (d.type === "length" ? [null, null] : ends(a, b));
   return p === null || q === null ? null : mid(p, q);
 }
 
@@ -186,7 +189,8 @@ export function placed(dims: readonly Dimension[], all: Geometry, box: { min: P2
     const m = middleOf(d, all);
     if (m === null) continue;
     const g = all.get(d.of[0]!)!;
-    if (d.type === "radius" || d.type === "diameter") {
+    const own = stretch(g, d.type);
+    if ((d.type === "radius" || d.type === "diameter") && own === null) {
       const r = (g as Geo & { kind: "circle" }).radius;
       out.set(d.id, onCircle([0, 0], r + 26 * gap, g.kind === "arc" ? angleAt(g.center, g.a) + sweep(angleAt(g.center, g.a), angleAt(g.center, g.b)) / 2 : Math.PI / 4));
       continue;
@@ -195,7 +199,7 @@ export function placed(dims: readonly Dimension[], all: Geometry, box: { min: P2
       out.set(d.id, [34 * gap, 0]);
       continue;
     }
-    const [p, q] = d.type === "length" ? [(g as Geo & { kind: "line" }).a, (g as Geo & { kind: "line" }).b] : (ends(g, all.get(d.of[1]!)) as [P2, P2]);
+    const [p, q] = own ?? (ends(g, all.get(d.of[1]!)) as [P2, P2]);
     // Always to the right or up, so two that lie over each other are seen to.
     const u = unit(sub(q, p));
     const along: P2 = d.along === "x" ? [1, 0] : d.along === "y" ? [0, 1] : u[0] < -1e-9 || (Math.abs(u[0]) <= 1e-9 && u[1] < 0) ? [-u[0], -u[1]] : u;

@@ -13,7 +13,7 @@ import type { Step } from "./coedit.ts";
 import { fakePart } from "./fakePart.ts";
 import { fakeSolver, type FakeSolver } from "./fakeSketch.ts";
 import { helpOf } from "./fixtures.ts";
-import { browserDoubles, click, clickAt, dragOver, hoverAt, key, openPage, settle, thing, type } from "./pageHarness.tsx";
+import { browserDoubles, click, clickAt, dragOver, hoverAt, key, menuItem, openPage, settle, thing, type } from "./pageHarness.tsx";
 import { canvas, resetCanvas } from "./previewDouble.ts";
 import { SHORTCUTS } from "./shortcuts.ts";
 import { sketchFields, type P2, type SketchFields } from "./sketch/model.ts";
@@ -95,6 +95,10 @@ const freedom = () => q("sketch.freedom")!.textContent;
 const sizes = () => qa("sketch.size") as HTMLInputElement[];
 const field = () => q("sketch.field.input") as HTMLInputElement;
 const enter = (el: Element) => key("Enter", {}, el);
+const pickTool = async (family: string, label: string) => {
+  await click(q(`sketch.tool.${family}.more`));
+  await click(menuItem(label));
+};
 const plane = (label: string) => qa("sketch.planes.item").find((b) => b.textContent === label)!;
 const dims = (f: SketchFields) => f.dimensions.map(({ type: t, of, value }) => ({ type: t, of, value }));
 
@@ -569,7 +573,7 @@ describe("the last of the items that began elsewhere", () => {
     const listed = qa("parts.shortcut").map((r) => r.textContent!);
     expect(listed).toEqual(SHORTCUTS.flatMap((g) => g.keys.map((s) => expect.stringContaining(s.what))));
     const keys = SHORTCUTS.flatMap((g) => g.keys.map((s) => s.keys)).flatMap((x) => x.split(/[; ]/));
-    for (const k of ["L", "R", "C", "A", "D", "T", "Q", "Shift+S", "Shift+E", "Shift+W", "Shift+F", "F", "N", "M", "?"]) expect(keys, k).toContain(k);
+    for (const k of ["L", "R", "C", "A", "D", "T", "Q", "S", "P", "Shift+S", "Shift+E", "Shift+W", "Shift+F", "F", "N", "M", "?"]) expect(keys, k).toContain(k);
   });
 
   it("K29, the sketch: what was drawn is kept when the part changes, marked out of date, and re-applied or discarded, and the session is told of it", async () => {
@@ -616,3 +620,158 @@ describe("the last of the items that began elsewhere", () => {
   });
 });
 
+describe("what is not lines and circles", () => {
+  it("draws an ellipse, a spline and a polygon, each by its clicks, and a spline goes on until it is ended", async () => {
+    const { drawn, sheet } = await open();
+    await key("S", { shiftKey: true });
+    await click(plane("Top plane, XY"));
+    await settle();
+    await pickTool("circle", "Ellipse");
+    for (const p of [[10, 10], [18, 10], [11, 13]] as P2[]) await put(p);
+    await settle();
+    const [e] = drawn().entities.filter((x) => x.type === "ellipse");
+    expect(e).toMatchObject({ minor_radius: expect.closeTo(3.02, 1) });
+    while (sheet().tool !== "select") await key("Escape");
+
+    await key("s");
+    expect(sheet().tool).toBe("spline");
+    for (const p of [[2, 22], [8, 28], [16, 21], [24, 27]] as P2[]) await put(p);
+    expect(drawn().entities.filter((x) => x.type === "spline")).toEqual([]);
+    // Enter would click the drawing point of the view; the last place again is what ends it there.
+    await put([24, 27]);
+    await settle();
+    expect(drawn().entities.filter((x) => x.type === "spline")).toMatchObject([{ through: [expect.any(String), expect.any(String), expect.any(String), expect.any(String)] }]);
+    while (sheet().tool !== "select") await key("Escape");
+
+    await pickTool("rectangle", "Polygon");
+    await type(q("sketch.panel.sides") as HTMLInputElement, "2");
+    await put([30, 12]);
+    expect(q("sketch.panel.why")!.textContent).toBe("Give a whole number of sides, 3 to 64.");
+    await type(q("sketch.panel.sides") as HTMLInputElement, "5");
+    await put([30, 12]);
+    await put([34, 12]);
+    await settle();
+    expect(drawn().entities.filter((x) => x.type === "line")).toHaveLength(5);
+    expect(q("sketch.error")).toBeNull();
+  });
+
+  it("writes a text as its form says, in a font of the project too, and says a picked one another way; letters a font lacks are refused before they are in the sketch", async () => {
+    const solver = fakeSolver();
+    const plain = solver.outline;
+    solver.outline = (e) => {
+      if (String(e["text"]).includes("\u2603")) throw new Error(`/entities/${String(e.id)}: the font has no letter for it`);
+      return plain(e);
+    };
+    const { drawn, sheet, world } = await open(solver);
+    world.library = (p) => ({ total: 1, items: p["kind"] === "font" ? [{ id: "x", name: "Stencil Bold", data: { font: "assets/Stencil-Bold.ttf" } }] : [] });
+    await key("S", { shiftKey: true });
+    await click(plane("Top plane, XY"));
+    await settle();
+    await click(q("sketch.tool.text"));
+    await settle();
+    const words = () => q("sketch.panel.text") as HTMLInputElement;
+    expect(document.activeElement).toBe(words());
+    await put([30, 30]);
+    expect(q("sketch.panel.why")!.textContent).toBe("Write what it says first.");
+    // The font that comes with the app has no bold letters, so none are offered.
+    expect(q("sketch.panel.bold")).toBeNull();
+    await type(words(), "Hi \u2603");
+    await put([30, 30]);
+    await settle();
+    expect(q("sketch.panel.why")!.textContent).toContain("the font has no letter for it");
+    expect(drawn().entities).toEqual([]);
+    await type(words(), "NIGHT 1");
+    await type(q("sketch.panel.height") as HTMLInputElement, "6");
+    await put([30, 30]);
+    await settle();
+    expect(drawn().entities.filter((e) => e.type === "text")).toEqual([{ id: expect.any(String), type: "text", at: expect.any(String), text: "NIGHT 1", font: "Liberation Sans", height: "6 mm" }]);
+    while (sheet().tool !== "select") await key("Escape");
+    expect(q("sketch.panel")).toBeNull();
+
+    await put([50, 30]);
+    await settle();
+    expect(words().value).toBe("NIGHT 1");
+    await type(words(), "DAY");
+    await type(q("sketch.panel.font") as HTMLSelectElement, "assets/Stencil-Bold.ttf");
+    await click(q("sketch.panel.bold"));
+    await type(q("sketch.panel.turn") as HTMLInputElement, "-15");
+    await click(q("sketch.panel.apply"));
+    await settle();
+    expect(drawn().entities.filter((e) => e.type === "text")).toMatchObject([{ text: "DAY", font: "assets/Stencil-Bold.ttf", bold: true, turn: "-15 deg", height: "6 mm" }]);
+  });
+
+  it("projects what is clicked of the part once, and what the kernel finds of a component of the rocket", async () => {
+    const solver = fakeSolver();
+    const plain = solver.outline;
+    solver.outline = (e): ReturnType<typeof plain> => {
+      const from = e["from"] as { edge?: string; face?: string; component?: string } | undefined;
+      if (from?.component === undefined) return plain(e);
+      if (from.edge !== "bore|fore") throw new Error("the component has no such wall");
+      return [{ type: "circle", center: [0, 0], radius: 12, ccw: true }];
+    };
+    const { drawn, sheet, store } = await open(solver);
+    await act(async () => store.setState((s) => ({ ...s, project: { ...s.project, snapshot: { ...s.project.snapshot, evaluated: { model_hash: "h1", components: [{ id: "bay", name: "Payload bay", shape: { type: "body_tube" } }, { id: "chute", name: "Main", shape: { type: "parachute" } }] } } as never } })));
+    await edit("f6");
+    const before = drawn().entities.length;
+    await key("p");
+    const edge = window.__rwParts!.topo("edge").find((t) => t.at !== null && t.name !== "")!;
+    await hoverAt(edge.at!);
+    expect(q("sketch.under")).not.toBeNull();
+    expect(q("sketch.hint")!.textContent).toContain(edge.words);
+    await clickAt(edge.at!);
+    await settle();
+    const got = drawn().entities.slice(before);
+    expect(got).toEqual([{ id: expect.any(String), type: "projected", from: { [Object.keys(got[0]!["from"] as object)[0]!]: expect.any(String) } }]);
+    await clickAt(edge.at!);
+    await settle();
+    expect(q("sketch.panel.why")!.textContent).toBe("It is in the sketch already.");
+    expect(drawn().entities).toHaveLength(before + 1);
+
+    // What is not a solid has no walls to offer.
+    const rocket = q("sketch.panel.component") as HTMLSelectElement;
+    expect([...rocket.options].map((o) => o.textContent)).toEqual(["Choose…", "Payload bay"]);
+    await type(rocket, "bay");
+    await settle(200);
+    expect(q("sketch.panel.found")!.dataset["done"]).toBe("true");
+    expect(qa("sketch.panel.outline").map((b) => b.textContent)).toEqual(["Bore, fore end"]);
+    await click(qa("sketch.panel.outline")[0]);
+    await settle();
+    expect(drawn().entities.at(-1)).toMatchObject({ type: "projected", from: { edge: "bore|fore", component: "bay" } });
+    expect(sheet().picks).toEqual([drawn().entities.at(-1)!.id]);
+  });
+
+  it("brings in the curves of a DXF or an SVG file as they are, in the unit it is drawn in, and says what it leaves out", async () => {
+    const { drawn, sheet, parts } = await open();
+    await key("S", { shiftKey: true });
+    await click(plane("Top plane, XY"));
+    await settle();
+    await pickTool("project", "DXF or SVG");
+    const choose = async (name: string, text: string) => {
+      const input = q("sketch.panel.file") as HTMLInputElement;
+      Object.defineProperty(input, "files", { configurable: true, value: [{ name, text: async () => text }] });
+      await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+      await settle();
+    };
+    await choose("notes.txt", "hello");
+    expect(q("sketch.panel.why")!.textContent).toBe("Choose a DXF or an SVG file.");
+    expect(q("sketch.panel.apply")).toBeNull();
+    await choose("plate.dxf", "0 SECTION 2 ENTITIES 0 LINE 10 1 20 1 11 3 21 1 0 CIRCLE 10 2 20 1.5 40 0.25 0 TEXT 1 A 0 ENDSEC 0 EOF".split(" ").join("\n"));
+    expect(q("sketch.panel.what")!.textContent).toBe("2 curves, 2 mm × 0.75 mm");
+    expect(q("sketch.panel.left")!.textContent).toBe("Left out: 1 text.");
+    await type(q("sketch.panel.unit") as HTMLSelectElement, "25.4");
+    expect(q("sketch.panel.what")!.textContent).toBe("2 curves, 50.8 mm × 19.05 mm");
+    expect(q("sketch.ghost")).not.toBeNull();
+    await type(q("sketch.panel.where") as HTMLSelectElement, "file");
+    await click(q("sketch.panel.apply"));
+    await settle();
+    expect(q("sketch.ghost")).toBeNull();
+    expect(sheet().tool).toBe("select");
+    expect(drawn().entities.find((e) => e.type === "circle")).toMatchObject({ radius: 6.35 });
+    expect(drawn().entities[0]).toMatchObject({ type: "point", at: [expect.closeTo(25.4), expect.closeTo(25.4)] });
+    expect([drawn().constraints, drawn().dimensions]).toEqual([[], []]);
+    // One step back takes all of it out.
+    await act(async () => void parts().undoDraw());
+    await settle();
+    expect(drawn().entities).toEqual([]);
+  });
+});

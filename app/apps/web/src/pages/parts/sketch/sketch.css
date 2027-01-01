@@ -500,6 +500,12 @@
   max-width: min(460px, 100% - 170px);
 }
 
+/* Beside a form, never under it. */
+.rw-sketch:has(.rw-sketch__form) .rw-sketch__said {
+  left: 262px;
+  max-width: min(460px, 100% - 414px);
+}
+
 .rw-sketch__hint,
 .rw-sketch__note {
   display: flex;
@@ -688,14 +694,14 @@ button.rw-sketch__pill[aria-pressed="true"] {
 .rw-sketch__form,
 .rw-sketch__planes {
   position: absolute;
-  top: 44px;
+  top: 14px;
   left: 18px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 10px;
   width: 232px;
-  max-height: calc(100% - 170px);
+  max-height: calc(100% - 140px);
   padding: 12px;
   overflow: auto;
   border: var(--rw-hairline) solid var(--rw-line);
@@ -846,4 +852,89 @@ button.rw-sketch__pill[aria-pressed="true"] {
 .rw-sketch-tools__constraint[aria-disabled="true"] {
   color: var(--rw-text-secondary);
   cursor: default;
+}
+
+/* ---- what comes from the part, the rocket or a file ------------------------ */
+
+.rw-sketch path.rw-sketch__under {
+  stroke: var(--rw-accent);
+  stroke-width: 4;
+  opacity: 0.75;
+}
+
+.rw-sketch path.rw-sketch__under[data-filled="true"] {
+  fill: color-mix(in srgb, var(--rw-accent) 34%, transparent);
+  stroke: none;
+}
+
+.rw-sketch path.rw-sketch__under[data-nameless="true"] {
+  stroke: var(--rw-warning);
+}
+
+.rw-sketch circle.rw-sketch__under {
+  fill: none;
+  stroke: var(--rw-accent);
+  stroke-width: 2.5;
+}
+
+.rw-sketch__form > p:not(.rw-sketch__why),
+.rw-sketch__looking {
+  color: var(--rw-text-secondary);
+  line-height: 1.4;
+}
+
+.rw-sketch__form[data-sketch-panel] .rw-feature-field__row > :not(.rw-feature-field__label) {
+  width: 65%;
+  height: 30px;
+}
+
+.rw-sketch__form .rw-select select {
+  padding: 0 22px 0 8px;
+}
+
+.rw-sketch__form .rw-select .rw-icon {
+  right: 6px;
+}
+
+.rw-sketch__flags {
+  display: flex;
+  gap: 18px;
+}
+
+.rw-sketch__found {
+  display: grid;
+  gap: 6px;
+}
+
+.rw-sketch__found .rw-button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+}
+
+.rw-sketch__form .rw-sketch__choose {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: 8px;
+  overflow: hidden;
+  cursor: pointer;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-sketch__choose:has(+ .rw-sketch__file:focus-visible) {
+  outline: 2px solid var(--rw-accent);
+  outline-offset: 1px;
+}
+
+/* The label over it is what is seen; the field keeps the focus and the keys. */
+.rw-sketch__file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }

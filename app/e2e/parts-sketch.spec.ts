@@ -50,6 +50,16 @@ const near = (a: { x: number; y: number }, b: { x: number; y: number }, px = 2):
   expect(Math.hypot(a.x - b.x, a.y - b.y), `${JSON.stringify(a)} is not ${JSON.stringify(b)}`).toBeLessThan(px);
 };
 
+/** Takes a tool from the row, from the menu of its family, or from that of what there is no room for. */
+const FAMILY: Readonly<Record<string, string>> = { linear_pattern: "pattern", circular_pattern: "pattern", polygon: "rectangle", ellipse: "circle", import: "project" };
+async function take(page: Page, id: string): Promise<void> {
+  const shown = page.getByTestId(`sketch.tool.${id}`);
+  if (await shown.isVisible()) return shown.click();
+  const menu = page.getByTestId(`sketch.tool.${FAMILY[id] ?? "none"}.more`);
+  await ((await menu.isVisible()) ? menu : page.getByTestId("sketch.tool.more")).click();
+  await page.locator(`[role^="menuitem"][data-item="${id}"]`).click();
+}
+
 /** Opens the cradle's sketch from the list and waits until it is solved on its plane. */
 async function openCradle(page: Page): Promise<void> {
   await row(page, "Battery cradle").dblclick();
@@ -289,13 +299,7 @@ test("the worker's tools: trim, split, fillet, chamfer, offset, mirror and both 
     await solved(page);
     await expect(page.getByTestId("sketch.error")).toHaveCount(0);
   };
-  const tool = async (id: string): Promise<void> => {
-    const shown = page.getByTestId(`sketch.tool.${id}`);
-    if (await shown.isVisible()) return shown.click();
-    const menu = id.endsWith("_pattern") ? page.getByTestId("sketch.tool.pattern.more") : page.getByTestId("sketch.tool.more");
-    await ((await menu.isVisible()) ? menu : page.getByTestId("sketch.tool.more")).click();
-    await page.locator(`[role^="menuitem"][data-item="${id}"]`).click();
-  };
+  const tool = (id: string): Promise<void> => take(page, id);
   await page.keyboard.press("c");
   await click(page, [40, 0]);
   await click(page, [48, 3]);
@@ -426,4 +430,87 @@ test("the first sketch of an empty part is drawn from the keyboard, and an outli
   await page.keyboard.press("Enter");
   await shaped(page, "clip");
   await expect.poll(async () => (await things(page, "face")).length, SLOW).toBe(5);
+});
+
+test("an ellipse, a spline, a polygon, a text and a DXF drawing are kept as they were drawn, and the part's own edge is in the sketch", async ({ page }) => {
+  test.skip(!real, "the stand-in draws nothing");
+  test.skip(!(await openPart(page, night.aux, "sled")), "the part's view needs a renderer");
+  await page.keyboard.press("Shift+S");
+  await page.getByTestId("sketch.planes.item").first().click();
+  await solved(page);
+  const rest = async (): Promise<void> => {
+    await solved(page);
+    await expect(page.getByTestId("sketch.error")).toHaveCount(0);
+    while ((await sketch(page).getAttribute("data-tool")) !== "select") await page.keyboard.press("Escape");
+  };
+  const paths = curves(page, "path");
+  await take(page, "ellipse");
+  for (const at of [[30, 0], [50, 0.2], [32, 9]] as const) await click(page, at);
+  await rest();
+  await page.keyboard.press("s");
+  for (const at of [[60, -20], [75, -8], [90, -24], [110, -12]] as const) await click(page, at);
+  await page.keyboard.press("Enter");
+  await rest();
+  await expect(paths).toHaveCount(2);
+  await take(page, "polygon");
+  await page.getByTestId("sketch.panel.sides").fill("5");
+  for (const at of [[80, 15], [92, 15]] as const) await click(page, at);
+  await rest();
+  await expect(curves(page, "line")).toHaveCount(5);
+  await take(page, "text");
+  await expect(page.getByTestId("sketch.panel.text")).toBeFocused();
+  await page.keyboard.type("Sled 42");
+  await click(page, [105, 5]);
+  await expect(paths, "the letters are the kernel's").toHaveCount(3, SLOW);
+  await rest();
+
+  await page.keyboard.press("p");
+  const edge = await inSight(page, "edge", /top face/);
+  await page.mouse.move(edge.at.x, edge.at.y, { steps: 3 });
+  await expect(page.getByTestId("sketch.under")).toHaveCount(1);
+  const before = await curves(page).count();
+  await page.mouse.click(edge.at.x, edge.at.y);
+  await expect(curves(page)).toHaveCount(before + 1, SLOW);
+  await page.mouse.click(edge.at.x, edge.at.y);
+  await expect(page.getByTestId("sketch.panel.why")).toHaveText("It is in the sketch already.", SLOW);
+  await rest();
+
+  await take(page, "import");
+  const dxf = ["0 SECTION", "2 HEADER", "9 $INSUNITS", "70 1", "0 ENDSEC", "0 SECTION", "2 ENTITIES", "0 LWPOLYLINE", "90 4", "70 1", "10 0", "20 0", "10 2", "20 0", "42 1", "10 2", "20 1", "10 0", "20 1", "0 CIRCLE", "10 1", "20 0.5", "40 0.125", "0 ENDSEC", "0 EOF"].flatMap((l) => l.split(" ")).join("\n");
+  await page.getByTestId("sketch.panel.file").setInputFiles({ name: "window.dxf", mimeType: "application/dxf", buffer: Buffer.from(dxf) });
+  await expect(page.getByTestId("sketch.panel.what")).toHaveText("5 curves, 63.5 mm × 25.4 mm");
+  await page.getByTestId("sketch.panel.apply").click();
+  await expect(curves(page)).toHaveCount(before + 6, SLOW);
+  await solved(page);
+  await expect(page.getByTestId("sketch.error")).toHaveCount(0);
+  const count = await curves(page).count();
+  await page.getByTestId("sketch.confirm").click();
+  await expect(sketch(page)).toHaveCount(0, SLOW);
+  await expect(row(page, "Sketch 2")).toHaveAttribute("data-status", "ok", SLOW);
+  await row(page, "Sketch 2").dblclick();
+  await expect(curves(page)).toHaveCount(count, SLOW);
+});
+
+test("the bore of a tube of the rocket is taken into a sketch across it", async ({ page }) => {
+  test.skip(!real, "the stand-in knows no rocket");
+  test.skip(!(await openPart(page, night.aux, "sled")), "the part's view needs a renderer");
+  await page.keyboard.press("Shift+S");
+  await page.getByTestId("sketch.planes.item").filter({ hasText: "YZ" }).first().click();
+  await solved(page);
+  await page.keyboard.press("p");
+  await page.getByTestId("sketch.panel.component").selectOption("electronics_bay");
+  await expect(page.getByTestId("sketch.panel.found")).toHaveAttribute("data-done", "true", SLOW);
+  const bore = page.getByTestId("sketch.panel.outline").filter({ hasText: "Bore, fore end" });
+  await bore.hover();
+  await expect(page.getByTestId("sketch.ghost")).toHaveCount(1);
+  await bore.click();
+  await expect(curves(page, "circle")).toHaveCount(1, SLOW);
+  // It is the rocket's and has nothing left to move.
+  await expect(freedom(page)).toHaveText("Degrees of freedom: 0");
+  // The fins are seen edge on from there.
+  await page.getByTestId("sketch.panel.component").selectOption("fins");
+  await expect(page.getByTestId("sketch.panel.none")).toContainText("Nothing of Fins lies square to this sketch.", SLOW);
+  await page.getByTestId("sketch.confirm").click();
+  await expect(sketch(page)).toHaveCount(0, SLOW);
+  await expect(row(page, "Sketch 2")).toHaveAttribute("data-status", "ok", SLOW);
 });

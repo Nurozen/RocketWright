@@ -10,25 +10,28 @@ import { TOOLS, type SketchTool } from "./tools.ts";
 
 /** Tools that share a button: it brings the one used last. */
 const FAMILIES: Readonly<Record<string, readonly SketchTool[]>> = {
-  rectangle: ["rectangle", "center_rectangle"],
+  rectangle: ["rectangle", "center_rectangle", "polygon"],
+  circle: ["circle", "ellipse"],
   arc: ["arc", "center_arc"],
+  project: ["project", "import"],
   pattern: ["linear_pattern", "circular_pattern"],
 };
 const GROUPS: readonly (readonly string[])[] = [
-  ["line", "rectangle", "circle", "arc", "slot", "point"],
+  ["line", "rectangle", "circle", "arc", "spline", "slot", "text", "point", "project"],
   ["trim", "extend", "split", "offset", "fillet", "chamfer", "mirror", "pattern"],
   ["dimension"],
 ];
 /** What goes in the menu when the row is narrower than `under` px, those used least first. */
 const LATER: readonly { under: number; tools: readonly string[] }[] = [
-  { under: 1190, tools: ["split", "chamfer"] },
-  { under: 1080, tools: ["extend", "pattern", "point"] },
-  { under: 900, tools: ["fillet", "mirror"] },
-  { under: 780, tools: ["constraints"] },
-  { under: 640, tools: ["offset", "slot"] },
+  { under: 1345, tools: ["split", "chamfer", "point"] },
+  { under: 1235, tools: ["extend", "pattern"] },
+  { under: 1120, tools: ["slot", "text"] },
+  { under: 1020, tools: ["fillet", "mirror", "spline"] },
+  { under: 870, tools: ["constraints"] },
+  { under: 695, tools: ["offset", "project"] },
 ];
 
-export const SHORT: Readonly<Record<string, string>> = { center_rectangle: "Rectangle", center_arc: "Arc", linear_pattern: "Pattern", circular_pattern: "Pattern" };
+export const SHORT: Readonly<Record<string, string>> = { center_rectangle: "Rectangle", center_arc: "Arc", linear_pattern: "Pattern", circular_pattern: "Pattern", import: "Import" };
 
 export function SketchToolbar({ store, ui }: { store: AppStore; ui: SketchUi }) {
   const deck: Deck = { store, ui };

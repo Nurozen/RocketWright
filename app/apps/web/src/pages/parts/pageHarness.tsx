@@ -26,6 +26,7 @@ export interface World {
   help: (topic: string | undefined) => unknown;
   names: (p: Record<string, unknown>) => unknown;
   sketch: (p: Record<string, unknown>) => unknown;
+  library: (p: Record<string, unknown>) => unknown;
   draft: (parts: string[]) => unknown;
 }
 
@@ -53,6 +54,7 @@ export async function openPage(over: Partial<World> = {}, beside?: (store: AppSt
     sketch: () => {
       throw new Error("this session solves no sketch");
     },
+    library: () => ({ items: [], total: 0 }),
     draft: () => ({}),
     ...over,
   };
@@ -64,6 +66,7 @@ export async function openPage(over: Partial<World> = {}, beside?: (store: AppSt
     "part.help": (p) => world.help(p["topic"] as string | undefined),
     "part.names": (p) => world.names(p),
     "part.sketch": (p) => world.sketch(p),
+    "library.search": (p) => world.library(p),
     "part.draft": (p) => world.draft(p["parts"] as string[]),
   });
   const store = await partsStore(client);

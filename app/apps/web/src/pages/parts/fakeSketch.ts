@@ -14,16 +14,20 @@ const isPoint = (f: SketchFields, id: string): boolean => id === "origin" || f.e
 /** The numbers a constraint settles. */
 const settles = (f: SketchFields, c: Constraint): number => (TWO.has(c.type) || (c.type === "coincident" && c.of.every((id) => isPoint(f, id))) ? 2 : 1);
 
+type Curve = schema.PartSketchCurve;
+
 export interface FakeSolver {
   /** The ids that cannot all hold, or null. */
   fights: (f: SketchFields) => readonly string[] | null;
   /** What a size comes to, in mm: every expression to the same, if it names what the plate has. */
   size: (value: string) => number;
+  /** What a text, or a thing of the part or the rocket, looks like in the sketch. Throws for what is not there. */
+  outline: (e: Entity) => readonly Curve[];
   solve: (raw: Record<string, unknown>, drag?: { of: string; from?: P2; to: P2 }) => Solved;
   answer: (p: Record<string, unknown>) => schema.PartSketchOut;
 }
 
-export function fakeSolver(over: Partial<Pick<FakeSolver, "fights" | "size">> = {}): FakeSolver {
+export function fakeSolver(over: Partial<Pick<FakeSolver, "fights" | "size" | "outline">> = {}): FakeSolver {
   const me: FakeSolver = {
     fights: () => null,
     size(v) {
@@ -31,11 +35,19 @@ export function fakeSolver(over: Partial<Pick<FakeSolver, "fights" | "size">> = 
       if (strange !== null) throw new Error(`/dimensions/0/value: there is no \`${strange[0]}\``);
       return v.startsWith("=") ? 20 : Number.parseFloat(v);
     },
-    solve(raw, drag) {
+    outline(e) {
+      if (e.type === "text") {
+        const [w, h] = [6 * String(e["text"]).length, Number.parseFloat(String(e["height"]))];
+        return [{ type: "line", from: [30, 30], to: [30 + w, 30] }, { type: "line", from: [30 + w, 30], to: [30, 30 + h] }];
+      }
+      return [{ type: "line", from: [0, 5], to: [30, 5] }];
+    },
+    solve(raw, drag): Solved {
       const f = sketchFields(raw);
       const at = new Map(f.entities.flatMap((e) => (e.type === "point" ? [[e.id, [...(e.at as P2)] as [number, number]] as const] : [])));
       at.set("origin", [0, 0]);
       const radii = Object.fromEntries(f.entities.flatMap((e) => (e.type === "circle" ? [[e.id, e.radius!]] : [])));
+      const drawn = Object.fromEntries(f.entities.flatMap((e) => (e.type === "text" || e.type === "projected" ? [[e.id, [...me.outline(e)] as schema.PartSketchCurve[]]] : [])));
       const fights = me.fights(f);
       const sizes = f.dimensions.filter((d) => d.driven !== true);
       let freedom = 2 * (at.size - 1) + Object.keys(radii).length - f.entities.filter((e) => e.type === "arc").length;
@@ -72,6 +84,7 @@ export function fakeSolver(over: Partial<Pick<FakeSolver, "fights" | "size">> = 
         status: Object.values(rules).includes("redundant") ? "over" : freedom === 0 ? "full" : "under",
         points: Object.fromEntries(at),
         radii,
+        drawn,
         driven: Object.fromEntries(f.dimensions.flatMap((d) => (d.driven === true ? [[d.id, lengthOf(f, at, d.of)]] : []))),
         ...(drag === undefined ? { regions: { closed: [], faults: open(f) } as unknown as schema.PartSketchRegions } : { drag: { at: drag.to as [number, number], reached: true, more: false } }),
       };

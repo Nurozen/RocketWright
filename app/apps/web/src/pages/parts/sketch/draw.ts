@@ -4,13 +4,21 @@
  * makes, so a shape drawn here and one drawn by the agent are alike; they are
  * made here because the pointer cannot wait for an answer.
  */
-import { add, arcPoints, angleAt, dist, footOn, onCircle, sub, sweep, unit } from "./geom.ts";
+import { add, arcPoints, angleAt, dist, dot, ellipsePoints, footOn, onCircle, sub, sweep, unit } from "./geom.ts";
 import { arcBy, bowAt, lineEnd, placeAt, plain, rimAt, type Reach, type Snap } from "./infer.ts";
-import { Draft, type P2, type SketchFields } from "./model.ts";
+import { Draft, type Lettering, type P2, type SketchFields } from "./model.ts";
+import { splineRun } from "./spline.ts";
 import type { NewDimension } from "./dims.ts";
 import type { SizeKind } from "./values.ts";
 
-export type DrawTool = "line" | "rectangle" | "center_rectangle" | "circle" | "arc" | "center_arc" | "slot" | "point";
+export type DrawTool = "line" | "rectangle" | "center_rectangle" | "circle" | "arc" | "center_arc" | "slot" | "polygon" | "ellipse" | "spline" | "text" | "point";
+
+/** What a tool's form says of what it draws. */
+export interface DrawOptions {
+  /** Of a polygon. */
+  sides: number;
+  lettering: Lettering;
+}
 
 export interface Drawing {
   tool: DrawTool;
@@ -30,9 +38,15 @@ export const STEPS: Readonly<Record<DrawTool, readonly string[]>> = {
   arc: ["Click where the arc starts", "Click where it ends", "Click a point it goes through"],
   center_arc: ["Click the centre", "Click where the arc starts", "Click where it ends, counter-clockwise"],
   slot: ["Click the middle of one end", "Click the middle of the other end", "Click how wide it is"],
+  polygon: ["Click the middle", "Click a corner"],
+  ellipse: ["Click the centre", "Click an end of the first axis", "Click how far the other axis goes"],
+  spline: ["Click where the curve starts", "Click the next point", "Click the next point; Enter ends it, a click on the first point closes it"],
+  text: ["Click where the text goes"],
   point: ["Click where the point goes"],
 };
-export const stepOf = (d: Drawing): string => (d.chain !== null ? "Click where the next line ends; Escape stops" : STEPS[d.tool][d.places.length]!);
+/** A curve through as many points as are clicked: it is done when it is ended. */
+const goesOn = (d: Drawing): boolean => d.tool === "spline";
+export const stepOf = (d: Drawing): string => (goesOn(d) ? STEPS[d.tool][Math.min(2, d.places.length)]! : d.chain !== null ? "Click where the next line ends; Escape stops" : STEPS[d.tool][d.places.length]!);
 
 const onIds = (s: Snap): string[] => (s.on === null ? [] : [s.on.of]);
 
@@ -41,6 +55,13 @@ export function aimed(d: Drawing, p: P2, r: Reach, free: boolean): Snap {
   if (free) return plain(p);
   const [a, b] = d.places;
   if (d.tool === "line" && a !== undefined) return lineEnd(p, a.at, [...onIds(a), ...(d.chain === null ? [] : [d.chain.line])], r);
+  // Straight along an axis; what an axis would be square to says nothing of it.
+  if (d.tool === "ellipse" && a !== undefined) {
+    if (b !== undefined) return plain(p);
+    const end = lineEnd(p, a.at, [], r);
+    return end.way === null || end.way.of === undefined ? end : placeAt(p, r);
+  }
+  if (goesOn(d) && d.places.length > 2 && dist(p, a!.at) <= r.reach * 1.4) return plain(a!.at);
   if (d.tool === "circle" && a !== undefined) return rimAt(p, a.at, r);
   if (d.tool === "arc" && a !== undefined && b !== undefined) return bowAt(p, a.at, b.at, onIds(a), onIds(b), r);
   if (d.tool === "slot" && a !== undefined) return b === undefined ? lineEnd(p, a.at, onIds(a), r) : plain(p);
@@ -63,16 +84,37 @@ const slotRuns = (a: P2, b: P2, r: number): P2[][] => {
   const from = Math.atan2(n[1], n[0]);
   return [[...arcPoints(a, r, from, Math.PI), ...arcPoints(b, r, from + Math.PI, Math.PI), add(a, n, r)]];
 };
+const cornersOf = (centre: P2, corner: P2, n: number): P2[] => Array.from({ length: n }, (_, i) => onCircle(centre, dist(centre, corner), angleAt(centre, corner) + (2 * Math.PI * i) / n));
+/** Half of the other axis, square to the one from `a` to `b`. */
+const minorOf = (a: P2, b: P2, p: P2): number => {
+  const u = unit(sub(b, a));
+  return Math.abs(dot(sub(p, a), [-u[1], u[0]]));
+};
 const slotHalf = (a: P2, b: P2, p: P2): number => dist(p, footOn(p, a, b));
 
 /** What is on the canvas while the pointer is at `to`. */
-export function sketched(d: Drawing, to: Snap): Sketched {
+export function sketched(d: Drawing, to: Snap, { sides }: Pick<DrawOptions, "sides">): Sketched {
   const [a, b] = d.places.map((s) => s.at);
   const p = to.at;
   if (a === undefined) return { runs: [], sizes: [] };
   switch (d.tool) {
     case "point":
+    case "text":
       return { runs: [], sizes: [] };
+    case "polygon": {
+      const corners = cornersOf(a, p, sides);
+      return { runs: [[...corners, corners[0]!], [a, p]], sizes: [{ title: "Across corners", kind: "length", size: 2 * dist(a, p) }] };
+    }
+    case "ellipse": {
+      if (b === undefined) return { runs: [[a, p]], sizes: [{ title: "Half this axis", kind: "length", size: dist(a, p) }] };
+      const minor = minorOf(a, b, p);
+      return { runs: [ellipsePoints(a, b, minor)], sizes: [{ title: "Half the other axis", kind: "length", size: minor }] };
+    }
+    case "spline": {
+      const through = d.places.map((s) => s.at);
+      const closes = through.length > 2 && dist(p, a) < SMALL;
+      return { runs: [splineRun(closes ? through : dist(p, through.at(-1)!) < SMALL ? through : [...through, p], closes)], sizes: [] };
+    }
     case "line":
       return { runs: [[a, p]], sizes: [{ title: "Length", kind: "length", size: dist(a, p) }] };
     case "rectangle":
@@ -133,12 +175,22 @@ export interface Finished {
 /** Too small to be meant: a double click, or a slip. */
 const SMALL = 1e-6;
 
+/** Ends what goes on for as long as it is clicked. Null when there is not enough of it. */
+export function ended(fields: SketchFields, d: Drawing, construction: boolean, options: DrawOptions): { finished: Finished } | null {
+  return goesOn(d) && d.places.length > 1 ? put(fields, d, d.places, false, construction, options) : null;
+}
+
 /** Takes a click. Null when it ends in nothing: two places on one spot. */
-export function clicked(fields: SketchFields, d: Drawing, to: Snap, construction: boolean): { drawing: Drawing } | { finished: Finished } | null {
-  const places = [...d.places, to];
+export function clicked(fields: SketchFields, d: Drawing, to: Snap, construction: boolean, options: DrawOptions): { drawing: Drawing } | { finished: Finished } | null {
   const last = d.places.at(-1);
-  if (last !== undefined && dist(last.at, to.at) < SMALL) return null;
+  if (last !== undefined && dist(last.at, to.at) < SMALL) return ended(fields, d, construction, options);
+  const places = [...d.places, to];
+  if (goesOn(d)) return d.places.length > 2 && dist(d.places[0]!.at, to.at) < SMALL ? put(fields, d, d.places, true, construction, options) : { drawing: { ...d, places } };
   if (places.length < STEPS[d.tool].length) return { drawing: { ...d, places } };
+  return put(fields, d, places, false, construction, options);
+}
+
+function put(fields: SketchFields, d: Drawing, places: readonly Snap[], closed: boolean, construction: boolean, options: DrawOptions): { finished: Finished } | null {
   const draft = new Draft(fields);
   const inferred: string[] = [];
   const say = (type: string, ...of: string[]): void => void inferred.push(draft.constrain(type, ...of));
@@ -157,6 +209,33 @@ export function clicked(fields: SketchFields, d: Drawing, to: Snap, construction
     case "point":
       pin(a);
       return done([]);
+    case "text":
+      draft.text(pin(a), options.lettering, construction);
+      return done([]);
+    case "spline":
+      draft.spline(places.map(pin), closed, construction);
+      return done([]);
+    case "ellipse": {
+      const minor = minorOf(a.at, b.at, c.at);
+      if (minor < SMALL) return null;
+      const [centre, major] = [pin(a), pin(b)];
+      if (b.way !== null) say(b.way.type, centre, major);
+      const ellipse = draft.ellipse(centre, major, minor, construction);
+      return done([
+        { title: "Half the first axis", dimension: { type: "distance", of: [centre, major] } },
+        { title: "Half the other", dimension: { type: "radius", of: [ellipse] } },
+      ]);
+    }
+    case "polygon": {
+      const corners = cornersOf(a.at, b.at, options.sides);
+      const round = draft.circle(pin(a), dist(a.at, b.at), true);
+      const ids = corners.map((p, i) => (i === 0 ? pin(b) : draft.point(p)));
+      const lines = ids.map((p, i) => draft.line(p, ids[(i + 1) % ids.length]!, construction));
+      for (const p of ids) draft.constrain("coincident", p, round);
+      for (let i = 1; i < lines.length; i++) draft.constrain("equal", lines[i - 1]!, lines[i]!);
+      draft.shape("polygon", "Polygon", lines);
+      return done([{ title: "Across corners", dimension: { type: "diameter", of: [round] } }]);
+    }
     case "line": {
       const start = d.chain?.last ?? pin(a);
       const closes = d.chain !== null && b.on?.of === d.chain.first;
