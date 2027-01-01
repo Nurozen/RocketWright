@@ -204,8 +204,10 @@ wakes on every session event, builds pending parts and then measures pending
 faces one by one without the lock,
 and commits each as a step of kind `fill`, if the part still has the key it was
 built for. It writes nothing while a source file does not parse. A build that
-ended in a fault is not tried again until the part's key changes
-(`Session::part_states` says `Failed`); a missing worker is asked for again at
+ended in a fault is not tried again on its own until the part's key changes
+(`Session::part_states` says `Failed`), or until `[cad]` sets another limit than
+the one it ran past. Whoever asks for a build gets one more try
+(`Session::build_again`); a missing worker is asked for again at
 the next event. `Session::fill_parts` does one round in place.
 
 With nothing pending, `PartFiller` has the parts drawn whose rows are there and
@@ -355,7 +357,8 @@ that is being made (`making`), so that none is built twice.
   has a session that cannot write and no filler beside it: when it had a part
   built, `Conn::call` opens a writer and runs it again on the cached result. A
   dry-run export does not: it writes nothing.
-- **`part_build`** (CLI only) is one round of the filler in place. Without an
+- **`part_build`** (CLI only) is one round of the filler in place, which also tries
+  once more what ended in a fault. Without an
   open project nothing else brings the rows of a hand edit, or of a component's
   own values.
 - **`set_param`** refuses a new name nothing in the resulting document uses
@@ -453,7 +456,7 @@ The findings are ordinary diagnostics, and the numbers behind them are
 - **A worker that is not there** is one warning for the project (`RW-W158`,
   `state: unavailable`). A question that ran into a fault is remembered with its
   reason and is a warning by itself; the session does not ask it again until
-  something about the question changes.
+  something about the question changes, or the limit it ran past does.
 - The page's own evaluator has no kernel, so its check has no such findings.
 - The stand-in's shapes are made up, so what it says of them is made up too. It
   finds nothing unless a document has `double: solids` in its text

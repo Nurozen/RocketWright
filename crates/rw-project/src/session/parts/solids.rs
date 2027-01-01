@@ -866,11 +866,17 @@ impl Session {
         (settings(self.store.sources()).limits.bed).map(|side| six(side * 1000.0))
     }
 
-    /// Gives the CAD worker what the manifest says it may take.
-    pub(in crate::session) fn limit_worker(&self) {
+    /// Gives the CAD worker what the manifest says it may take. With other limits
+    /// than before, what ran past those is tried again.
+    pub(in crate::session) fn limit_worker(&mut self) {
         let s = settings(self.store.sources());
-        self.cad
-            .limit(s.timeout, s.memory_mb.map(|mb| u64::from(mb) << 20));
+        let memory = s.memory_mb.map(|mb| u64::from(mb) << 20);
+        self.cad.limit(s.timeout, memory);
+        let now = Some((s.timeout, memory));
+        let before = std::mem::replace(&mut self.parts.limits, now);
+        if before.is_some() && before != now {
+            self.parts.cache.forget_limits();
+        }
     }
 
     /// Fails and leaves a ticket when a command that may wait does without an

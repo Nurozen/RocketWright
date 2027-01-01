@@ -109,6 +109,8 @@ pub(super) struct Parts {
     differs: BTreeMap<String, Rebuilt>,
     /// What was answered about the call that runs now.
     answer: Option<Preflight>,
+    /// The time and the memory the manifest last gave the worker.
+    limits: Option<(Option<std::time::Duration>, Option<u64>)>,
     /// What `part_sketch` was asked about, the newest last.
     drawings: VecDeque<sketch::Drawing>,
 }
@@ -123,6 +125,7 @@ impl Parts {
             drawn: BTreeSet::new(),
             differs: BTreeMap::new(),
             answer: None,
+            limits: None,
             drawings: VecDeque::new(),
         }
     }

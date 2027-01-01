@@ -23,7 +23,7 @@ use rw_model::{EvalPart, PartRow, PartStatus};
 use rw_part::document::path_of;
 use rw_part::worker::{BuildPart, CadError, PartBuilt};
 
-use super::settle::{Kernel, Wanted, no_such_face, request, row};
+use super::settle::{Kernel, Wanted, face_question, no_such_face, request, row};
 use super::upgrade::{Rebuilt, explained};
 use super::{BuildTicket, Missing, PartRules, Session, SharedSession, Task, err, unavailable};
 use crate::cad::cache::PartCache;
@@ -222,7 +222,7 @@ impl Comparison {
         if let Err(e) = built.as_ref()
             && !unavailable(e)
         {
-            self.cache.keep_fault(&self.request.key, &e.to_string());
+            self.cache.keep_fault(&self.request.key, e);
         }
         built
     }
@@ -276,6 +276,23 @@ impl Session {
     /// Without a worker they stay pending, which is no error.
     pub fn fill_parts(&mut self) -> Result<(), ApiError> {
         fill(false, |step| step(self))
+    }
+
+    /// [`Session::fill_parts`] for somebody who asks for it: what ended in a fault
+    /// is tried once more, which nobody does on their own.
+    pub(in crate::session) fn build_again(&mut self) -> Result<(), ApiError> {
+        let (lock, rocket, pin) = (self.store.lock(), self.rocket(), self.cad.kernel_pin());
+        for used in rocket.uses(lock).values() {
+            if let Some(key) = rocket.part(lock, used).0.key {
+                (self.parts.cache).forget_fault(&parts::build_key(&key, pin));
+            }
+        }
+        for face in rocket.faces() {
+            if let Some(asked) = face_question(lock, &rocket, &face, pin) {
+                self.parts.cache.forget_fault(&asked);
+            }
+        }
+        self.fill_parts()
     }
 
     /// Keeps what a comparison found, and tells whoever shows the parts: an

@@ -49,7 +49,7 @@ struct Inner {
     built: Kept<PartBuilt>,
     /// Builds that ended in a fault, and how. Nobody asks for one again on
     /// their own: a part that hangs the kernel would do so for ever.
-    faults: BTreeMap<String, String>,
+    faults: BTreeMap<String, Fault>,
     /// Rows of another kernel found to be what this one makes too.
     confirmed: BTreeSet<String>,
     /// Answers that are kept as builds are, by a hash of what was asked and the
@@ -66,6 +66,14 @@ struct Inner {
     /// an older one. Two states may each have read the same file: it is there
     /// for as long as either is.
     files: BTreeMap<String, Vec<Weak<[u8]>>>,
+}
+
+/// Why there is no answer.
+#[derive(Debug)]
+struct Fault {
+    how: String,
+    /// It ran past a limit, and may not with another one.
+    of_limits: bool,
 }
 
 /// What may not go to make room, in memory or on disk. A rocket of many parts
@@ -305,14 +313,44 @@ impl PartCache {
     }
 
     pub(crate) fn note_fault(&self, key: &str, how: String) {
-        self.inner().faults.insert(key.to_owned(), how);
+        let of_limits = false;
+        (self.inner().faults).insert(key.to_owned(), Fault { how, of_limits });
+    }
+
+    /// Notes the fault `e`, told as `how`.
+    pub(crate) fn note_error(&self, key: &str, e: &CadError, how: String) {
+        let of_limits = matches!(e.code, CadErrorCode::Deadline | CadErrorCode::Memory);
+        (self.inner().faults).insert(key.to_owned(), Fault { how, of_limits });
+    }
+
+    /// Has the build `key` tried again if it ended in a fault.
+    pub(crate) fn forget_fault(&self, key: &str) {
+        let mut inner = self.inner();
+        if inner.faults.remove(key).is_some() {
+            inner.confirmed.remove(key);
+        }
+    }
+
+    /// Has everything tried again that ran past a limit: there are others now.
+    pub(crate) fn forget_limits(&self) {
+        let mut inner = self.inner();
+        let Inner {
+            faults, confirmed, ..
+        } = &mut *inner;
+        faults.retain(|key, f| {
+            if f.of_limits {
+                confirmed.remove(key);
+            }
+            !f.of_limits
+        });
     }
 
     /// A fault for another session to tell of, which is no reason for it not to
     /// try again: [`PartCache::fault`] does not know it.
-    pub(crate) fn keep_fault(&self, key: &str, how: &str) {
-        self.note_fault(key, how.to_owned());
+    pub(crate) fn keep_fault(&self, key: &str, e: &CadError) {
+        let how = e.to_string();
         self.write(key, FAILED, how.as_bytes());
+        self.note_error(key, e, how);
     }
 
     /// What [`PartCache::keep_fault`] kept, in whatever session.
@@ -321,7 +359,7 @@ impl PartCache {
     }
 
     pub(crate) fn fault(&self, key: &str) -> Option<String> {
-        self.inner().faults.get(key).cloned()
+        self.inner().faults.get(key).map(|f| f.how.clone())
     }
 
     pub(crate) fn confirm(&self, key: &str) {
@@ -383,7 +421,7 @@ impl PartCache {
     /// [`PartCache::fault`], which is then forgotten: whoever asks is told, and
     /// the next one has it tried again.
     pub(crate) fn take_fault(&self, key: &str) -> Option<String> {
-        self.inner().faults.remove(key)
+        self.inner().faults.remove(key).map(|f| f.how)
     }
 
     pub(crate) fn is_confirmed(&self, key: &str) -> bool {
@@ -492,8 +530,9 @@ mod tests {
         assert_eq!(next.get("k"), Some(built(2.0)));
         assert_eq!(next.fault("other"), None);
         // One that is kept is told of, and stands in nobody's way.
-        cache.keep_fault("third", "cad_deadline");
-        assert_eq!(next.kept_fault("third").as_deref(), Some("cad_deadline"));
+        cache.keep_fault("third", &late());
+        let kept = next.kept_fault("third");
+        assert_eq!(kept.as_deref(), Some("cad_deadline: late"));
         assert_eq!(next.fault("third"), None);
         next.put("third", built(1.0));
         assert_eq!(cache.kept_fault("third"), None);
@@ -582,6 +621,10 @@ mod tests {
         assert_eq!(cache.inner().built.by_key.len(), 2);
     }
 
+    fn late() -> CadError {
+        CadError::new(CadErrorCode::Deadline, "late")
+    }
+
     /// A name as every real one is.
     fn key(i: u8) -> String {
         blake3::hash(&[i]).to_hex().to_string()
@@ -635,7 +678,7 @@ mod tests {
             cache.on_disk = 2;
             for i in 0..5 {
                 cache.put(&key(i), built(1.0));
-                cache.keep_fault(&key(i + 5), "cad_deadline");
+                cache.keep_fault(&key(i + 5), &late());
             }
             assert_eq!(in_folder(&sub), 10, "{link}");
             assert!(cache.get(&key(0)).is_some(), "it is in memory");

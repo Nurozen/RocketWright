@@ -765,7 +765,7 @@ impl Session {
             Command::PartHelp(i) => Response::PartHelp(parts::part_help(i)?),
             Command::PartBuild(_) => {
                 self.require_writable()?;
-                self.fill_parts()?;
+                self.build_again()?;
                 Response::PartBuild(self.part_list())
             }
             Command::PartDraft(i) => Response::PartDraft(self.part_draft(i)),

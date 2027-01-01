@@ -366,7 +366,7 @@ The rest of the commands:
 | Command | What it does |
 |---|---|
 | `rw part list` | The project's parts and where each stands |
-| `rw part build` | Builds parts you edited in a text editor, and compares those of another kernel |
+| `rw part build` | Builds parts you edited in a text editor, tries those that failed once more, and compares those of another kernel |
 | `rw part names camera_plate` | The faces, edges and corners that can be named |
 | `rw part render camera_plate` | A picture of the part, with no app open |
 | `rw part import-body battery.step --dry-run` | What is in a STEP file |

@@ -598,6 +598,45 @@ fn a_part_that_cannot_be_built_is_tried_once() {
     assert_eq!(status(&s, "a"), PartStatus::Current);
 }
 
+/// Who asks for a build gets another try, and so does everybody once the limits
+/// it ran past are others. Nobody tries on their own.
+#[test]
+fn a_build_that_failed_is_tried_again_when_asked_for() {
+    for how in [CadErrorCode::WorkerDied, CadErrorCode::Deadline] {
+        let (d, cad, mut s) = project("pl-again", &[("a", plain("10 mm"))]);
+        let fails = || cad.during(move |_| Some(how));
+        fails();
+        hand_edit(&d, &mut s, "a", &plain("20 mm"));
+        s.fill_parts().unwrap();
+        s.fill_parts().unwrap();
+        assert_eq!(cad.asked(), ["a"]);
+        let build = Command::PartBuild(rw_api::PartBuildIn {});
+        // It fails again: once for each time it is asked for.
+        s.execute(&build, &ctx()).unwrap();
+        assert_eq!(cad.asked(), ["a"]);
+        cad.unhook();
+        s.fill_parts().unwrap();
+        assert_eq!(cad.asked(), [""; 0]);
+        assert!(matches!(&s.part_states()["a"], PartState::Failed(_)));
+        s.execute(&build, &ctx()).unwrap();
+        assert_eq!(status(&s, "a"), PartStatus::Current);
+
+        fails();
+        hand_edit(&d, &mut s, "a", &plain("30 mm"));
+        s.fill_parts().unwrap();
+        cad.unhook();
+        cad.asked();
+        let path = d.path().join("rocketwright.toml");
+        let text = std::fs::read_to_string(&path).unwrap() + "\n[cad]\ntimeout = \"5 min\"\n";
+        std::fs::write(path, text).unwrap();
+        s.sync_from_disk(Origin::Watcher).unwrap();
+        s.fill_parts().unwrap();
+        let again = how == CadErrorCode::Deadline;
+        assert_eq!(!cad.asked().is_empty(), again, "{how}");
+        assert_eq!(status(&s, "a") == PartStatus::Current, again);
+    }
+}
+
 /// Without the right to write, a session still never shows a stale number.
 #[test]
 fn a_session_that_only_reads_brings_the_headers_in_line_for_itself() {
