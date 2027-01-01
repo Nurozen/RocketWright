@@ -111,7 +111,8 @@ pub enum SketchStatus {
 #[serde(rename_all = "snake_case")]
 pub enum RuleState {
     Satisfied,
-    /// It does not hold together with the others that say this.
+    /// It does not hold together with the others that say this. All that take
+    /// part are marked, not only what the solver left unmet.
     Conflicting,
     /// The others already say it.
     Redundant,

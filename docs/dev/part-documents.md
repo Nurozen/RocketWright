@@ -300,9 +300,15 @@ caller has to know beyond the types.
   `projected` entity or a `pierce`.
   - `rules` says of each constraint and dimension whether it holds, contradicts
     others or repeats them, `free` what can still move, `status` the worst of it.
-    Of a conflict it names the rules that are not met where the solver stopped.
-    The others that take part in it are the Session's to find
-    (`project-session.md`, `part_sketch`).
+    Of a conflict every rule that takes part is marked, which the solver does not
+    say: it names those it left unmet. `sketch/fights.rs` takes rules away until
+    what is left no longer fights, for each of those that were named. Each such
+    question is a solve, and it ends after 120 of them with what it has. A built
+    sketch that fails says the same.
+  - Two lines that are to be square and are drawn along each other leave a solver
+    where turning either way changes nothing. When such a sketch does not solve,
+    one of them is turned first (`Sketch::give_way`) and it is solved again, in a
+    build too, so a document that was saved that way builds.
   - It does not say where the sketch lies: `rw_part::plane`, or a build.
   - `regions.closed` are the regions, with the lists of ids a document's
     `profiles` takes, and `regions.faults` the loops that are open, cross

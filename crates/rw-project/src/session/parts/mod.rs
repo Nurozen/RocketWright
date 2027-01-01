@@ -32,7 +32,6 @@ mod check;
 mod edit;
 mod export;
 mod faces;
-mod fights;
 mod fill;
 mod find;
 mod flat;

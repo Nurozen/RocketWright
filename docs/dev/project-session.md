@@ -288,16 +288,10 @@ that is being made (`making`), so that none is built twice.
     bare sketch is built on the same plane, behind what comes before it, when
     the request has `place`: it is a build like any other and kept as one, and
     what is drawn, a flip and a turn ask for no other.
-  - On a conflict the worker names only the rules its last attempt left unmet.
-    `fights.rs` takes rules away until what is left no longer fights, for each
-    of those that were named, and marks the smallest sets that do. Every such
-    question is a solve; it ends after 120 of them with what it has (0.4 s for a
-    sketch of 180 rules).
   - `Sketch::give_way` turns one of two lines that are to be square and are
-    drawn along each other, before the worker sees them: from there no small
-    step makes them any squarer, and it would call it a conflict. Only what the
-    caller just drew is touched, here and in the ops that write a sketch; a
-    saved document is read as it is.
+    drawn along each other, here and in the ops that write a sketch, so that what
+    is saved is drawn as it solves. The worker does the same for a saved document
+    that was not.
 - **`component_faces`** (`faces.rs`) is what the app needs to let a person pick a
   face of a tube, a fin or another of the rocket's own components: the names a
   mount may use, their frames, and a mesh whose faces have those names. It too

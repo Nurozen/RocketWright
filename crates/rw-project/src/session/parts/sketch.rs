@@ -27,7 +27,6 @@ use serde_json::{Map, Value, json};
 
 use super::axes::Place;
 use super::bring::{self, Brought};
-use super::fights;
 use super::find::{Stop, Wrong, feature};
 use super::ops::{Draft, base, drawn_id, each_text, fields_of, no_item, place};
 use super::settle::{asked, font_files};
@@ -161,10 +160,7 @@ fn answer(
             let solved = match i.drag {
                 Some(_) => drag(cad, &of.held, i)?,
                 None => {
-                    let ask = of.held.sketch();
-                    let solved = solve(cad, cache, ask.clone())?;
-                    let solved =
-                        fights::told_whole(solved, ask, &mut |less| solve(cad, cache, less));
+                    let solved = solve(cad, cache, of.held.sketch().clone())?;
                     told(&solved)?
                 }
             };

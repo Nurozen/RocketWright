@@ -8,6 +8,8 @@
 //!
 //! [`Sketcher`] keeps a solved one, for the frames of a drag.
 
+mod fights;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -18,7 +20,6 @@ use rw_part::worker::{
 };
 use solidcraft_sketch::{
     ConstraintKind, CurveKind, LinkGeom, Nurbs, Sketch, SketchError, TextAlign, TextStyle,
-    solve_after_value_edit,
 };
 
 use crate::drag::{self, Thing};
@@ -53,7 +54,8 @@ pub enum Freedom {
     Under(usize),
     /// These say what the others already say; the sketch still solves.
     Over(Vec<Clash>),
-    /// These cannot all hold.
+    /// These cannot all hold: every one that takes part, not only what the
+    /// solver left unmet.
     Conflict(Vec<Clash>),
 }
 
@@ -157,6 +159,8 @@ struct Work {
     said: BTreeMap<String, Clash>,
     /// The curves that are a piece of a projected outline.
     traced: BTreeSet<String>,
+    /// What keeps a curve where it is, and which one.
+    held: Vec<(String, usize)>,
 }
 
 /// Solves `from`. The report is there whenever the solver ran, also when the
@@ -205,6 +209,7 @@ impl Work {
             items: BTreeMap::from([(ORIGIN.to_owned(), Item::Point(0))]),
             said: BTreeMap::new(),
             traced: BTreeSet::new(),
+            held: Vec::new(),
         };
         work.lay_out(value)?;
         Ok(work)
@@ -456,6 +461,9 @@ impl Work {
                 for p in self.sk.curves[*c].kind.point_ids() {
                     self.put(&clash, K::Fix { p })?;
                 }
+                if !self.sk.curves[*c].fixed || self.held.iter().any(|(_, h)| h == c) {
+                    self.held.push((clash.id, *c));
+                }
                 self.sk.curves[*c].fixed = true;
                 return Ok(());
             }
@@ -559,15 +567,15 @@ impl Work {
     }
 
     fn line(&self, l: usize) -> (P2, P2) {
-        let at = |i: usize| <P2>::from(self.sk.points[i].pos);
-        match self.sk.curves[l].kind {
-            CurveKind::Line { a, b } => (at(a), at(b)),
-            _ => ([0.0; 2], [0.0; 2]),
-        }
+        line(&self.sk, l)
     }
 
-    fn settle(&mut self) -> Settled {
-        let report = solve_after_value_edit(&mut self.sk, &BTreeMap::new());
+    /// Solves it. Everything that takes part in a conflict is told when `whole`.
+    fn settle(&mut self, whole: bool) -> Settled {
+        let start = self.sk.clone();
+        let mut solved = start.clone();
+        let report = self.solved(&mut solved);
+        self.sk = solved;
         let clashes = |ids: &[String]| {
             let mut out: Vec<Clash> = Vec::new();
             for c in ids.iter().filter_map(|i| self.said.get(i)) {
@@ -577,9 +585,32 @@ impl Work {
             }
             out
         };
-        let parallel = self.check_line_distances();
+        let leaning = self.leaning(&self.sk, &|_| true).err();
+        let mut rules: BTreeMap<String, RuleState> = (self.from.constraints.iter())
+            .map(|c| &c.id)
+            .chain((self.from.dimensions.iter()).filter_map(|d| (!d.is_driven()).then_some(&d.id)))
+            .map(|id| (id.clone(), RuleState::Satisfied))
+            .collect();
+        let mut failing = clashes(&report.failing);
+        for (which, how) in [
+            (clashes(&report.redundant), RuleState::Redundant),
+            (failing.clone(), RuleState::Conflicting),
+        ] {
+            rules.extend(which.into_iter().map(|c| (c.id, how)));
+        }
+        if let Some((id, _)) = &leaning {
+            rules.insert(id.clone(), RuleState::Conflicting);
+        }
+        if whole && rules.values().any(|r| *r == RuleState::Conflicting) {
+            let with = self.partners(&start, &rules);
+            // What is said of several parts is one thing.
+            let named = self.said.values().filter(|c| with.contains(&c.id));
+            let named: BTreeMap<&str, &Clash> = named.map(|c| (c.id.as_str(), c)).collect();
+            failing.splice(0..0, named.into_values().cloned());
+            rules.extend(with.into_iter().map(|id| (id, RuleState::Conflicting)));
+        }
         let freedom = if !report.ok() {
-            Freedom::Conflict(clashes(&report.failing))
+            Freedom::Conflict(failing)
         } else if !report.redundant.is_empty() {
             Freedom::Over(clashes(&report.redundant))
         } else if report.shown_dof() > 0 {
@@ -588,7 +619,7 @@ impl Work {
             Freedom::Full
         };
         let fault = if report.keeps_orientation() {
-            parallel.err().map(|(_, e)| e)
+            leaning.map(|(_, e)| e)
         } else {
             let what = report.failure(|_| match &freedom {
                 Freedom::Conflict(c) if !c.is_empty() => {
@@ -602,21 +633,6 @@ impl Work {
             });
             Some(Fault::new(Code::SketchConflict, what))
         };
-
-        let mut rules: BTreeMap<String, RuleState> = (self.from.constraints.iter())
-            .map(|c| &c.id)
-            .chain((self.from.dimensions.iter()).filter_map(|d| (!d.is_driven()).then_some(&d.id)))
-            .map(|id| (id.clone(), RuleState::Satisfied))
-            .collect();
-        for (which, how) in [
-            (clashes(&report.redundant), RuleState::Redundant),
-            (clashes(&report.failing), RuleState::Conflicting),
-        ] {
-            rules.extend(which.into_iter().map(|c| (c.id, how)));
-        }
-        if let Err((id, _)) = self.check_line_distances() {
-            rules.insert(id, RuleState::Conflicting);
-        }
         let clash = rules.values().any(|r| *r == RuleState::Conflicting);
         let status = match (&fault, &freedom) {
             (Some(_), _) | (_, Freedom::Conflict(_)) if clash => SketchStatus::Conflict,
@@ -664,7 +680,7 @@ impl Work {
         frame: &Frame,
         value: &dyn Fn(&str) -> Result<f64, Fault>,
     ) -> (Option<SketchReport>, Result<Drawing, Fault>) {
-        let settled = self.settle();
+        let settled = self.settle(true);
         let mut said = SketchReport {
             id: id.to_owned(),
             frame: *frame,
@@ -702,15 +718,15 @@ impl Work {
 
     /// A distance between lines holds the first line's start; that it is the
     /// distance all along needs the lines parallel.
-    fn check_line_distances(&self) -> Result<(), (String, Fault)> {
-        for d in self.from.dimensions.iter().filter(|d| !d.is_driven()) {
+    fn leaning(&self, sk: &Sketch, said: &dyn Fn(&str) -> bool) -> Result<(), (String, Fault)> {
+        for d in (self.from.dimensions.iter()).filter(|d| !d.is_driven() && said(&d.id)) {
             let of: Vec<Item> = (d.of.iter())
                 .filter_map(|id| self.items.get(id).copied())
                 .collect();
             let ("distance", [Item::Line(a), Item::Line(b)]) = (d.kind, of.as_slice()) else {
                 continue;
             };
-            let turn = angle_between(self.line(*a), self.line(*b)).to_radians();
+            let turn = angle_between(line(sk, *a), line(sk, *b)).to_radians();
             if turn.sin().abs() > 1e-7 {
                 let what = "a distance between lines needs them parallel";
                 let e = Fault::new(Code::SketchConflict, what);
@@ -1092,7 +1108,7 @@ impl Sketcher {
         value: &dyn Fn(&str) -> Result<f64, Fault>,
     ) -> Result<Sketcher, Fault> {
         let mut work = Work::new(from, outside, value)?;
-        let mut settled = work.settle();
+        let mut settled = work.settle(true);
         let rest = work.sk.clone();
         let mut found = None;
         if settled.fault.is_none() {
@@ -1116,7 +1132,8 @@ impl Sketcher {
         })
     }
 
-    /// How `from` stands, without its regions and texts.
+    /// How `from` stands, without its regions and texts. Of a conflict only what
+    /// the solver left unmet is marked.
     ///
     /// # Errors
     /// As for [`Sketcher::new`].
@@ -1125,7 +1142,7 @@ impl Sketcher {
         outside: &Outside,
         value: &dyn Fn(&str) -> Result<f64, Fault>,
     ) -> Result<SketchState, Fault> {
-        Ok(Work::new(from, outside, value)?.settle().state)
+        Ok(Work::new(from, outside, value)?.settle(false).state)
     }
 
     /// The solver's sketch, as it solved.
@@ -1239,6 +1256,14 @@ impl std::fmt::Display for Clash {
         } else {
             write!(f, "\"{}\"", self.name)
         }
+    }
+}
+
+fn line(sk: &Sketch, l: usize) -> (P2, P2) {
+    let at = |i: usize| <P2>::from(sk.points[i].pos);
+    match sk.curves[l].kind {
+        CurveKind::Line { a, b } => (at(a), at(b)),
+        _ => ([0.0; 2], [0.0; 2]),
     }
 }
 

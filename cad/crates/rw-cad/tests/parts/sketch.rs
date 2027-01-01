@@ -309,10 +309,17 @@ fn what_clashes_and_what_is_said_twice_is_named() {
         let s = &clash.state;
         assert_eq!(s.status, SketchStatus::Conflict);
         let bad = |id: &str| s.rules[id] == RuleState::Conflicting;
-        assert!(bad("d1") || bad("d2"), "{:?}", s.rules);
+        // A length is never less than its reach, whichever way the line runs.
+        assert!(bad("d1") && bad("d2") && !bad("k1"), "{:?}", s.rules);
         let what = s.message.as_deref().unwrap();
-        assert!(what.contains("Long") || what.contains("Reach"), "{what}");
+        for name in [r#""Long""#, r#""Reach""#] {
+            assert!(what.contains(name), "{what}");
+        }
         assert!(clash.regions.is_none());
+        // A feature that needs the sketch says the same.
+        let built = make(&sketch(&bar, &two("25 mm")));
+        assert_eq!(failure(&built, "f1").message, what);
+        assert_eq!(built.sketches[0].state.rules, s.rules);
 
         let again = solved(&bar, &two("20 mm")).state;
         assert_eq!(again.status, SketchStatus::Over);
@@ -322,6 +329,69 @@ fn what_clashes_and_what_is_said_twice_is_named() {
         assert_eq!(again.freedom, 2);
         assert!(again.message.is_none());
     });
+}
+
+/// What has nothing to do with a conflict is not named, and a curve that only its
+/// `fix` holds can move when that is left out.
+#[test]
+fn only_what_takes_part_in_a_conflict_is_named() {
+    let two = points(&[
+        ("p1", [0.0, 0.0]),
+        ("p2", [20.0, 0.0]),
+        ("p3", [0.0, 50.0]),
+        ("p4", [30.0, 50.0]),
+    ]) + &line("l1", "p1", "p2")
+        + &line("l2", "p3", "p4");
+    let rules = r#"constraints = [
+  { id = "k1", type = "fix", of = ["l1"] },
+  { id = "k2", type = "horizontal", of = ["l2"] },
+  { id = "k3", type = "vertical", of = ["p1", "p3"] },
+]
+dimensions = [
+  { id = "d1", type = "length", of = ["l1"], value = "25 mm" },
+  { id = "d2", type = "length", of = ["l2"], value = "30 mm" },
+]"#;
+    deep(|| {
+        let s = solved(&two, rules).state;
+        assert_eq!(s.status, SketchStatus::Conflict);
+        let bad = (s.rules.iter()).filter(|(_, r)| **r == RuleState::Conflicting);
+        let bad: Vec<&str> = bad.map(|(id, _)| id.as_str()).collect();
+        assert_eq!(bad, ["d1", "k1"]);
+    });
+}
+
+/// Turning either way from there is no better for the solver.
+#[test]
+fn lines_drawn_along_each_other_are_made_square() {
+    let two = points(&[
+        ("p1", [0.0, 0.0]),
+        ("p2", [20.0, 0.0]),
+        ("p3", [5.0, 10.0]),
+        ("p4", [25.0, 10.0]),
+    ]) + &line("l1", "p1", "p2")
+        + &line("l2", "p3", "p4");
+    for rules in [
+        r#"constraints = [
+  { id = "k1", type = "perpendicular", of = ["l1", "l2"] },
+]"#,
+        r#"constraints = [
+  { id = "k1", type = "perpendicular", of = ["l1", "l2"] },
+  { id = "k2", type = "horizontal", of = ["l2"] },
+]"#,
+    ] {
+        deep(|| {
+            let s = solved(&two, rules).state;
+            assert_eq!(s.status, SketchStatus::Under, "{:?}", s.message);
+            let way = |a: &str, b: &str| {
+                let (a, b) = (s.points[a], s.points[b]);
+                [b[0] - a[0], b[1] - a[1]]
+            };
+            let (a, b) = (way("p1", "p2"), way("p3", "p4"));
+            near(a[0] * b[0] + a[1] * b[1], 0.0);
+            near(apart(s.points["p1"], s.points["p2"]), 20.0);
+            sound(&sketch(&two, rules));
+        });
+    }
 }
 
 #[test]
