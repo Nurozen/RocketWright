@@ -10,7 +10,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { FeatureDialog } from "../../state/types.ts";
 import { topoKey, type Topo, type TopoKind } from "../../viewport/topo.ts";
-import { anchorOf, type Hit, pickAt, pickBox, project, topoOf, type PickCamera, type PickOptions, type TopoBody, type TopoIndex } from "../../viewport/topoPick.ts";
+import { anchorOf, farFrom, type Hit, pickAt, pickBox, project, topoOf, type PickCamera, type PickOptions, type TopoBody, type TopoIndex } from "../../viewport/topoPick.ts";
 import { Menu } from "../../ui/Menu.tsx";
 import { overlayOpen } from "../assembly/partOps.ts";
 import type { PreviewView } from "../fabricate/previewView.ts";
@@ -375,7 +375,7 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
       const at = c.eye.clone().set(0, 0, 0);
       for (let i = 0; i < e.points.length; i += 3) at.add({ x: e.points[i]!, y: e.points[i + 1]!, z: e.points[i + 2]! } as typeof at);
       at.multiplyScalar(3 / e.points.length);
-      const d = at.distanceTo(c.eye);
+      const d = farFrom(c, at);
       if (d < (best?.d ?? Infinity)) best = { at, d, rim: e.points };
     }
     const at = best === null ? null : project(c, best.at);
@@ -388,8 +388,7 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
       const p: [number, number, number] = [best.rim[i]!, best.rim[i + 1]!, best.rim[i + 2]!];
       const on = project(c, p);
       const first = on === null ? undefined : pickAt(model.index, c, on.x, on.y, {})[0];
-      const away = c.eye.distanceTo({ x: p[0], y: p[1], z: p[2] } as Hit["point"]);
-      return first !== undefined && c.eye.distanceTo(first.point) < 0.99 * away;
+      return first !== undefined && farFrom(c, first.point) < 0.99 * farFrom(c, c.eye.clone().fromArray(p));
     });
     return { ...at, ring: grown(hullOf(seen), 4), behind };
   })();

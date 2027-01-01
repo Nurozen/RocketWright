@@ -53,7 +53,9 @@ export class PreviewView {
     const { around } = canvas.look!;
     const box = around === undefined ? (canvas.scene?.box ?? new THREE.Box3()).clone().applyMatrix4(FILE_TO_WORLD) : new THREE.Box3().setFromArray(around.flat());
     const ball = box.getBoundingSphere(new THREE.Sphere());
-    const camera = new THREE.PerspectiveCamera(24, SIZE.w / SIZE.h, 0.1, 1e4);
+    // As far to the side of its middle as the other shows at that distance.
+    const half = ball.radius * 6 * Math.tan((12 * Math.PI) / 180);
+    const camera = canvas.look!.flat === true ? new THREE.OrthographicCamera((-half * SIZE.w) / SIZE.h, (half * SIZE.w) / SIZE.h, half, -half, 0.1, 1e4) : new THREE.PerspectiveCamera(24, SIZE.w / SIZE.h, 0.1, 1e4);
     camera.up.set(...up);
     camera.position.copy(ball.center).addScaledVector(new THREE.Vector3(...dir), ball.radius * 6);
     camera.lookAt(ball.center);

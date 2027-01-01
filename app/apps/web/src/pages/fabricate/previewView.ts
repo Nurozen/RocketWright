@@ -12,7 +12,7 @@
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import * as THREE from "three/webgpu";
-import { fitCamera, type FitRect } from "../../detail/framing.ts";
+import { fitCamera, fitFlat, type FitRect } from "../../detail/framing.ts";
 import { sampledVertices } from "../../render/thumbnails.ts";
 import { loadStudioRig, STUDIO } from "../../viewport/lighting.ts";
 import { cameraBasis, viewPose, type Vec3 as ViewVec3, type ViewPose } from "../../viewport/views.ts";
@@ -34,6 +34,8 @@ export interface PreviewLook {
   pose?: ViewPose | undefined;
   /** World points to frame in place of the subject, with or without one: where a sketch is drawn. Read when the view is framed. */
   around?: readonly ViewVec3[] | undefined;
+  /** Without perspective, as a drawing is: what lies above or below the plane that is looked at stands where it is. */
+  flat?: boolean | undefined;
 }
 
 /** Where the subject may reach on screen (fractions, y down): room for the caption below and the gizmo at the right. */
@@ -74,7 +76,10 @@ function boxCorners(b: THREE.Box3): ViewVec3[] {
 
 export class PreviewView {
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(FOV_DEG, 1, 1, 1e5);
+  private readonly lens = new THREE.PerspectiveCamera(FOV_DEG, 1, 1, 1e5);
+  private readonly level = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 1e5);
+  /** The one that is looked through: `level` while the look is flat. */
+  private camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = this.lens;
   backend: PreviewBackend = "pending";
   error: string | null = null;
   private renderer: THREE.WebGPURenderer | null = null;
@@ -172,7 +177,9 @@ export class PreviewView {
     if (nw === this.size.w && nh === this.size.h) return;
     this.size = { w: nw, h: nh };
     this.renderer?.setSize(nw, nh, false);
-    this.camera.aspect = nw / nh;
+    this.lens.aspect = nw / nh;
+    this.level.left = (-this.level.top * nw) / nh;
+    this.level.right = (this.level.top * nw) / nh;
     this.camera.updateProjectionMatrix();
     this.frame();
     this.invalidate();
@@ -208,8 +215,10 @@ export class PreviewView {
   }
 
   setLook(look: PreviewLook): void {
-    const reframe = look.view !== this.look.view || look.pose !== this.look.pose || look.bed !== this.look.bed || look.dimensions !== this.look.dimensions;
+    const reframe = look.view !== this.look.view || look.pose !== this.look.pose || look.bed !== this.look.bed || look.dimensions !== this.look.dimensions || (look.flat === true) !== (this.look.flat === true);
     this.look = look;
+    this.camera = look.flat === true ? this.level : this.lens;
+    if (this.controls !== null) this.controls.object = this.camera;
     this.applyLook();
     if (reframe) this.frame();
     this.invalidate();
@@ -280,12 +289,11 @@ export class PreviewView {
     if (box.isEmpty()) return;
     const pose = from ?? this.look.pose ?? previewPose(this.look.view, this.placement);
     const basis = cameraBasis(pose);
-    const fit = fitCamera(points, basis, FOV_DEG, this.size.w / this.size.h, this.fit);
-    this.camera.fov = FOV_DEG;
+    const radius = box.getBoundingSphere(new THREE.Sphere()).radius;
+    const fit = this.camera === this.level ? this.fitLevel(points, basis, radius) : fitCamera(points, basis, FOV_DEG, this.size.w / this.size.h, this.fit);
     this.camera.position.set(...fit.position);
     this.camera.up.set(...fit.up);
     this.camera.lookAt(...fit.target);
-    const radius = box.getBoundingSphere(new THREE.Sphere()).radius;
     this.target.set(...fit.target);
     this.radius = radius;
     this.controls?.target.copy(this.target);
@@ -305,6 +313,15 @@ export class PreviewView {
     cam.updateProjectionMatrix();
     this.key.target.updateMatrixWorld();
     this.invalidate();
+  }
+
+  /** From where makes no difference to what it shows, as long as all of it is before the camera. */
+  private fitLevel(points: readonly ViewVec3[], pose: ReturnType<typeof cameraBasis>, radius: number): { position: ViewVec3; target: ViewVec3; up: ViewVec3 } {
+    const { target, up, height } = fitFlat(points, pose, this.size.w / this.size.h, this.fit);
+    const half = height / 2;
+    Object.assign(this.level, { top: half, bottom: -half, left: (-half * this.size.w) / this.size.h, right: (half * this.size.w) / this.size.h, zoom: 1 });
+    const far = 6 * Math.max(radius, 1e-3);
+    return { position: [target[0] + far * pose.back[0], target[1] + far * pose.back[1], target[2] + far * pose.back[2]], target, up };
   }
 
   /** The near and far planes for where the camera is: a closer look must not cut into the subject. */

@@ -43,8 +43,8 @@ const KINDS: readonly TopoKind[] = ["face", "edge", "vertex", "body"];
 const NOTHING: readonly PartBodyMesh[] = [];
 const AXES: readonly SectionAxis[] = ["x", "y", "z"];
 
-/** `sketch`: what a sketch that is open has framed. The part behind it throws no shadows on it. */
-const lookOf = (ui: PartsUi, sketch?: PreviewLook["around"] | "whole"): PreviewLook => ({ view: "iso", bed: false, shadows: sketch === undefined, section: ui.get().section.on, dimensions: false, pose: ui.get().pose, around: sketch === "whole" ? undefined : sketch });
+/** `sketch`: what a sketch that is open has framed. It is looked at as a drawing is, without perspective, and the part behind it throws no shadows on it. */
+const lookOf = (ui: PartsUi, sketch?: PreviewLook["around"] | "whole"): PreviewLook => ({ view: "iso", bed: false, shadows: sketch === undefined, section: ui.get().section.on, dimensions: false, flat: sketch !== undefined, pose: ui.get().pose, around: sketch === "whole" ? undefined : sketch });
 
 /** A sketch narrower than this part of the part is looked at by itself. */
 const SMALL = 0.25;

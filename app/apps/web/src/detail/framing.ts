@@ -138,6 +138,19 @@ export function projectFraction(p: Vec3, eye: Vec3, pose: Pose, fovDeg: number, 
   return { x: (nx + 1) / 2, y: (1 - ny) / 2, depth };
 }
 
+/** The same for a view without perspective: `height` is what the canvas shows from its top to its bottom. */
+export function fitFlat(points: readonly Vec3[], pose: Pose, aspect: number, fit: FitRect): { target: Vec3; up: Vec3; height: number } {
+  if (points.length === 0) throw new Error("fitFlat: no points");
+  const span = (way: Vec3): [number, number] => points.reduce<[number, number]>(([a, b], p) => [Math.min(a, dot(p, way)), Math.max(b, dot(p, way))], [Infinity, -Infinity]);
+  const [x, y, z] = [span(pose.right), span(pose.up), span(pose.back)];
+  const height = Math.max((x[1] - x[0]) / ((fit.x1 - fit.x0) * aspect), (y[1] - y[0]) / (fit.y1 - fit.y0), 1e-4);
+  const middle = (s: [number, number]): number => (s[0] + s[1]) / 2;
+  // The subject's centre on the rect's.
+  const right = middle(x) - ((fit.x0 + fit.x1) / 2 - 0.5) * aspect * height;
+  const up = middle(y) + ((fit.y0 + fit.y1) / 2 - 0.5) * height;
+  return { target: add(add(add([0, 0, 0], pose.right, right), pose.up, up), pose.back, middle(z)), up: pose.up, height };
+}
+
 /**
  * Solves target and distance so the projected `points` fill `fit` (the
  * tighter axis touches its edges; the other is centred). A few Newton-style
