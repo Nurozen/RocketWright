@@ -323,6 +323,7 @@ impl Session {
             delta: self.checker.delta(&self.report, &self.report, None),
             warnings: Vec::new(),
             solids: None,
+            diagnostics: None,
         }
     }
 }

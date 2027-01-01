@@ -42,6 +42,16 @@
       ],
       "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
     },
+    "diagnostics": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "description": "With `solids`: all the checks would say of the rocket then, in place of\nwhat they say now. `delta.new_diagnostics` has those of a code and a path\nthat were not there; one that stays can have other numbers in its message."
+    },
     "dataset": {
       "$ref": "#/$defs/CfdDataset"
     }

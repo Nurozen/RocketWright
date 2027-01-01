@@ -1327,15 +1327,16 @@ impl Session {
         }
         if dry_run || writes.is_empty() {
             let report = self.check(&model, &next_known);
-            let solids = report.solids.clone().filter(|_| solids);
+            let delta = self.delta(&self.report, &report, None);
             return Ok(MutationOut {
                 step: None,
                 model_hash: model.model_hash.clone(),
                 dry_run,
                 files: if dry_run { files } else { Vec::new() },
-                delta: self.delta(&self.report, &report, None),
+                delta,
                 warnings,
-                solids: solids.map(Box::new),
+                solids: report.solids.filter(|_| solids).map(Box::new),
+                diagnostics: solids.then_some(report.diagnostics),
             });
         }
         self.require_writable()?;
@@ -1418,6 +1419,7 @@ impl Session {
             delta,
             warnings,
             solids: None,
+            diagnostics: None,
         })
     }
 

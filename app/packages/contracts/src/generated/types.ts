@@ -525,6 +525,12 @@ export interface CfdImportOut {
    * no CAD worker to say so.
    */
   solids?: SolidsReport | null;
+  /**
+   * With `solids`: all the checks would say of the rocket then, in place of
+   * what they say now. `delta.new_diagnostics` has those of a code and a path
+   * that were not there; one that stays can have other numbers in its message.
+   */
+  diagnostics?: Diagnostic[] | null;
   dataset: CfdDataset;
 }
 
@@ -3244,15 +3250,15 @@ export interface ImportOut {
    */
   solids?: SolidsReport | null;
   /**
-   * Imported component ids (`.ork`) or motor refs (motor file).
-   */
-  imported: string[];
-  /**
    * Import findings: `RW-W010 import-approximated` (something the file
    * holds that RocketWright approximated or skipped) and `RW-W103
    * motor-substituted`.
    */
   diagnostics?: Diagnostic[];
+  /**
+   * Imported component ids (`.ork`) or motor refs (motor file).
+   */
+  imported: string[];
 }
 
 export interface Injector {
@@ -3780,7 +3786,8 @@ export interface ModelPatchIn {
   dry_run?: boolean;
   /**
    * With `dry_run`: wait until the solids are checked as they would be, and
-   * return what is found in `solids`. Every new place takes seconds, so ask
+   * return what is found in `solids`, and in `diagnostics` all the checks
+   * would say. Every new place takes seconds, so ask
    * where a part comes to rest and not while it moves.
    */
   solids?: boolean;
@@ -4031,6 +4038,12 @@ export interface MutationOut {
    * no CAD worker to say so.
    */
   solids?: SolidsReport | null;
+  /**
+   * With `solids`: all the checks would say of the rocket then, in place of
+   * what they say now. `delta.new_diagnostics` has those of a code and a path
+   * that were not there; one that stays can have other numbers in its message.
+   */
+  diagnostics?: Diagnostic[] | null;
 }
 
 export interface NoseCone {
@@ -4573,6 +4586,12 @@ export interface PartEditOut {
    * no CAD worker to say so.
    */
   solids?: SolidsReport | null;
+  /**
+   * With `solids`: all the checks would say of the rocket then, in place of
+   * what they say now. `delta.new_diagnostics` has those of a code and a path
+   * that were not there; one that stays can have other numbers in its message.
+   */
+  diagnostics?: Diagnostic[] | null;
 }
 
 export interface PartEntry {
@@ -5089,6 +5108,12 @@ export interface PartImportBodyOut {
    * no CAD worker to say so.
    */
   solids?: SolidsReport | null;
+  /**
+   * With `solids`: all the checks would say of the rocket then, in place of
+   * what they say now. `delta.new_diagnostics` has those of a code and a path
+   * that were not there; one that stays can have other numbers in its message.
+   */
+  diagnostics?: Diagnostic[] | null;
 }
 
 export interface PartListIn {}
@@ -5553,7 +5578,7 @@ export interface PartPlaceIn {
   /**
    * With `dry_run`: wait until the solids are checked with the part there,
    * and return in `solids` how it would fit its tube and meet what is near
-   * it.
+   * it, and in `diagnostics` all the checks would say of the rocket.
    */
   solids?: boolean;
 }
@@ -5594,6 +5619,12 @@ export interface PartPlaceOut {
    * no CAD worker to say so.
    */
   solids?: SolidsReport | null;
+  /**
+   * With `solids`: all the checks would say of the rocket then, in place of
+   * what they say now. `delta.new_diagnostics` has those of a code and a path
+   * that were not there; one that stays can have other numbers in its message.
+   */
+  diagnostics?: Diagnostic[] | null;
 }
 
 /**
@@ -7906,6 +7937,12 @@ export interface ThrustcurveFetchOut {
    * no CAD worker to say so.
    */
   solids?: SolidsReport | null;
+  /**
+   * With `solids`: all the checks would say of the rocket then, in place of
+   * what they say now. `delta.new_diagnostics` has those of a code and a path
+   * that were not there; one that stays can have other numbers in its message.
+   */
+  diagnostics?: Diagnostic[] | null;
   /**
    * Motor refs of the saved file (`lib:motors/Estes_C6.eng#C6`).
    */

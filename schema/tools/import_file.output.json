@@ -42,19 +42,19 @@
       ],
       "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
     },
-    "imported": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Imported component ids (`.ork`) or motor refs (motor file)."
-    },
     "diagnostics": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/Diagnostic"
       },
       "description": "Import findings: `RW-W010 import-approximated` (something the file\nholds that RocketWright approximated or skipped) and `RW-W103\nmotor-substituted`."
+    },
+    "imported": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Imported component ids (`.ork`) or motor refs (motor file)."
     }
   },
   "required": [

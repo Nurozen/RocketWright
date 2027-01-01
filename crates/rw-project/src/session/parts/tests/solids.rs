@@ -467,7 +467,7 @@ fn a_dry_run_tells_how_a_part_would_fit_when_it_is_asked() {
     // Unasked it does not wait, and says nothing of solids.
     let out = dry(&mut s, false);
     assert_eq!((out.solids, cad.questions()), (None, vec![]));
-    assert_eq!(out.delta.new_diagnostics, []);
+    assert_eq!((out.delta.new_diagnostics, out.diagnostics), (vec![], None));
     let out = dry(&mut s, true);
     let solids = out.solids.unwrap();
     assert_eq!((solids.state, solids.fits.len()), (SolidsState::Done, 2));
@@ -477,6 +477,8 @@ fn a_dry_run_tells_how_a_part_would_fit_when_it_is_asked() {
         .find(|m| m.how == SolidMeets::Overlap);
     assert!(met.unwrap().volume.unwrap() > 0.0);
     assert_eq!(out.delta.new_diagnostics[0].code, "RW-E158");
+    let all = out.diagnostics.unwrap();
+    assert!(all.contains(&out.delta.new_diagnostics[0]), "{all:?}");
 
     // part_place says what is of the part and no more.
     let place = json!({ "part": "a", "id": "three", "material": "test_pla", "dry_run": true,
@@ -502,4 +504,32 @@ fn a_dry_run_tells_how_a_part_would_fit_when_it_is_asked() {
     let cmd = Command::ModelPatch(serde_json::from_value(cmd).unwrap());
     let out = patched(s.execute(&cmd, &ui)).unwrap();
     assert_eq!(out.solids.unwrap().state, SolidsState::Unavailable);
+}
+
+/// A problem that is there before and after is not new, and what it says can be
+/// out of date: the whole list has it as it would be.
+#[test]
+fn a_dry_run_has_the_words_of_what_stays() {
+    let (_d, _cad, mut s) = project("so-stays", &[("a", cube("10 mm", ""))]);
+    let ops = json!([
+        material(),
+        add("one", "a", "60 mm"),
+        add("two", "a", "61 mm")
+    ]);
+    patch(&mut s, ops).unwrap();
+    let met = |all: &[Diagnostic]| -> Vec<String> {
+        let all = all.iter().filter(|d| d.code == "RW-E158");
+        all.map(|d| d.message.clone()).collect()
+    };
+    let was = met(&s.report.diagnostics);
+    assert_eq!(was.len(), 1, "{was:?}");
+    let cmd = json!({ "dry_run": true, "solids": true, "ops": [
+        { "op": "replace", "path": "/c/two/attach/offset", "value": "62 mm" }
+    ]});
+    let cmd = Command::ModelPatch(serde_json::from_value(cmd).unwrap());
+    let out = patched(s.execute(&cmd, &ctx())).unwrap();
+    assert_eq!(met(&out.delta.new_diagnostics), [""; 0]);
+    let now = met(&out.diagnostics.unwrap());
+    assert_eq!(now.len(), 1);
+    assert_ne!(now, was);
 }
