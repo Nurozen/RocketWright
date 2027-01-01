@@ -40,7 +40,14 @@ export function recordOf(step: Step, part: string, seen: SeenSteps): DeepReadonl
 
 // ---- whose each feature is ----------------------------------------------------------
 
-type Author = "agent" | "person";
+export type Author = "agent" | "person";
+
+/** Going back to a snapshot is the person's wish and nobody's work on the part: whose the features in it are, the step does not say. */
+const fromSnapshot = (step: Step): boolean => step.tool === "snapshot_restore";
+
+/** Whose work on a part the step is; null when nobody can tell. Not to be asked of a step that goes back to another (`restoreTarget`). */
+export const authorOf = (step: Step): Author | null => (fromSnapshot(step) ? null : byAgent(step) ? "agent" : "person");
+
 interface Made {
   by: Author | null;
   /** Who changed it last. */
@@ -66,7 +73,7 @@ export function agentMarks(history: History, part: string, seen: SeenSteps, feat
       const rec = recordOf(step, part, seen);
       if (back !== null) now = at.get(back) ?? { of: new Map(), rest: null };
       else {
-        const author: Author = byAgent(step) ? "agent" : "person";
+        const author = authorOf(step);
         const file = step.files.find((f) => f.path === `parts/${part}.part.toml`);
         const was: Work = now ?? { of: new Map(), rest: file?.status === "A" ? author : null };
         now = rec === null ? unsaid(was, author) : told(was, author, rec);
@@ -83,12 +90,12 @@ export function agentMarks(history: History, part: string, seen: SeenSteps, feat
 }
 
 /** A step that does not say what it changed: what another author had may be theirs now, or not. */
-function unsaid(was: Work, author: Author): Work {
+function unsaid(was: Work, author: Author | null): Work {
   if (was.rest === author && [...was.of.values()].every((m) => m.last === author)) return was;
   return { of: new Map([...was.of].map(([id, m]) => [id, { by: m.by, last: m.last === author ? author : null }])), rest: was.rest === author ? author : null };
 }
 
-function told(was: Work, author: Author, rec: DeepReadonly<PartStepRecord>): Work {
+function told(was: Work, author: Author | null, rec: DeepReadonly<PartStepRecord>): Work {
   const of = new Map(was.of);
   for (const f of rec.features) {
     if (f.change === "added") of.set(f.id, { by: author, last: author });
@@ -207,7 +214,7 @@ export function pickedUp(history: History, part: string, seen: SeenSteps, sizes:
   const steps = stepsOn(history, part);
   const at = steps.findLastIndex((s) => !byAgent(s));
   const step = steps[at];
-  if (step?.origin !== "ui" || at === steps.length - 1 || restoreTarget(step, history?.revisions ?? []) !== null) return null;
+  if (step?.origin !== "ui" || at === steps.length - 1 || fromSnapshot(step) || restoreTarget(step, history?.revisions ?? []) !== null) return null;
   const record = recordOf(step, part, seen);
   const all = (record?.features ?? []).filter((f) => f.change !== "rebuilt" && f.change !== "moved");
   const changed = all.filter((f) => f.change !== "added");

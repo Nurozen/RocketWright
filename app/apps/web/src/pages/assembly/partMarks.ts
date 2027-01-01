@@ -7,14 +7,15 @@
 import { useEffect } from "react";
 import type { schema } from "@rw/contracts";
 import { useAppState, type AppStore, type DeepReadonly } from "../../state/index.ts";
-import { byAgent, stepsOn, type Step } from "../parts/coedit.ts";
+import { restoreTarget } from "../../shell/undo.ts";
+import { authorOf, stepsOn, type Author, type Step } from "../parts/coedit.ts";
 import { stateNote, unbuilt } from "../parts/model.ts";
 import type { Component } from "./placement.ts";
 
 export interface PartMark {
   document: string;
   /** Null when the history does not say who made it. */
-  author: "agent" | "person" | null;
+  author: Author | null;
   build: "built" | "building" | "failed" | "differs";
   /** All of it in words, for the row's tooltip and for a reader who cannot see the icons. */
   title: string;
@@ -30,17 +31,19 @@ type Entry = DeepReadonly<schema.PartEntry>;
 type Model = DeepReadonly<Pick<schema.EvaluatedModel, "components" | "parts">>;
 type History = Parameters<typeof stepsOn>[0];
 
-/** Whose the part is: who changed it last, told apart from who made it. */
-function authorship(steps: readonly Step[]): { author: PartMark["author"]; words: string | null } {
+/** Whose the part is: who changed it last, told apart from who made it. After an undo it is whose it was at the step that came back. */
+function authorship(steps: readonly Step[], revisions: NonNullable<History>["revisions"]): { author: Author | null; words: string | null } {
   const last = steps.at(-1);
-  if (last === undefined) return { author: null, words: null };
-  const agent = byAgent(last);
-  const all = steps.every((s) => byAgent(s) === agent);
-  return { author: agent ? "agent" : "person", words: all ? (agent ? "made by the agent" : "made by hand") : agent ? "last changed by the agent" : "last changed by hand" };
+  const back = last === undefined ? null : restoreTarget(last, revisions);
+  if (back !== null) return authorship(steps.slice(0, -1).filter((s) => s.seq <= back), revisions);
+  const author = last === undefined ? null : authorOf(last);
+  if (author === null) return { author, words: null };
+  const all = steps.every((s) => restoreTarget(s, revisions) !== null || authorOf(s) === author);
+  return { author, words: all ? (author === "agent" ? "made by the agent" : "made by hand") : author === "agent" ? "last changed by the agent" : "last changed by hand" };
 }
 
 function markOf(document: string, entry: Entry | undefined, status: schema.PartStatus | undefined, history: History): PartMark {
-  const { author, words } = authorship(stepsOn(history, document));
+  const { author, words } = authorship(stepsOn(history, document), history?.revisions ?? []);
   const state = entry?.state ?? (status === "cyclic" ? "cyclic" : status === "pending" ? "pending" : "current");
   const said = stateNote({ state, ...(entry?.state_message != null ? { state_message: entry.state_message } : {}) })?.text ?? null;
   const build = unbuilt(state) ? "building" : state === "current" ? "built" : state === "differs" ? "differs" : "failed";

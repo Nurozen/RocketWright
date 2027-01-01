@@ -34,6 +34,17 @@ describe("whose a feature is", () => {
     expect(marks(step(1, "ui"), made, step(3, "ui", { files: [{ path: "parts.lock", status: "M" }] }), back)).toEqual({ f5: "made" });
   });
 
+  it("is nobody's to tell for what a snapshot put back, and stays as it was for the rest", () => {
+    const back = (...features: PartStepRecord["features"]) => step(3, "ui", { tool: "snapshot_restore", title: "Restore the project from before an agent's turn", ...(features.length === 0 ? {} : did(...features)) });
+    const made = step(2, "mcp", did({ id: "f4", name: "", change: "added" }, { id: "f5", name: "", change: "added" }));
+    // The agent had f4 and f5: the copy has another f4. Who made that one, its step does not say.
+    expect(marks(step(1, "ui"), made, back({ id: "f4", name: "", change: "changed" }))).toEqual({ f5: "made" });
+    expect(marks(step(1, "mcp"), made, back({ id: "f4", name: "", change: "added" }))).toEqual({ f1: "made", f5: "made" });
+    expect(marks(step(1, "mcp"), made, back())).toEqual({});
+    // And it is the agent's again once the agent changes it.
+    expect(marks(step(1, "ui"), made, back({ id: "f4", name: "", change: "changed" }), step(4, "mcp", did({ id: "f4", name: "", change: "changed" })))).toEqual({ f4: "made", f5: "made" });
+  });
+
   it("does not count another part's steps, nor a fill", () => {
     expect(marks(step(1, "ui"), step(2, "mcp", { files: [{ path: "parts/ring.part.toml", status: "A" }] }), step(3, "watcher", { kind: "fill" }))).toEqual({});
     expect(marks(step(1, "mcp"), step(2, "ui", { kind: "fill" }))).toEqual({ f1: "made", f4: "made", f5: "made" });
@@ -81,6 +92,13 @@ describe("the person's change the agent went on from", () => {
     // One that does not say what it did, or that somebody else made, is not guessed at.
     expect(picked(step(1, "ui", mine), step(2, "ui"), step(3, "mcp"))).toBeNull();
     expect(picked(step(1, "ui", mine), step(2, "watcher", mine), step(3, "mcp"))).toBeNull();
+  });
+
+  it("is none of theirs when a restore made it, of a step or of a snapshot", () => {
+    for (const tool of ["snapshot_restore", "history_restore"]) {
+      const back = step(3, "ui", { tool, title: tool === "history_restore" ? "Restore step:1" : "Restore the project from before an agent's turn", ...mine });
+      expect(picked(step(1, "ui"), step(2, "mcp"), back, step(4, "mcp")), tool).toBeNull();
+    }
   });
 
   it("counts what they only added where the agent had been at work before", () => {
