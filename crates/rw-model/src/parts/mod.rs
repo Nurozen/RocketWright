@@ -58,6 +58,26 @@ pub fn body_used(entry: &str) -> Option<(&str, &str)> {
     entry.strip_prefix(USES_BODY)?.split_once('@')
 }
 
+/// The entry of [`LockedPart::uses`] for the font file at `path`; no digest when
+/// there is no such file.
+#[must_use]
+pub fn uses_font(path: &str, digest: Option<&str>) -> String {
+    let digest = digest.map(|d| format!("#{d}")).unwrap_or_default();
+    format!("{USES_FONT}{path}{digest}")
+}
+
+/// The path and the digest in an entry that [`uses_font`] made. A path can have
+/// a `#` in it too.
+#[must_use]
+pub fn font_used(entry: &str) -> Option<(&str, Option<&str>)> {
+    let font = entry.strip_prefix(USES_FONT)?;
+    let is_digest = |d: &str| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit());
+    Some(match font.rsplit_once('#') {
+        Some((path, digest)) if is_digest(digest) => (path, Some(digest)),
+        _ => (font, None),
+    })
+}
+
 /// Significant digits of a number in a key.
 pub const KEY_DIGITS: usize = 12;
 

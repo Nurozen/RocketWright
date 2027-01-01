@@ -1000,8 +1000,8 @@ fn refreshed(store: &TomlStore, unread: &dyn Fn(&str) -> bool) -> Option<PartLoc
             }
         }
         header.uses.extend(doc.fonts().into_iter().map(|f| {
-            let digest = store.fonts().get(f).map(|x| format!("#{}", x.file.digest));
-            format!("{}{f}{}", parts::USES_FONT, digest.unwrap_or_default())
+            let digest = store.fonts().get(f).map(|x| x.file.digest.as_str());
+            parts::uses_font(f, digest)
         }));
         header.uses.sort();
         if let Some(p) = old.parts.get(id) {
