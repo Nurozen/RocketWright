@@ -21,6 +21,7 @@
 //! [`Session::sync_from_disk`]: a file that does not parse keeps the last
 //! good model and reports `RW-E001` until it is fixed.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -219,6 +220,9 @@ pub struct Session {
     known: Edition<BTreeMap<String, String>>,
     /// Files on disk that do not parse (kept out of the store), by path.
     external: BTreeMap<String, Vec<Diagnostic>>,
+    /// Those of `external` that did not parse when the project was opened, as the
+    /// head step has them: they go into every step until they are mended.
+    last_good: BTreeMap<String, String>,
     /// Files that changed on disk and are not read while one of `external`
     /// keeps the last good model: what the session has of them is old.
     held_back: BTreeSet<String>,
@@ -452,6 +456,11 @@ impl Session {
                 }
             }
         }
+        let mut last_good = BTreeMap::new();
+        if let (false, Some(h)) = (external.is_empty(), &history) {
+            last_good = h.head_snapshot().map_err(history_err)?;
+            last_good.retain(|p, _| external.contains_key(p));
+        }
         let library = Library::load(&disk.lib, manifest_lib(store.sources()));
         let lib_hashes = lib_hash_map(&disk.lib);
         let checker = opts.checker;
@@ -472,6 +481,7 @@ impl Session {
             store,
             known: Edition::new(known),
             external,
+            last_good,
             held_back: BTreeSet::new(),
             library: Edition::new(library),
             lib_hashes,
@@ -833,12 +843,30 @@ impl Session {
     // ---- reads --------------------------------------------------------------------
 
     fn store_at(&self, version: &str) -> Result<(TomlStore, BTreeMap<String, String>), ApiError> {
+        let (Some(id), Some(h)) = (self.commit_at(version)?, &self.history) else {
+            return Ok((self.store.clone(), self.known.clone()));
+        };
+        let snap = h.snapshot(id).map_err(history_err)?;
+        let store =
+            TomlStore::load(snap.iter().map(|(p, t)| (p.clone(), t.as_str()))).map_err(|ds| {
+                let mut e = err(
+                    ApiErrorCode::Internal,
+                    format!("version `{}` does not parse", version.trim()),
+                );
+                e.diagnostics = ds;
+                e
+            })?;
+        Ok((store, snap))
+    }
+
+    /// The commit of a version; `None`: the live files.
+    fn commit_at(&self, version: &str) -> Result<Option<gix::ObjectId>, ApiError> {
         let v = version.trim();
         if v.starts_with("run:") || v.starts_with("rw:run/") {
-            return self.store_at(&self.version_of_run(v)?);
+            return self.commit_at(&self.version_of_run(v)?);
         }
         if v.is_empty() || v.eq_ignore_ascii_case("live") {
-            return Ok((self.store.clone(), self.known.clone()));
+            return Ok(None);
         }
         let h = self.history.as_ref().ok_or_else(|| {
             err(
@@ -846,18 +874,16 @@ impl Session {
                 format!("unknown version `{v}`: the project has no history yet"),
             )
         })?;
-        let id = h.resolve(v).map_err(history_err)?;
-        let snap = h.snapshot(id).map_err(history_err)?;
-        let store =
-            TomlStore::load(snap.iter().map(|(p, t)| (p.clone(), t.as_str()))).map_err(|ds| {
-                let mut e = err(
-                    ApiErrorCode::Internal,
-                    format!("version `{v}` does not parse"),
-                );
-                e.diagnostics = ds;
-                e
-            })?;
-        Ok((store, snap))
+        h.resolve(v).map(Some).map_err(history_err)
+    }
+
+    /// The files that were there at a version and are not in it
+    /// ([`StepMeta::unread`]).
+    fn unread_at(&self, version: &str) -> Result<Vec<String>, ApiError> {
+        match (self.commit_at(version)?, &self.history) {
+            (Some(id), Some(h)) => h.unread(id).map_err(history_err),
+            _ => Ok(Vec::new()),
+        }
     }
 
     fn model_get(&self, i: &ModelGetIn) -> Result<ModelGetOut, ApiError> {
@@ -1267,7 +1293,15 @@ impl Session {
         dry_run: bool,
         ctx: &CallCtx,
     ) -> Result<MutationOut, ApiError> {
-        let (mut next, snap) = self.store_at(version)?;
+        let (mut next, mut snap) = self.store_at(version)?;
+        // A file the step could not have is left as it is.
+        for p in self.unread_at(version)? {
+            if let (false, Some(t)) = (snap.contains_key(&p), self.known.get(&p))
+                && next.insert(p.clone(), t).is_ok()
+            {
+                snap.insert(p, t.clone());
+            }
+        }
         if let Some(bad) = snap.keys().find(|p| !layout::is_safe_rel(p)) {
             return Err(err(
                 ApiErrorCode::InvalidInput,
@@ -1572,9 +1606,11 @@ impl Session {
             self.held_back.remove(p);
         }
         let report = self.check(model, next_known);
-        let meta = meta(self, &report);
+        let mut meta = meta(self, &report);
+        let (files, unread) = self.to_record(next_known);
+        meta.unread = unread;
         let history = self.require_writable()?;
-        match journal::commit(&self.root, history, &changes, next_known, &meta) {
+        match journal::commit(&self.root, history, &changes, &files, &meta) {
             Ok(done) => {
                 for (p, t) in writes {
                     self.own_writes
@@ -1650,6 +1686,7 @@ impl Session {
             parts: done.parts,
             model_hash: model.model_hash.clone(),
             metrics: self.checker.metrics(report),
+            unread: Vec::new(),
             time: clock::now(),
         }
     }
@@ -1662,8 +1699,27 @@ impl Session {
         let (Some(h), true) = (&self.history, self.writable) else {
             return Ok(None);
         };
-        let meta = self.step_meta(&self.model, &self.report, ctx, done);
-        h.record(&self.known, &meta).map_err(history_err)
+        let mut meta = self.step_meta(&self.model, &self.report, ctx, done);
+        let (files, unread) = self.to_record(&self.known);
+        meta.unread = unread;
+        h.record(&files, &meta).map_err(history_err)
+    }
+
+    /// What a step records when the session has `known`, and the files it cannot
+    /// have. A file that does not parse is there all the same: the step has the
+    /// text it last had, and where there is none says that it was there. It is
+    /// not to look deleted.
+    fn to_record<'a>(&self, known: &'a Snapshot) -> (Cow<'a, Snapshot>, Vec<String>) {
+        let (mut files, mut unread) = (Cow::Borrowed(known), Vec::new());
+        for p in self.external.keys().filter(|p| !known.contains_key(*p)) {
+            match self.last_good.get(p) {
+                Some(t) => {
+                    files.to_mut().insert(p.clone(), t.clone());
+                }
+                None => unread.push(p.clone()),
+            }
+        }
+        (files, unread)
     }
 
     // ---- external edits -----------------------------------------------------------
@@ -1824,6 +1880,7 @@ impl Session {
                 cleared = true;
             }
         }
+        self.last_good.retain(|p, _| self.external.contains_key(p));
         // A lock that was held back by such a file, or still speaks of it.
         let lock_behind = cleared
             && self.external.is_empty()

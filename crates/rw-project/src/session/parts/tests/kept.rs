@@ -2,8 +2,10 @@
 //! step of, files that are not UTF-8, library files, and a part that did not
 //! parse when a step was made. And a restore is a step one can go on from.
 
+use rw_api::FileStatus;
+
 use super::bodies::SMALL;
-use super::told::{copies, open_keeping, put_back, turn};
+use super::told::{copies, last_step, open_keeping, put_back, turn};
 use super::*;
 
 const ROCKET: &str = "rocket.rw.toml";
@@ -123,6 +125,55 @@ fn a_library_file_a_copy_replaces_is_kept() {
         kept(&d, &out.warnings),
         [(motor.to_owned(), vec![b'5', 0xb0])].into()
     );
+}
+
+// ---- a part that does not parse when a step is made ------------------------------------
+
+/// Nobody deleted it: the step has the text it last had.
+#[test]
+fn a_part_that_did_not_parse_at_open_is_not_deleted_in_a_step() {
+    let (d, cad, s) = project("kept-typo", &[("a", plain("10 mm")), ("b", plain("5 mm"))]);
+    drop(s);
+    let good = disk(&d)[&file("a")].clone();
+    write(&d, &file("a"), &good.replace("name = ", "name "));
+    let mut s = open_with(&d, &cad);
+    let out = span(&mut s, "61 mm");
+    let version = out.step.unwrap();
+    let step = last_step(&s);
+    let changed: Vec<_> = step.files.iter().map(|f| (&*f.path, f.status)).collect();
+    assert_eq!(changed, [(ROCKET, FileStatus::M)]);
+    // Mended, and somebody goes back to that step.
+    let mended = good.replace("Block", "Mended");
+    hand_edit(&d, &mut s, "a", &mended);
+    s.fill_parts().unwrap();
+    span(&mut s, "62 mm");
+    restore(&mut s, &version);
+    assert_eq!(disk(&d)[&file("a")], good);
+    s.fill_parts().unwrap();
+    assert_eq!(status(&s, "a"), PartStatus::Current);
+    assert_true(&d, &s);
+}
+
+/// The same for one that no step ever had: there is nothing to go back to, so
+/// it is left as it is.
+#[test]
+fn a_part_no_step_could_have_is_left_alone() {
+    let d = TempDir::new("kept-first");
+    fixture_project(d.path());
+    write(&d, &file("a"), "name = \"half");
+    let cad = Fake::new();
+    let mut s = open_with(&d, &cad);
+    let version = span(&mut s, "61 mm").step.unwrap();
+    hand_edit(&d, &mut s, "a", &plain("10 mm"));
+    s.fill_parts().unwrap();
+    let other = span(&mut s, "62 mm").step.unwrap();
+    let now = disk(&d)[&file("a")].clone();
+    restore(&mut s, &version);
+    assert_eq!(disk(&d)[&file("a")], now);
+    assert_eq!(status(&s, "a"), PartStatus::Current);
+    assert_true(&d, &s);
+    restore(&mut s, &other);
+    assert_true(&d, &s);
 }
 
 // ---- files that are not UTF-8 -----------------------------------------------------------

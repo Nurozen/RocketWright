@@ -563,6 +563,11 @@ what. None of this is written into the project.
   `as_bytes` for the text of a source. Steps from before this have U+FFFD
   there; a restore takes such a text for the file it was made from
   (`Session::writes_to`).
+- A source that does not parse is in no model, but it is in the project, so a step
+  never lists it as deleted (`Session::to_record`): a step has the text it last
+  had, also when it was broken before the project was opened (`last_good`, from
+  the head step). Where no step has any, the trailer `Rw-Unread: [<path>...]` says
+  that it was there, and a restore of that step leaves it as it is.
 - Commit message trailer `Rw-Step: <HistoryStep JSON>`; `.rw/history/steps.jsonl`
   is a cache rebuilt from the trailers when it does not end at the head.
 - Revisions: `refs/rw/rev/<NN>` -> commit (parent = tagged step) with an

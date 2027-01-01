@@ -46,6 +46,8 @@ pub const STEPS_JSONL: &str = ".rw/history/steps.jsonl";
 
 const STEP_TRAILER: &str = "Rw-Step: ";
 const REV_TRAILER: &str = "Rw-Rev: ";
+/// The files [`StepMeta::unread`] names, as a JSON list; absent when none.
+const UNREAD_TRAILER: &str = "Rw-Unread: ";
 const CAS_ATTEMPTS: u32 = 50;
 
 /// A snapshot: project-relative path → file text ([`crate::text`]; the blobs
@@ -80,6 +82,9 @@ pub struct StepMeta {
     pub parts: Vec<PartStepRecord>,
     pub model_hash: String,
     pub metrics: StepMetrics,
+    /// Files that were there and are not in the step, since they did not parse
+    /// and no step before it has them.
+    pub unread: Vec<String>,
     /// Unix seconds and the RFC 3339 form ([`crate::clock`]).
     pub time: (i64, String),
 }
@@ -183,6 +188,16 @@ impl History {
         step.id = id.to_string();
         step.rev = None;
         Ok(step)
+    }
+
+    /// The files that were there at commit `id` and are not in it
+    /// ([`StepMeta::unread`]).
+    pub fn unread(&self, id: ObjectId) -> Result<Vec<String>, HistoryError> {
+        let msg = self.commit_message(id)?;
+        let line = (msg.lines().skip(1)).find_map(|l| l.strip_prefix(UNREAD_TRAILER));
+        Ok(line
+            .and_then(|l| serde_json::from_str(l).ok())
+            .unwrap_or_default())
     }
 
     // ---- trees ------------------------------------------------------------------
@@ -362,7 +377,16 @@ impl History {
             };
             let record =
                 serde_json::to_string(&step).map_err(|e| HistoryError::Invalid(e.to_string()))?;
-            let message = format!("{}\n\n{STEP_TRAILER}{record}\n", one_line(&meta.title));
+            let unread = match meta.unread.is_empty() {
+                true => String::new(),
+                false => serde_json::to_string(&meta.unread)
+                    .map(|l| format!("{UNREAD_TRAILER}{l}\n"))
+                    .map_err(|e| HistoryError::Invalid(e.to_string()))?,
+            };
+            let message = format!(
+                "{}\n\n{unread}{STEP_TRAILER}{record}\n",
+                one_line(&meta.title)
+            );
             let sig = signature_time(meta.time.0);
             let mut buf = gix::date::parse::TimeBuf::default();
             let sref = sig.to_ref(&mut buf);

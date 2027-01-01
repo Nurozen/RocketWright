@@ -10,7 +10,7 @@ use super::commands::{done, edit};
 use super::*;
 use crate::session::{URI_HISTORY, URI_WRITING};
 
-fn last_step(s: &Session) -> rw_api::HistoryStep {
+pub(super) fn last_step(s: &Session) -> rw_api::HistoryStep {
     s.steps().unwrap().pop().unwrap()
 }
 

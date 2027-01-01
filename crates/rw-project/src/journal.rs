@@ -138,6 +138,8 @@ struct StepRecord {
     parts: Vec<PartStepRecord>,
     model_hash: String,
     metrics: MetricBits,
+    #[serde(default)]
+    unread: Vec<String>,
     time: (i64, String),
 }
 
@@ -167,6 +169,7 @@ impl From<&StepMeta> for StepRecord {
                     mass_liftoff,
                     apogee_m,
                 },
+            unread,
             time,
         } = m.clone();
         StepRecord {
@@ -183,6 +186,7 @@ impl From<&StepMeta> for StepRecord {
                 mass_liftoff: mass_liftoff.map(f64::to_bits),
                 apogee_m: apogee_m.map(f64::to_bits),
             },
+            unread,
             time,
         }
     }
@@ -204,6 +208,7 @@ impl From<StepRecord> for StepMeta {
                 mass_liftoff: r.metrics.mass_liftoff.map(f64::from_bits),
                 apogee_m: r.metrics.apogee_m.map(f64::from_bits),
             },
+            unread: r.unread,
             time: r.time,
         }
     }
