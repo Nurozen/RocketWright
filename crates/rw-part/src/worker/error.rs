@@ -19,7 +19,8 @@ pub enum CadErrorCode {
     /// The worker ended (a panic, a crash, a signal) before it answered.
     #[serde(rename = "cad_worker_died")]
     WorkerDied,
-    /// The worker answered something that is not a reply to the request.
+    /// The worker answered something that is not a reply to the request, or has
+    /// no answer it could send: one with a number that is not finite.
     #[serde(rename = "cad_bad_reply")]
     BadReply,
     /// A newer preview took this one's place before it started.

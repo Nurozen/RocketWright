@@ -36,6 +36,9 @@ pub type P2 = [f64; 2];
 /// solver's own answers are good to.
 const NEAR: f64 = 1e-6;
 
+/// In degrees, as the document's angles come: the most two lines can be apart.
+const HALF_TURN: f64 = 180.0;
+
 /// What a dimension or constraint that cannot hold is called.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Clash {
@@ -609,9 +612,15 @@ impl Work {
                     K::PointLineDistance { p, l: *b, value: v }
                 }
             }
+            // Beyond half a turn the drawn side and the number say two things.
+            ("angle", _) if v > HALF_TURN + NEAR => {
+                let what = "an angle in a sketch is 0 to 180 deg: draw it on the other side";
+                return Err(Fault::new(Code::Value, format!("{what} ({v})")));
+            }
             ("angle", [Item::Line(a), Item::Line(b)]) => {
+                let v = v.min(HALF_TURN);
                 let drawn = angle_between(self.line(*a), self.line(*b));
-                let whole = if d.supplement { 180.0 - v } else { v };
+                let whole = if d.supplement { HALF_TURN - v } else { v };
                 K::Angle {
                     a: *a,
                     b: *b,
@@ -920,10 +929,12 @@ impl Work {
             CurveKind::Arc { c, a, .. } => Some(distance(at(c), at(a))),
             _ => None,
         };
+        // One whose ends are one point has no direction to measure from.
+        let directed = |l: usize| Some(self.line(l)).filter(|(a, b)| distance(*a, *b) > NEAR);
         let from_line = |p: P2, l: usize| {
-            let (a, b) = self.line(l);
+            let (a, b) = directed(l)?;
             let (u, w) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
-            ((u[0] * w[1] - u[1] * w[0]) / u[0].hypot(u[1])).abs()
+            Some(((u[0] * w[1] - u[1] * w[0]) / u[0].hypot(u[1])).abs())
         };
         Some(match (d.kind, of) {
             ("length", [Item::Line(l)]) => {
@@ -940,11 +951,11 @@ impl Work {
                     _ => distance(p, q),
                 }
             }
-            ("distance", [Item::Point(p), Item::Line(l)]) => from_line(at(*p), *l),
-            ("distance", [Item::Line(a), Item::Line(b)]) => from_line(self.line(*a).0, *b),
+            ("distance", [Item::Point(p), Item::Line(l)]) => from_line(at(*p), *l)?,
+            ("distance", [Item::Line(a), Item::Line(b)]) => from_line(self.line(*a).0, *b)?,
             ("angle", [Item::Line(a), Item::Line(b)]) => {
-                let v = angle_between(self.line(*a), self.line(*b)).abs();
-                if d.supplement { 180.0 - v } else { v }
+                let v = angle_between(directed(*a)?, directed(*b)?).abs();
+                if d.supplement { HALF_TURN - v } else { v }
             }
             _ => return None,
         })

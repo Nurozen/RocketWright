@@ -201,6 +201,48 @@ fn oversize_frames_are_not_written() {
     assert!(out.is_empty());
 }
 
+/// JSON writes `null` for a number that is not finite, and the other end then
+/// knows only that the reply does not read.
+#[test]
+fn a_number_that_is_not_finite_does_not_leave_the_worker() {
+    let me = Identity {
+        kernel_pin: "pin-a".into(),
+        pid: 42,
+    };
+    let info = |cube_mm3| KernelInfo {
+        solidcraft: "null".into(),
+        solidcore: "1".into(),
+        cube_mm3,
+    };
+    let asked = [f64::NAN, f64::INFINITY, 1000.0];
+    let mut input = framed(&Hello::new("pin-a"), &[]);
+    for id in 1..=3 {
+        input.extend(framed(&request(id, Call::KernelInfo), &[]));
+    }
+    let (mut out, mut next) = (Vec::new(), asked.into_iter());
+    let served = serve(&mut &input[..], &mut out, &me, &LIMITS, |_, _, _| {
+        let info = info(next.next().unwrap());
+        Ok((Output::KernelInfo(info), b"xy".to_vec()))
+    });
+    served.unwrap();
+    let mut pipe = &out[..];
+    read_frame::<HelloReply>(&mut pipe, &LIMITS).unwrap();
+    let mut reply = || read_frame::<Reply>(&mut pipe, &LIMITS).unwrap().unwrap();
+    for id in 1..=2 {
+        let (said, payload) = reply();
+        let ReplyBody::Error(e) = said.body else {
+            panic!("{said:?}")
+        };
+        assert_eq!((said.id, e.code), (id, CadErrorCode::BadReply));
+        assert!(e.message.contains("not finite"), "{e}");
+        assert!(payload.is_empty());
+    }
+    let (said, payload) = reply();
+    let want = ReplyBody::Result(Output::KernelInfo(info(1000.0)));
+    assert_eq!((said.id, said.body), (3, want));
+    assert_eq!(payload, b"xy");
+}
+
 #[test]
 fn a_header_that_is_not_the_message_is_malformed() {
     let mut bytes = 3u32.to_le_bytes().to_vec();

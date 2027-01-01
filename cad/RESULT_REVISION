@@ -11,4 +11,6 @@
 # that each part is built once more where it was built before.
 #
 # 1  the first release with custom parts
-result_revision=1
+# 2  a dimension measured from a line of no length is left out, and a sketch with
+#    one builds; an angle of more than 180 deg in a sketch is refused
+result_revision=2
