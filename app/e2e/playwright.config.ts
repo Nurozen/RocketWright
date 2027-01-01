@@ -49,6 +49,8 @@ export default defineConfig({
         viewport: { width: 1536, height: 1024 },
         deviceScaleFactor: 1,
         colorScheme: "dark",
+        // The app shows dates by the machine's clock; the specs read the same one everywhere.
+        timezoneId: "UTC",
         trace: "retain-on-failure",
       },
     },
