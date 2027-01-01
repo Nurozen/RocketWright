@@ -38,7 +38,7 @@ use crate::cad::{
 
 /// What the worker is asked about a sketch, what the sizes that were given with
 /// it come to, and every number of the document up to it.
-type Question = (SolveSketch, Vec<f64>, BTreeMap<String, f64>);
+pub(super) type Question = (SolveSketch, Vec<f64>, BTreeMap<String, f64>);
 
 /// What of a tool names nothing in the sketch.
 const NO_IDS: [&str; 3] = ["do", "shape", "name"];
@@ -192,7 +192,7 @@ fn answer(
     })
 }
 
-fn solve(
+pub(super) fn solve(
     cad: &dyn CadService,
     cache: &PartCache,
     ask: SolveSketch,
@@ -230,7 +230,7 @@ fn read_back(id: &str, name: &str, c: &SketchChanged) -> Result<Feature, ApiErro
 }
 
 /// The answer as the API has it: the same fields under the same names.
-fn told(solved: &SketchSolved) -> Result<PartSketchSolved, ApiError> {
+pub(super) fn told(solved: &SketchSolved) -> Result<PartSketchSolved, ApiError> {
     solved_in_the_api(solved).map_err(api_error)
 }
 
@@ -379,7 +379,7 @@ impl Session {
     }
 
     /// The document with the sketch of `i` in it as the window has it, and where.
-    fn drawn_in(&self, i: &PartSketchIn) -> Result<(PartDoc, usize), ApiError> {
+    pub(super) fn drawn_in(&self, i: &PartSketchIn) -> Result<(PartDoc, usize), ApiError> {
         let mut doc = self.document(&i.part)?.clone();
         let (at, old) = match &i.feature {
             Some(f) => {
@@ -431,7 +431,7 @@ impl Session {
     /// The sketch at `at` in `doc`, which need not be in the project, as the
     /// worker is asked about it; what `sizes` come to there; and every number of
     /// the document up to the sketch.
-    fn sketch_question(
+    pub(super) fn sketch_question(
         &self,
         part: &str,
         doc: &PartDoc,

@@ -104,6 +104,7 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "part.measure": { projectId: true, part: true, a: true, b: true, density_kg_m3: true },
   "part.names": { projectId: true, part: true, kind: true, feature: true, body: true, text: true, offset: true, limit: true },
   "component.faces": { projectId: true, component: true },
+  "component.outlines": { projectId: true, component: true, part: true, feature: true, sketch: true, after: true, before: true },
   "part.importBody": { projectId: true, path: true, id: true, replace: true, dry_run: true },
   "part.sketch": { projectId: true, part: true, feature: true, sketch: true, drawing: true, tool: true, drag: true, after: true, before: true, place: true },
   "part.help": { projectId: true, topic: true, topics: true, schema: true },
@@ -494,6 +495,20 @@ export function partMeasureArgs(p: JsonObject): schema.PartMeasureIn {
 /** `component.faces` params. */
 export function componentFacesArgs(p: JsonObject): schema.ComponentFacesIn {
   return { component: str(p, "component") };
+}
+
+/** `component.outlines` params. */
+export function componentOutlinesArgs(p: JsonObject): schema.ComponentOutlinesIn {
+  const out: schema.ComponentOutlinesIn = { component: str(p, "component"), part: str(p, "part") };
+  for (const key of ["feature", "after", "before"] as const) {
+    const value = optStr(p, key);
+    if (value !== undefined) out[key] = value;
+  }
+  if (p.sketch !== undefined && p.sketch !== null) {
+    if (!isObject(p.sketch)) throw new RpcFail("invalid_params", "sketch: expected an object");
+    out.sketch = p.sketch;
+  }
+  return out;
 }
 
 const PART_NAME_KINDS: readonly schema.PartNameKind[] = ["face", "edge", "vertex", "body", "profile", "frame"];

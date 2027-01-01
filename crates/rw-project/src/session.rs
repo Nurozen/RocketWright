@@ -749,6 +749,9 @@ impl Session {
             Command::PartImportBody(i) => Response::PartImportBody(self.part_import_body(i, ctx)?),
             Command::PartSketch(i) => Response::PartSketch(self.part_sketch(i)?),
             Command::ComponentFaces(i) => Response::ComponentFaces(self.component_faces(i)?),
+            Command::ComponentOutlines(i) => {
+                Response::ComponentOutlines(self.component_outlines(i)?)
+            }
             Command::PartHelp(i) => Response::PartHelp(parts::part_help(i)?),
             Command::PartBuild(_) => {
                 self.require_writable()?;
@@ -2118,9 +2121,9 @@ mod visual_cmd;
 pub use interop_cmd::export_file_shared;
 pub use parts::{
     EditInfo, PartFiller, PartPicture, PartState, Preflight, RocketLook, RocketPicture, Scene,
-    asked_for_something_else, builds_parts, component_faces_shared, edit_part_shared,
-    execute_answered, execute_json_shared, execute_shared, fill_parts_shared, part_help,
-    part_picture_shared, part_preview_shared, part_sketch_shared, rocket_look_shared,
+    asked_for_something_else, builds_parts, component_faces_shared, component_outlines_shared,
+    edit_part_shared, execute_answered, execute_json_shared, execute_shared, fill_parts_shared,
+    part_help, part_picture_shared, part_preview_shared, part_sketch_shared, rocket_look_shared,
 };
 pub use runs_cmd::{OR_STATIC_KEYS, schema_get};
 

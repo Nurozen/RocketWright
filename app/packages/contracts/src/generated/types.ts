@@ -816,6 +816,10 @@ export type Command =
       input: ComponentFacesIn;
     }
   | {
+      command: "component_outlines";
+      input: ComponentOutlinesIn;
+    }
+  | {
       command: "part_render";
       input: PartRenderIn;
     }
@@ -1137,6 +1141,83 @@ export interface ComponentMoveIn {
   dry_run?: boolean;
 }
 
+/**
+ * An edge or a face, seen square to a sketch.
+ */
+export interface ComponentOutline {
+  /**
+   * `edge` or `face`. With the name and the component this is the `from` of a
+   * `projected` entity: `{"edge": "bore|fore", "component": "airframe"}`.
+   */
+  kind: string;
+  name: string;
+  label: string;
+  /**
+   * A point on it, in the part's axes.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  at_mm?: [number, number, number] | null;
+  /**
+   * In mm in the sketch's axes: what the sketch would have of it.
+   */
+  curves: PartSketchCurve[];
+}
+
+/**
+ * Asks what of a component can be projected into a sketch. Nothing is written.
+ */
+export interface ComponentOutlinesIn {
+  /**
+   * The component's id. Not one that is a custom part.
+   */
+  component: string;
+  part: string;
+  /**
+   * These four say which sketch, and where it lies, as in `part_sketch`. What
+   * is drawn in `sketch` is not looked at.
+   */
+  feature?: string | null;
+  sketch?: {
+    [k: string]: unknown | undefined;
+  } | null;
+  after?: string | null;
+  before?: string | null;
+}
+
+/**
+ * What of a component can be projected into a sketch, as it would be there.
+ */
+export interface ComponentOutlinesOut {
+  component: string;
+  part: string;
+  /**
+   * The sketch's id. Of a new one: the id it would have if it were added now.
+   */
+  feature: string;
+  /**
+   * Where the sketch lies on the part. It is worked out, as with `place` in
+   * `part_sketch`.
+   */
+  frame: PartSketchFrame;
+  /**
+   * The rocket's axes in the part's: with them the mesh and the faces of
+   * `component_faces` are drawn where an outline is taken from. It is where a
+   * part is to meet the rocket, not where a component has placed it.
+   */
+  rocket: PartFrameOut;
+  /**
+   * Edges first, then flat faces, each by its name.
+   */
+  outlines: ComponentOutline[];
+  /**
+   * The edges and flat faces that have a name to refer to and cannot be seen on
+   * this plane.
+   */
+  left?: ComponentUnseen[];
+}
+
 export interface ComponentRemoveIn {
   id: string;
   /**
@@ -1174,6 +1255,16 @@ export type ComponentType =
   | "mass_component"
   | "tank"
   | "part";
+
+export interface ComponentUnseen {
+  kind: string;
+  name: string;
+  label: string;
+  /**
+   * For people.
+   */
+  why: string;
+}
 
 /**
  * Launch and environment conditions. Shared verbatim by `EvalSim`,
@@ -6892,6 +6983,10 @@ export type Response =
   | {
       command: "component_faces";
       output: ComponentFacesOut;
+    }
+  | {
+      command: "component_outlines";
+      output: ComponentOutlinesOut;
     }
   | {
       command: "part_render";

@@ -597,6 +597,22 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "component_outlines"
+        },
+        "output": {
+          "$ref": "#/$defs/ComponentOutlinesOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "part_render"
         },
         "output": {
@@ -10136,6 +10152,118 @@
         "label",
         "exact",
         "drawn"
+      ]
+    },
+    "ComponentOutlinesOut": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "part": {
+          "type": "string"
+        },
+        "feature": {
+          "type": "string",
+          "description": "The sketch's id. Of a new one: the id it would have if it were added now."
+        },
+        "frame": {
+          "$ref": "#/$defs/PartSketchFrame",
+          "description": "Where the sketch lies on the part. It is worked out, as with `place` in\n`part_sketch`."
+        },
+        "rocket": {
+          "$ref": "#/$defs/PartFrameOut",
+          "description": "The rocket's axes in the part's: with them the mesh and the faces of\n`component_faces` are drawn where an outline is taken from. It is where a\npart is to meet the rocket, not where a component has placed it."
+        },
+        "outlines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ComponentOutline"
+          },
+          "description": "Edges first, then flat faces, each by its name."
+        },
+        "left": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ComponentUnseen"
+          },
+          "description": "The edges and flat faces that have a name to refer to and cannot be seen on\nthis plane."
+        }
+      },
+      "required": [
+        "component",
+        "part",
+        "feature",
+        "frame",
+        "rocket",
+        "outlines"
+      ],
+      "description": "What of a component can be projected into a sketch, as it would be there."
+    },
+    "ComponentOutline": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "`edge` or `face`. With the name and the component this is the `from` of a\n`projected` entity: `{\"edge\": \"bore|fore\", \"component\": \"airframe\"}`."
+        },
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "at_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "A point on it, in the part's axes."
+        },
+        "curves": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartSketchCurve"
+          },
+          "description": "In mm in the sketch's axes: what the sketch would have of it."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "label",
+        "curves"
+      ],
+      "description": "An edge or a face, seen square to a sketch."
+    },
+    "ComponentUnseen": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string",
+          "description": "For people."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "label",
+        "why"
       ]
     },
     "PartRenderOut": {

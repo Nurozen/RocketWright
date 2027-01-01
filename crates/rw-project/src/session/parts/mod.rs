@@ -38,6 +38,7 @@ mod flat;
 mod guard;
 mod help;
 mod ops;
+mod outlines;
 mod picture;
 mod place;
 mod preview;
@@ -76,6 +77,7 @@ pub use faces::component_faces_shared;
 pub use fill::{PartFiller, fill_parts_shared};
 pub use guard::{Preflight, asked_for_something_else};
 pub use help::part_help;
+pub use outlines::component_outlines_shared;
 pub use picture::{PartPicture, Scene, part_picture_shared};
 pub use preview::part_preview_shared;
 pub use rocket::{RocketLook, RocketPicture, rocket_look_shared};
@@ -308,7 +310,8 @@ fn replayable(cmd: &Command) -> Option<OnFault> {
         Command::PartEdit(_)
         | Command::PartNames(_)
         | Command::PartMeasure(_)
-        | Command::ComponentFaces(_) => Some(OnFault::Refuse),
+        | Command::ComponentFaces(_)
+        | Command::ComponentOutlines(_) => Some(OnFault::Refuse),
         // The file is read, and nothing is built: the parts made with it wait.
         Command::PartImportBody(_) => Some(OnFault::Refuse),
         Command::ExportFile(i) if i.part.is_some() || i.assembly => Some(OnFault::Refuse),

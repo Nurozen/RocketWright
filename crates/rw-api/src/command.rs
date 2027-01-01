@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use rw_check::CheckReport;
 
 use crate::coedit::*;
-use crate::faces::{ComponentFacesIn, ComponentFacesOut};
+use crate::faces::{
+    ComponentFacesIn, ComponentFacesOut, ComponentOutlinesIn, ComponentOutlinesOut,
+};
 use crate::history::Revision;
 use crate::part_body::*;
 use crate::parts::*;
@@ -286,6 +288,8 @@ commands! {
         "How a sketch of a custom part solves, saved or not, also while something in it is dragged, and what a tool makes of it; the app's, for no agent.";
     ComponentFaces = "component_faces" (ComponentFacesIn) -> ComponentFacesOut, mcp: false, ToolHints::READ, Approval::Never,
         "The faces of one of the rocket's own components and a mesh to pick them on; the app's, for no agent.";
+    ComponentOutlines = "component_outlines" (ComponentOutlinesIn) -> ComponentOutlinesOut, mcp: false, ToolHints::READ, Approval::Never,
+        "The edges and flat faces of one of the rocket's own components as a sketch of a custom part would project them; the app's, for no agent.";
     PartRender = "part_render" (PartRenderIn) -> PartRenderOut, mcp: true, ToolHints::ACT, Approval::Never,
         "Draw a custom part to an image, whole or cut open (rw part render).";
     PartPlace = "part_place" (PartPlaceIn) -> PartPlaceOut, mcp: true, ToolHints::MUTATE, Approval::Never,

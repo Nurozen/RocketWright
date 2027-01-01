@@ -157,6 +157,7 @@ export const RESULT_SCHEMAS: { [M in RpcMethod]: S } = {
   "part.edit": reg("tools/part_edit.output"),
   "part.measure": reg("tools/part_measure.output"),
   "part.names": reg("tools/part_names.output"),
+  "component.outlines": obj({ component: str, part: str, feature: str, frame: jsonObject, rocket: jsonObject, outlines: { type: "array", items: jsonObject }, left: { type: "array", items: jsonObject } }, ["component", "part", "feature", "frame", "rocket", "outlines"]),
   "component.faces": obj({ component: str, faces: { type: "array", items: jsonObject }, mesh: jsonObject, note: str }, ["component", "faces"]),
   "part.importBody": reg("tools/part_import_body.output"),
   "part.sketch": obj({ part: str, feature: str, drawing: str, solved: jsonObject, frame: jsonObject, change: jsonObject }, ["part", "feature", "solved"]),

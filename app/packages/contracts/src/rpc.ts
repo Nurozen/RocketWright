@@ -29,6 +29,8 @@ import type {
   CfdImportOut,
   ComponentFacesIn,
   ComponentFacesOut,
+  ComponentOutlinesIn,
+  ComponentOutlinesOut,
   ComponentRemoveIn,
   EngineDesignOut,
   ExportFileIn,
@@ -322,6 +324,14 @@ export interface RpcMethods {
    */
   "component.faces": { params: P & ComponentFacesIn; result: ComponentFacesOut };
   /**
+   * The sidecar's `component_outlines`: every edge and flat face of a component
+   * that a sketch can project, as curves in the sketch's axes, by the names a
+   * `projected` entity takes. Which sketch, as in `part.sketch`; it need not be
+   * saved. `rocket` has where the mesh of `component.faces` goes round the
+   * part. No tool of an agent's.
+   */
+  "component.outlines": { params: P & ComponentOutlinesIn; result: ComponentOutlinesOut };
+  /**
    * The sidecar's `part_import_body`: a STEP file of another program into
    * `lib/bodies/`, for a boolean feature to name. Reads any path, as
    * `import.file` does; a file it cannot use is refused with `RW-E079`.
@@ -464,6 +474,7 @@ export const RPC_METHODS = [
   "part.measure",
   "part.names",
   "component.faces",
+  "component.outlines",
   "part.importBody",
   "part.sketch",
   "part.help",

@@ -299,6 +299,16 @@ that is being made (`making`), so that none is built twice.
   gets the name of the one face that has its point there and the same area;
   otherwise it has none, and the face says `drawn: false`. The two sides of an
   airfoil are such faces.
+- **`component_outlines`** (`outlines.rs`) says what of such a component a sketch
+  can project, as curves in the sketch's axes, for the app's Project tool: an
+  agent uses the names it knows. All of the component's edges and flat faces go
+  to the worker in one sketch. A projection it cannot make fails that whole
+  sketch, so what is plainly turned away is left out first, and a question that
+  fails is halved until the one at fault stands alone. The worker is sent the
+  component where it is in the rocket, in the rocket's axes, and takes those for
+  the part's ([part-documents.md](part-documents.md)). `rocket` says so, for a
+  page that draws the rocket round the part: placing it where a component has
+  put the part would show edges where they are not projected from.
 - **What a person has to agree to** (`guard.rs`): a call that deletes a part, or
   more than half of its features, or restores a version without them. A command
   cannot raise a prompt, so the MCP server asks `Session::preflight` first,

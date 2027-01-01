@@ -11,6 +11,7 @@ mod faces;
 mod fonts;
 mod looks;
 mod mounts;
+mod outlines;
 mod pictures;
 mod place;
 mod placed;
