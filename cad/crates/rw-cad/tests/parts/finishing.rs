@@ -779,13 +779,9 @@ fn a_text_is_set_in_a_font_file_of_the_project() {
         }
         says("lib/fonts/None.ttf", "A", "", "TrueType", "");
         let bold = ", bold = true";
-        says(
-            "lib/fonts/Inter.ttf",
-            "A",
-            bold,
-            "no bold letters",
-            "bold file",
-        );
+        for font in ["Liberation Sans", "lib/fonts/Inter.ttf"] {
+            says(font, "A", bold, "no bold letters", "bold file");
+        }
         for font in ["Liberation Sans", "lib/fonts/Inter.ttf"] {
             says(
                 font,

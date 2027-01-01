@@ -14,7 +14,7 @@ carrier_length = { value = "280 mm", dim = "length" }
 
 [[parts.carrier.rows]]
 key = "c33c15597ff7f9f417ebb0115ce8d9060607bbe22c1f1d2091e6e9270a3cd40e"
-pin = "v0.77.0@9f5429a56d39794717010ffa9141cbd9dfb0bf26"
+pin = "v0.78.0@318a4414547e57c9b0b740f4b11eef6e08ffc9c9"
 bodies = 1
 volume = 4.24106637e-5
 area = 0.06420875648
@@ -41,7 +41,7 @@ led_pitch = { value = "16.6 mm", dim = "length" }
 
 [[parts.led.rows]]
 key = "aa78c7085edaa0dc8c5efc124a66eed2d8079c1f9044da6f656c257b1d0d3902"
-pin = "v0.77.0@9f5429a56d39794717010ffa9141cbd9dfb0bf26"
+pin = "v0.78.0@318a4414547e57c9b0b740f4b11eef6e08ffc9c9"
 bodies = 1
 volume = 8.226017763e-8
 area = 0.0003874998224
@@ -74,7 +74,7 @@ led_pitch = { value = "16.6 mm", dim = "length" }
 
 [[parts.light_strip.rows]]
 key = "0db4d761ad724d808ac4493ea4b40e77e6455aa63c9ff03db10acabec53ec60c"
-pin = "v0.77.0@9f5429a56d39794717010ffa9141cbd9dfb0bf26"
+pin = "v0.78.0@318a4414547e57c9b0b740f4b11eef6e08ffc9c9"
 bodies = 1
 volume = 1.316162842e-6
 area = 0.006109997158
@@ -109,7 +109,7 @@ wall_length = { value = "70 mm", dim = "length" }
 
 [[parts.sled.rows]]
 key = "00b58dff83f7031fbb942f9be18c2f758e66f69b1aefb40e1bf9eae0e0119ffb"
-pin = "v0.77.0@9f5429a56d39794717010ffa9141cbd9dfb0bf26"
+pin = "v0.78.0@318a4414547e57c9b0b740f4b11eef6e08ffc9c9"
 bodies = 1
 volume = 4.873111908e-5
 area = 0.03777593852

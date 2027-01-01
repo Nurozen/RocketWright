@@ -6,9 +6,9 @@
 # `commit` is the durable pin; `tree` is that commit's tree, checked as well,
 # so the two cannot be moved apart by mistake. To move the pin, change tag,
 # commit and tree together and follow README.md.
-tag=v0.77.0
-commit=9f5429a56d39794717010ffa9141cbd9dfb0bf26
-tree=d225791b8f4f9c6a81c1e99ae7793df6012910e1
+tag=v0.78.0
+commit=318a4414547e57c9b0b740f4b11eef6e08ffc9c9
+tree=cb2c796f4fdd539619503d9937d55d0ab3cad60a
 git=https://github.com/tangency-labs/solidcraft.git
 
 # What the fetch keeps and drops, as git glob pathspecs from upstream's root.

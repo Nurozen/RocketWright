@@ -306,6 +306,7 @@ pub fn extent(distance: f64, direction: Direction) -> Extent {
         distance2: None,
         start_offset: None,
         symmetric_offset: false,
+        profile_offset: None,
         through_all: false,
         through_all_to_corner: false,
         through_all_by_direction: false,
@@ -330,6 +331,7 @@ pub fn extent(distance: f64, direction: Direction) -> Extent {
         to2_ref: None,
         extend_to_face: false,
         to_snapped_face: false,
+        to_guessed_end: false,
         to_next: false,
     }
 }
@@ -624,6 +626,7 @@ fn hole(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
             // drill once the sketch is there.
             flip: false,
             single: false,
+            onto_face: false,
             legacy_face_roles: false,
         }),
         thread: None,

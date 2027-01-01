@@ -88,13 +88,16 @@ pub fn outlines(
     })?;
     let (face, _) = match style.bold {
         false => plain,
-        true => font_data_styled(file, true, style.italic).map_err(|_| Fault {
-            hint: Some(
-                "put the font's bold file in the project's lib/fonts folder and name that, or leave `bold` out"
-                    .to_owned(),
-            ),
-            ..Fault::input(format!("`{font}` has no bold letters"))
-        })?,
+        // Where a font has no bold the kernel would fatten its letters.
+        true => (font_data_styled(file, true, style.italic).ok())
+            .filter(|(face, _)| !face.heavier)
+            .ok_or_else(|| Fault {
+                hint: Some(
+                    "put the font's bold file in the project's lib/fonts folder and name that, or leave `bold` out"
+                        .to_owned(),
+                ),
+                ..Fault::input(format!("`{font}` has no bold letters"))
+            })?,
     };
     let metrics = TextMetrics::new(&face, style).map_err(Fault::kernel)?;
     let shown: String = text.chars().filter(|c| !c.is_whitespace()).collect();
