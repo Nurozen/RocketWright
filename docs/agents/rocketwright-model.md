@@ -1264,7 +1264,7 @@ same merge write. Export the fins and their parent
 without `--merge`, or use `stl` or `3mf` for the merged part.
 
 Over MCP, `export_file` takes the same options as fields: `components`,
-`part`, `assembly`, `include_children`, `merge`, `instances`, `placement`, `tolerance`,
+`part` (a custom part, in place of `components`), `assembly`, `include_children`, `merge`, `instances`, `placement`, `tolerance`,
 `tab_slots`, `slot_clearance`, `min_wall`, `bed`, and `dry_run`. A field
 it does not have (`dryRun`) is an error, never ignored. It always asks the
 user first, a dry run too (the approval card says it writes nothing). Each

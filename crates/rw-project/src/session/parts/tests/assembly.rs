@@ -160,3 +160,27 @@ fn a_glb_says_that_the_custom_parts_are_not_in_it() {
     assert_eq!(why.id, "rail");
     assert!(why.reason.contains("--assembly"), "{}", why.reason);
 }
+
+/// A part has one way out, and the refusal of the others names it, in the format
+/// that was asked for.
+#[test]
+fn a_custom_part_asked_for_as_a_component_is_told_how() {
+    let (_d, _, mut s) = with_two("as-component");
+    let asked = json!({ "format": "stl", "components": ["nose", "rail"], "dry_run": true });
+    let e = export(&mut s, asked).unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::InvalidInput);
+    assert!(
+        e.message.contains("`rail`") && !e.message.contains("step"),
+        "{e:?}"
+    );
+    let hint = e.hint.unwrap();
+    for said in [
+        "`part`: \"a\"",
+        "`components`",
+        "rw export stl <path> --part a",
+    ] {
+        assert!(hint.contains(said), "{hint}");
+    }
+    let asked = json!({ "format": "stl", "part": "a", "components": ["rail"], "dry_run": true });
+    assert_eq!(export(&mut s, asked).unwrap().files.len(), 1);
+}

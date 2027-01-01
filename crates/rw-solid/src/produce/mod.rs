@@ -164,7 +164,7 @@ pub fn exportable(kind: ComponentType) -> bool {
 pub(crate) fn no_solid(shape: &EvalShape) -> String {
     match shape {
         EvalShape::Part(p) => format!(
-            "a custom part is exported by itself (`rw export step <path> --part {}`)",
+            "a custom part is exported by itself (`rw export <format> <path> --part {}`)",
             p.document
         ),
         s => format!("a {} has no solid to export", s.component_type().name()),

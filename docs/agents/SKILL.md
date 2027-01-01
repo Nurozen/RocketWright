@@ -128,10 +128,11 @@ provider:
 - To export parts for printing, cutting, or CAD, call rw_export_file with
   components and a format (stl, 3mf, step, dxf, or svg). Name only parts
   with a solid: a parachute, streamer, shock cord, mass, or cut fails the
-  whole call (children of a named part are skipped with a reason). A fin
-  set exports one fin unless you pass instances: all. With step,
-  assembly: true writes the components, or without any the whole rocket, as
-  one file with each part in its place. Quote the sizes,
+  whole call (children of a named part are skipped with a reason). A custom
+  part is exported in a call of its own: pass part (its id) in place of
+  components. A fin set exports one fin unless you pass instances: all. With
+  step, assembly: true writes the components, or without any the whole
+  rocket, as one file with each part in its place. Quote the sizes,
   volumes, and warnings it returns. A model error in what a part is built
   from (its parents, what it is attached to, its cuts and slotted fins)
   refuses the export with those diagnostics: fix them first. The files

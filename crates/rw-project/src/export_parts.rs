@@ -389,6 +389,20 @@ pub(crate) fn plan_parts(
                 .collect();
             out.hint = Some(format!("components: {}", ids.join(", ")));
         }
+        // The one other way out of a custom part, in the format asked for.
+        let custom = model.components.iter().find_map(|c| match &c.shape {
+            EvalShape::Part(p) if e.component.as_ref() == Some(&c.id) => Some(&p.document),
+            _ => None,
+        });
+        if let Some(part) = custom
+            && e.kind == SolidErrorKind::NotExportable
+        {
+            out.hint = Some(format!(
+                "leave it out of `components` and export it in a call of its own with \
+                 `part`: \"{part}\" (`rw export {} <path> --part {part}`)",
+                i.format.name()
+            ));
+        }
         // A part that is not flat, or a merge, asked of an outline format:
         // name the kinds that are flat (R5.5).
         if e.kind == SolidErrorKind::WrongFormat && is_outline(i.format) {
