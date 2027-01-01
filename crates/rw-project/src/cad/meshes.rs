@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use rw_part::worker::{BodyMesh, CadError, CadErrorCode};
 
@@ -18,11 +18,16 @@ pub const MESH_CACHE: &str = ".rw/cache/parts";
 pub const MESH_SUFFIX: &str = ".rwmesh";
 /// The most files: some hundred states of a large part.
 const ON_DISK: usize = 2000;
+/// The most bytes of them: a part with a dense body of 10 MB has 50 states in it.
+const MOST_BYTES: u64 = 512 << 20;
+/// A file that is used is marked as used when its mark is older than this.
+const USED_AGAIN: Duration = Duration::from_secs(60);
 
 #[derive(Debug)]
 pub(crate) struct MeshStore {
     root: PathBuf,
     on_disk: usize,
+    most_bytes: u64,
     /// The files whose bytes were found to be what their names say, by when they
     /// were written and how long they are.
     sound: Mutex<BTreeMap<String, (SystemTime, u64)>>,
@@ -33,6 +38,7 @@ impl MeshStore {
         Self {
             root: root.to_path_buf(),
             on_disk: ON_DISK,
+            most_bytes: MOST_BYTES,
             sound: Mutex::default(),
         }
     }
@@ -48,8 +54,30 @@ impl MeshStore {
     /// looked at once, and again after somebody wrote to it: one that was damaged
     /// is removed, so that it is made again.
     pub(crate) fn has(&self, key: &str) -> bool {
-        let stamp = self.file(key).and_then(|f| stamp(&f));
-        stamp.is_some_and(|s| self.sound().get(key) == Some(&s)) || self.read(key).is_some()
+        let Some(file) = self.file(key) else {
+            return false;
+        };
+        let Some(stamp) = stamp(&file) else {
+            return false;
+        };
+        if self.sound().get(key) != Some(&stamp) {
+            return self.read(key).is_some();
+        }
+        self.used(key, &file, stamp);
+        true
+    }
+
+    /// Notes that the sound file `key` was used, in its time: the sweep goes by
+    /// that. A disk that refuses it has it swept earlier, no more.
+    fn used(&self, key: &str, file: &Path, was: (SystemTime, u64)) {
+        let mut now = was;
+        if was.0.elapsed().is_ok_and(|age| age > USED_AGAIN) {
+            let open = std::fs::File::options().write(true).open(file);
+            if open.is_ok_and(|f| f.set_modified(SystemTime::now()).is_ok()) {
+                now = stamp(file).filter(|s| s.1 == was.1).unwrap_or(was);
+            }
+        }
+        self.sound().insert(key.to_owned(), now);
     }
 
     pub(crate) fn has_all(&self, meshes: &[BodyMesh]) -> bool {
@@ -66,7 +94,7 @@ impl MeshStore {
             let _ = std::fs::remove_file(&file);
             return None;
         }
-        self.sound().insert(key.to_owned(), stamp);
+        self.used(key, &file, stamp);
         Some(bytes)
     }
 
@@ -107,16 +135,23 @@ impl MeshStore {
         Ok(())
     }
 
-    /// Removes the oldest files past the limit, `keep` never.
+    /// Removes the files that were not used for longest until the rest is within
+    /// both limits, `keep` never.
     fn sweep(&self, keep: &[BodyMesh]) {
         let Some(dir) = fsutil::own_dir(&self.root, MESH_CACHE, false) else {
             return;
         };
         let files = fsutil::kept_files(&dir, &[MESH_SUFFIX]);
-        let over = files.len().saturating_sub(self.on_disk);
+        let (mut left, mut bytes) = (files.len(), files.iter().map(|f| f.bytes).sum::<u64>());
         let kept: Vec<PathBuf> = keep.iter().filter_map(|m| self.file(&m.key)).collect();
-        for f in files.iter().filter(|f| !kept.contains(&f.path)).take(over) {
-            let _ = std::fs::remove_file(&f.path);
+        for f in files.iter().filter(|f| !kept.contains(&f.path)) {
+            if left <= self.on_disk && bytes <= self.most_bytes {
+                break;
+            }
+            if std::fs::remove_file(&f.path).is_ok() {
+                left -= 1;
+                bytes -= f.bytes;
+            }
         }
     }
 }
@@ -182,6 +217,39 @@ mod tests {
             2
         );
         assert!(s.has(&mesh(&[4]).key));
+    }
+
+    /// The limit is on the bytes too, and what goes is what nobody used for
+    /// longest, however long ago it was written.
+    #[test]
+    fn what_is_used_stays_and_the_rest_goes_by_size() {
+        let d = TempDir::new("mesh-store-size");
+        let mut s = MeshStore::new(d.path());
+        s.most_bytes = 100;
+        let file = |i: u8| [i; 30];
+        for i in 0..3 {
+            s.put(&[mesh(&file(i))], &file(i)).unwrap();
+            let path = s.file(&mesh(&file(i)).key).unwrap();
+            let f = std::fs::File::options().write(true).open(path).unwrap();
+            let ago = Duration::from_secs(3600 * (10 - u64::from(i)));
+            f.set_modified(SystemTime::now() - ago).unwrap();
+        }
+        // The first is read, and the second is built again.
+        assert!(s.read(&mesh(&file(0)).key).is_some());
+        s.put(&[mesh(&file(1))], &file(1)).unwrap();
+        s.put(&[mesh(&file(3))], &file(3)).unwrap();
+        let there: Vec<bool> = (0..4).map(|i| s.has(&mesh(&file(i)).key)).collect();
+        assert_eq!(there, [true, true, false, true]);
+        // One larger than all there is room for is there for who asked for it.
+        let large = [9; 200];
+        s.put(&[mesh(&large)], &large).unwrap();
+        assert!(s.has(&mesh(&large).key));
+        assert_eq!(
+            std::fs::read_dir(d.path().join(MESH_CACHE))
+                .unwrap()
+                .count(),
+            1
+        );
     }
 
     #[cfg(unix)]

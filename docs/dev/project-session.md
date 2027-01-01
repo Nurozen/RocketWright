@@ -241,7 +241,7 @@ that is being made (`making`), so that none is built twice.
   for ever. A command that misses an answer it was given ends with an error, and
   the filler notes it as one that cannot be kept. `.rw/cache/parts/<hash>.rwmesh`
   keeps the meshes that came with them (`cad/meshes.rs`), named by the hash of
-  their bytes, up to a size, least recently used out first. A caller that draws
+  their bytes, up to 512 MB and 2000 files, least recently used out first. A caller that draws
   the part asks for lost ones (`want_meshes`); that ticket is `spare`: when it
   cannot be had the command goes on without the files. One whose bytes are not
   what its name says is removed by whoever looks for it, and so is made again
