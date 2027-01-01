@@ -698,9 +698,13 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
   tube's wall always, a flat end only for a part that goes by its own end,
   because the frame there lies along the rocket and the face's looks out of it.
   A face that is not `drawn` is only in the list.
-- **A face just picked has not been measured**, and the preview core cannot
-  place a part on it. `facePlace.ts` draws the part there by the rule of
-  `mount.rs`, and the numbers come from the dry run, which has it measured.
+- **A face just picked is not in the part lock**, which has only those a part
+  is mounted on. `component.faces` measures every one (`measured`), and the page
+  lends them to the preview core (`draft.lendFaces`), which then puts the part
+  where the written one goes. Those rows are in SI and in the component's own
+  axes; a face's `frame` is in mm and in the rocket's. A row holds for the shape
+  it was measured on: until it is there, and for a component the draft changes,
+  the part waits and the dry run has the numbers (`previewDeferred`).
 - **Nothing is written** until the tick: the edits are one draft, and one step.
   Undo with the panel open takes the draft away and nothing else. A placement
   the model cannot be worked out with is refused.

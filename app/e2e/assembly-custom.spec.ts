@@ -159,8 +159,15 @@ test("K27: a part goes on any face of a component, which is named and lit under 
   // It is drawn where it would go before anybody has measured the face: the balance moves with it.
   await expect(page.getByTestId("vp.mate")).toHaveCount(1);
   await expect(page.getByTestId("assembly.cg")).toHaveText(/ forward$/, SLOW);
+  const box = async () => Object.values(await vp<{ min: number[]; max: number[] }>(page, "bodyBox", "carrier")).flat();
+  const before = await box();
   await page.getByTestId("placement.accept").click();
   await expect(placement(page)).toHaveCount(0, SLOW);
+  // And the written one goes nowhere else.
+  await expect(viewport(page)).not.toHaveAttribute("data-not-drawn", /./, SLOW);
+  const after = await box();
+  expect(after).toHaveLength(6);
+  after.forEach((v, i) => expect(v).toBeCloseTo(before[i]!, 6));
   await expect.poll(() => written("carrier")!.mount).toEqual({ frame: "mid", on: { component: "nose", face: "aft bore", label: expect.stringContaining("aft bore") } });
   await openPlacement(page, "carrier");
   await expect(page.getByTestId("placement.on")).toHaveText("Nosecone · aft bore");

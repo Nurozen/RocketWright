@@ -14,7 +14,7 @@ import { browserDoubles, click, settle, type } from "../parts/pageHarness.tsx";
 import { componentDoc } from "../components/source.ts";
 import { REST_MS } from "./usePlacement.ts";
 import { Vector3 } from "three/webgpu";
-import type { PartMeshFile } from "@rw/contracts";
+import type { PartMeshFile, schema } from "@rw/contracts";
 import { boxMesh } from "../../viewport/topoFixture.ts";
 import { movePart } from "./partOps.ts";
 import { DONE, litCore, litSession, type LitSession } from "./placementFixture.ts";
@@ -288,8 +288,11 @@ describe("a face of a component", () => {
   const BORE = { name: "aft bore", label: "round face, the aft bore, diameter 59 mm", exact: true, drawn: true, frame: { origin_mm: [200, 29.5, 0], x: [1, 0, 0], z: [0, -1, 0] } };
   const STEP = { name: "aft step", label: "flat face, the aft step, facing +X", exact: true, drawn: false, frame: { origin_mm: [200, 0, 0], x: [0, 1, 0], z: [1, 0, 0] } };
 
+  /** What the session measured: the fixture's nose has this key, and another length or wall of it another one (`[[faces]]` of a lock that has a part there). */
+  const MEASURED = { component: "nose", face: "aft bore", key: "be6952f52896ff76a570b61c5f04f777edce3db8208c1cc1f7eb4ff2964e8cb4", pin: "v0.77.0@9f5429a56d39794717010ffa9141cbd9dfb0bf26", frame: { origin: [0.2, 0.0295, 0], x: [1, 0, 0], z: [0, -1, 0] } } satisfies schema.LockedFace;
+
   it("K27: is picked in the view, shown where the part would go, and written by its lasting name", async () => {
-    s.faces["nose"] = { faces: [BORE, STEP, { ...BORE, name: "outer", label: "curved round, the outer", frame: null }] as never, mesh: named(boxMesh([200, 20, -5], [250, 29.5, 5], "nose").mesh, { "nose/y1": "aft bore", "nose/y0": "outer" }) };
+    s.faces["nose"] = { faces: [BORE, STEP, { ...BORE, name: "outer", label: "curved round, the outer", frame: null }] as never, mesh: named(boxMesh([200, 20, -5], [250, 29.5, 5], "nose").mesh, { "nose/y1": "aft bore", "nose/y0": "outer" }), measured: [MEASURED] };
     await openOn("carrier");
     await click(q("placement.on"));
     await settle(20);
@@ -310,6 +313,8 @@ describe("a face of a component", () => {
     const drawn = seen().evaluated!.components.find((c) => c.id === "carrier")! as { x_fore: number; shape: { mount: { status: string } } };
     expect(drawn.shape.mount.status).toBe("current");
     expect(drawn.x_fore).toBeCloseTo(0.2 - 0.14, 9);
+    // The preview has the balance too: nothing has to wait for the session.
+    expect(s.store.getState().draft).toMatchObject({ previewDeferred: false, previewCheck: expect.objectContaining({ mass: expect.anything() }) });
     expect(seen().mate!.faceAt!.elements.slice(12, 15)).toEqual([0.2, 0.0295, 0]);
     // The one that is not drawn has its name in the list all the same; the one with no frame has not.
     const list = [...(q("placement.on-list") as HTMLSelectElement).options].filter((o) => o.value.startsWith("face:"));

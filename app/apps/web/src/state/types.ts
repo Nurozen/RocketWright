@@ -87,6 +87,8 @@ export interface DraftSlice {
   stepDue(): number | null;
   /** Has the CAD worker compare the shapes as the draft has them, into `solids`. It takes seconds: ask once the draft has come to rest. One comparison runs at a time, and the answer for a draft that changed since is dropped. */
   compareSolids(): Promise<void>;
+  /** The measured faces a part may be put on, for the preview: one that waited for its face is drawn again with them. */
+  lendFaces(faces: readonly schema.LockedFace[]): void;
   /** What `ops` would do, written nowhere; leaves the open draft alone. */
   dryRun(ops: readonly PatchOp[]): Promise<MutationOut>;
   /** Commits one direct edit after settling any open draft; rejects with a user-facing message. */

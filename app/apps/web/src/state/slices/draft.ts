@@ -3,7 +3,7 @@
  * function of the mirror plus the ops, I4) and the sidecar answers a dry run
  * with the CheckDelta. Only `commit()` writes, through `model.patch` (I1, I2).
  */
-import type { CheckReport, EvaluatedModel, MutationOut, PatchOp } from "@rw/contracts";
+import type { CheckReport, EvaluatedModel, MutationOut, PatchOp, schema } from "@rw/contracts";
 import { createMutate, createRemoveComponent, mirrorHash, noteLanded } from "../mutate.ts";
 import type { DeepReadonly, DraftSlice, DraftSolids, Landed, SliceCtx } from "../types.ts";
 
@@ -51,6 +51,8 @@ export function createDraftSlice(ctx: SliceCtx): DraftSlice {
   let comparing: Promise<void> = Promise.resolve();
   /** The commit in flight: `mutate` can settle a draft while Save is still answering, and ops must not apply twice. */
   let inFlight: { ops: readonly PatchOp[]; done: Promise<MutationOut> } | null = null;
+  /** What `lendFaces` was last given. The core takes a row only for the shape it was measured on, so an old one does no harm. */
+  let lent: readonly schema.LockedFace[] = [];
   /** Writes what was edited while `inFlight` was on its way, after it lands. */
   let queued: Promise<MutationOut> | null = null;
 
@@ -110,7 +112,7 @@ export function createDraftSlice(ctx: SliceCtx): DraftSlice {
         pending: true,
         error: null,
         solids: null,
-        ...preview(ctx, next),
+        ...preview(ctx, next, lent),
       });
       try {
         const out = await client.call("model.patch", { projectId, ops: next, dry_run: true });
@@ -182,6 +184,12 @@ export function createDraftSlice(ctx: SliceCtx): DraftSlice {
       return comparing;
     },
 
+    lendFaces(faces): void {
+      lent = faces;
+      const { ops, previewDeferred } = ctx.get().draft;
+      if (previewDeferred && ops.length > 0) ctx.patch("draft", preview(ctx, ops as PatchOp[], lent));
+    },
+
     dryRun(ops: readonly PatchOp[]): Promise<MutationOut> {
       const { client, projectId } = ctx.conn();
       return client.call("model.patch", { projectId, ops: [...ops], dry_run: true });
@@ -206,7 +214,7 @@ function motorNeedsSidecar(evaluated: EvaluatedModel, check: CheckReport, commit
   return check.diagnostics.some((d) => d.code === "RW-W101" && !known.has(d.path ?? ""));
 }
 
-/** A part goes on a face of a component that the lock has no measure of: the core cannot place it, and the dry run has it measured. */
+/** A part goes on a face that is neither in the part lock nor lent (`lendFaces`), or of a component the draft changes: the core cannot place it, and the dry run has it measured. */
 function faceNotMeasured(evaluated: EvaluatedModel, committed: DeepReadonly<EvaluatedModel> | null | undefined): boolean {
   const waits = (m: DeepReadonly<EvaluatedModel>) => m.components.filter((c) => c.shape.type === "part" && c.shape.mount?.status === "pending").map((c) => c.id);
   const known = new Set(committed == null ? [] : waits(committed));
@@ -214,7 +222,7 @@ function faceNotMeasured(evaluated: EvaluatedModel, committed: DeepReadonly<Eval
 }
 
 /** Runs the WASM preview when a version-matched core with `applyAndEval` is loaded. */
-function preview(ctx: SliceCtx, ops: PatchOp[]): Pick<DraftSlice, "preview" | "previewCheck" | "previewDeferred" | "previewError"> {
+function preview(ctx: SliceCtx, ops: PatchOp[], faces: readonly schema.LockedFace[]): Pick<DraftSlice, "preview" | "previewCheck" | "previewDeferred" | "previewError"> {
   const s = ctx.get();
   const core = ctx.core;
   const files = s.project.snapshot?.files.files;
@@ -222,7 +230,7 @@ function preview(ctx: SliceCtx, ops: PatchOp[]): Pick<DraftSlice, "preview" | "p
     return { preview: null, previewCheck: null, previewDeferred: false, previewError: null };
   }
   try {
-    const req = { files: files as Record<string, string>, ops };
+    const req = { files: files as Record<string, string>, ops, faces };
     if (core.applyAndCheck !== undefined) {
       const d = core.applyAndCheck(req);
       const deferred = motorNeedsSidecar(d.evaluated, d.check, s.project.snapshot?.check) || faceNotMeasured(d.evaluated, s.project.snapshot?.evaluated);

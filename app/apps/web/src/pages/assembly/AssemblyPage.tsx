@@ -31,7 +31,6 @@ import { partMenuItems, treeMenuItems } from "./PartActions.tsx";
 import { AssemblyStatus } from "./AssemblyStatus.tsx";
 import { openPlacement } from "./openPlacement.ts";
 import { looseParts, partMarks, usePartList } from "./partMarks.ts";
-import { placedOnFace, waitingMounts } from "./facePlace.ts";
 import { isEnd, mateWords } from "./placement.ts";
 import { PLACEMENT_WIDTH, PlacementPanel } from "./PlacementPanel.tsx";
 import { usePlacement } from "./usePlacement.ts";
@@ -83,19 +82,12 @@ export function AssemblyWorkspace({ store, glbDeps, faces = null }: { store: App
   const files = useAppState(store, (s) => s.project.snapshot?.files.files);
   const selected = useMemo(() => selectedComponentIds(refs), [refs]);
   const placement = usePlacement(store, faces);
-  const measured = useAppState(store, (s) => s.draft.delta?.changed);
   const { allFaces, value: place } = placement ?? { allFaces: undefined, value: undefined };
   const onFace = useMemo(() => {
     const face = place?.on.face === undefined ? undefined : allFaces?.known.get(place.on.component)?.faces.find((f) => f.name === place.on.frame);
     return face === undefined ? null : faceFrame(face);
   }, [place, allFaces]);
-  const placedId = placement?.id;
-  const evaluated = useMemo(() => {
-    const shown = (preview ?? committed) as EvaluatedModel | null;
-    // Put on a face just now, it has no place yet in what the preview core knows.
-    if (shown === null || placedId === undefined || place === undefined || onFace === null || !waitingMounts(shown).includes(placedId)) return shown;
-    return placedOnFace(shown, committed as EvaluatedModel | null, placedId, place, onFace, measured);
-  }, [preview, committed, placedId, place, onFace, measured]);
+  const evaluated = (preview ?? committed) as EvaluatedModel | null;
   const along = place === undefined || isEnd(place.frame);
   const faceOf = useCallback<FaceOf>(
     (c, point, normal) => {

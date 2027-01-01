@@ -1,11 +1,11 @@
 /** A commit that overlaps a newer edit: rapid spinner clicks, and the push that follows a landed write. */
-import type { MutationOut, PatchOp } from "@rw/contracts";
+import type { MutationOut, PatchOp, schema } from "@rw/contracts";
 import { type MockServer, SEED_PROJECT_ID, startMockServer } from "@rw/contracts/mock";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RpcClient } from "../rpc.ts";
 import { type AppStore, createAppStore } from "../store.ts";
 import type { AppState } from "../types.ts";
-import type { PreviewCore } from "../wasm.ts";
+import type { PreviewCore, PreviewReq } from "../wasm.ts";
 
 const P = SEED_PROJECT_ID;
 const CORE = "0.0.0-mock";
@@ -130,6 +130,42 @@ describe("a second commit while the first is on its way", () => {
     await expect(settled).resolves.toBe(out.model_hash);
     await until(store, (s) => hashOf(s) === out.model_hash);
     await expect(draft().settled()).resolves.toBeNull();
+  });
+});
+
+describe("the preview of a part on a face nothing is mounted on yet", () => {
+  it("is made again once the face is lent, and has it in every preview after that", async () => {
+    const row = { component: "nose", face: "aft bore", key: "k", pin: "p", frame: { origin: [0, 0, 0], x: [1, 0, 0], z: [0, 0, 1] } } satisfies schema.LockedFace;
+    const given: (readonly schema.LockedFace[] | undefined)[] = [];
+    const evaluated = (status: string) => ({ schema: "rw/1", model_hash: "x", name: "p", config: null, configs: {}, components: [{ id: "carrier", shape: { type: "part", mount: { status } } }], diagnostics: [] });
+    const core = {
+      coreVersion: () => CORE,
+      applyAndEval: () => undefined,
+      applyAndCheck: ({ faces }: PreviewReq) => {
+        given.push(faces);
+        return { evaluated: evaluated(faces?.length === 1 ? "current" : "pending"), check: { diagnostics: [] } };
+      },
+    } as unknown as PreviewCore;
+    const srv = await startMockServer({ tickMs: 5, coreVersion: CORE });
+    const client = await RpcClient.connect(srv.url);
+    const store = createAppStore({ loadWasm: async () => core, now: () => 1000 });
+    await store.getState().project.connect(client, P);
+    cleanup.push(
+      () => store.getState().project.disconnect(),
+      () => client.close(),
+      () => srv.close(),
+    );
+    await vi.waitFor(() => expect(store.getState().draft.engine.state).toBe("ready"));
+    const draft = () => store.getState().draft;
+    await draft().edit([span("90 mm")]);
+    expect(draft()).toMatchObject({ previewDeferred: true, previewCheck: null });
+    draft().lendFaces([row]);
+    expect(draft()).toMatchObject({ previewDeferred: false, previewCheck: { diagnostics: [] } });
+    // One that has all it needs is not made again.
+    draft().lendFaces([row]);
+    expect(given).toEqual([[], [row]]);
+    await draft().edit([span("91 mm")]);
+    expect(given.at(-1)).toEqual([row]);
   });
 });
 

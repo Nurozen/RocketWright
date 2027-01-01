@@ -14,6 +14,8 @@ export interface FaceSet {
   faces: readonly schema.ComponentFace[];
   /** In the rocket's axes, mm; null when there is none to pick on. */
   mesh: PartMeshFile | null;
+  /** Where the faces are as the preview core takes it: in SI, and in the component's own axes, unlike a face's `frame`. */
+  measured: readonly schema.LockedFace[];
 }
 
 export interface ComponentFaces {
@@ -46,7 +48,7 @@ export function projectComponentFaces(client: Pick<RpcLike, "call">, projectId: 
   const ask = async (component: string): Promise<FaceSet | null> => {
     const out = await client.call("component.faces", { projectId, component });
     const mesh = out.mesh == null ? null : await loadPartMesh(httpBase, projectId, out.mesh.key, deps);
-    return out.faces.length === 0 ? null : { faces: out.faces, mesh };
+    return out.faces.length === 0 ? null : { faces: out.faces, mesh, measured: out.measured ?? [] };
   };
   return {
     read(component, modelHash) {

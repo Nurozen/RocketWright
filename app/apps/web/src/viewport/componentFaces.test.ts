@@ -54,7 +54,7 @@ describe("the faces of a project's components", () => {
     const client = {
       call: (_m: string, { component }: { component: string }) => {
         asked.push(component);
-        return new Promise((ok, no) => answers.push(() => (component === "cord" ? no(new Error("it has no faces")) : ok({ component, faces: [face({})], note: "there is no mesh" }))));
+        return new Promise((ok, no) => answers.push(() => (component === "cord" ? no(new Error("it has no faces")) : ok({ component, faces: [face({})], measured: [{ component, face: "bore" }], note: "there is no mesh" }))));
       },
     };
     const faces = projectComponentFaces(client as never, "p", "", {} as never);
@@ -67,7 +67,7 @@ describe("the faces of a project's components", () => {
       await got[["a", "b", "cord", "c"].indexOf(order[i]!)];
       await new Promise((r) => setTimeout(r, 0));
     }
-    expect(await got[0]).toMatchObject({ faces: [{ name: "bore" }], mesh: null });
+    expect(await got[0]).toMatchObject({ faces: [{ name: "bore" }], mesh: null, measured: [{ component: "a", face: "bore" }] });
     expect(await got[2]).toBeNull();
     void faces.read("a", "h1");
     expect(asked).toHaveLength(4);
