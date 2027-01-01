@@ -983,7 +983,10 @@ fn asked<'a>(f: &Fields<'a>) -> Asked<'a> {
 }
 
 /// A feature of the kernel's document. Every switch is off that keeps an
-/// older file's behaviour.
+/// older file's behaviour. One of them, `guessed_side_names`, came after our first
+/// pin, so that off is not quite as before there. It adds further names to a side
+/// drawn as several lines that are a hair off straight, and we read only the first,
+/// which is the same with it on and off.
 fn feature(id: u64, name: &str, kind: FeatureKind) -> kdoc::Feature {
     kdoc::Feature {
         id,

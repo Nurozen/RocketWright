@@ -7,9 +7,13 @@ are closed.
 
 | Gap | What a user meets | Draft |
 | --- | --- | --- |
+| [An upright pocket refuses the blend beside it](#a-blend-over-an-upright-pocket-is-refused-or-opens-a-hole) | nothing: patched here | a comment on their #45055 |
 | [A pointed nose is not read](#a-pointed-nose-in-a-step-file-is-not-read) | nothing: patched here | a new issue |
 | [A second round that ends on the first](#a-round-that-would-end-on-another-round-is-refused) | a refusal with a smaller radius that works | a comment on their #20515 |
-| [A chamfer longer than the round beside it](#a-chamfer-longer-than-the-round-beside-it-has-unequal-sides) | a refusal with a smaller distance that works | a new issue, not yet tried with their program |
+| [A chamfer longer than the round beside it](#a-chamfer-longer-than-the-round-beside-it-has-unequal-sides) | a refusal with a smaller distance that works | none: upstream means it so, #45289 |
+| [Small upright edges after two rims](#small-upright-edges-rounded-after-two-different-rims-lose-too-much) | a wrong part, without a message | none: their #43664 |
+| [A second round at the end of a slope](#a-second-round-at-the-end-of-a-slope-takes-off-too-little) | a wrong part, without a message | none: their #45269 |
+| [Chamfers close together in one feature](#chamfers-close-together-in-one-feature-come-out-too-narrow) | a refusal with a smaller distance that works | none: their #37481 |
 | [Thickening leaves the surface](#thickening-leaves-the-surface-behind) | nothing | a new issue |
 | [A film too thin for the boolean](#what-two-solids-share-has-no-volume-when-it-is-thinner-than-1e-5-mm) | nothing: it is contact | a new issue, not yet tried with their program |
 | [A null read in an unoptimised program](#a-fillet-reads-through-a-null-pointer-when-the-link-is-not-optimised) | nothing: the worker is optimised | not ready, see there |
@@ -26,8 +30,41 @@ release on GitHub; no build is needed:
 Try a draft that way before it goes into this page, and not only through our
 worker: what looks like the kernel's fault may be ours (the last section has
 three). The pointed nose, the second round and the thickening were tried with the
-programs of v0.77.0 and v0.79.0 and behave the same in both. Upstream wants to
-know that.
+programs of v0.77.0, v0.78.0 and v0.79.0 and behave the same in all three. Upstream
+wants to know that.
+
+## A blend over an upright pocket is refused, or opens a hole
+
+*Here:* `third_party/solidcraft/patches/0004-upright-openings-together.patch` takes one
+condition out, so that it is as in v0.77.0. The tests
+`a_blend_stays_open_over_a_pocket_beside_it` and
+`a_blend_beside_a_pocket_keeps_a_covered_hole_closed` hold it: the first to volumes worked
+out by hand, the second to our own refusal of a blend that covers a boss. v0.79.0 as
+released still refuses the chamfer of 4 mm round a boss 3 mm from a pocket. Take the patch
+out when their #45055 and #40740 are closed and both tests pass without it.
+
+> **A comment for #45055: with the condition on leaning walls taken out of
+> `cliff_opening`, 460 random parts come out as in 0.77.0**
+>
+> The guess in the first comment is right. We built 0.78.0 with one change: in
+> `solidcore-blend/src/blend/fillet_executive/session/trim_at_creases.rs`,
+> `cliff_opening` no longer returns `None` where no wall leans.
+>
+> 460 random parts: a wall on a floor, two walls that meet, or a square boss, with
+> one or two pockets beside the foot, 77 of the parts with leaning ones, some with a
+> small hole in the wall, and a round or chamfer of 1 to 7 mm. Right means the volume
+> of the same part with the blend made before the pocket.
+>
+> | | right | refused | wrong |
+> | --- | ---: | ---: | ---: |
+> | 0.77.0 | 397 | 55 | 8 |
+> | 0.78.0 | 241 | 211 | 8 |
+> | 0.78.0 without the condition | 397 | 55 | 8 |
+>
+> They are the same parts in the first and the third row. The parts A and B of
+> #40740 are right again (18,017.7533 and 17,292.6292 mm³), and so is the corner of
+> #42115 with its slot in either wall. The funnels of #43921 keep their full round.
+> What it costs is #43900, which is refused as in 0.77.0.
 
 ## A pointed nose in a STEP file is not read
 
@@ -98,8 +135,8 @@ Upstream has it: case c of
 same two rounds build in the other order; here they do not, which is worth a
 comment and not an issue of its own.
 
-> **Case c, still so in 0.77.0 and 0.79.0, and with a wall where neither order
-> builds**
+> **Case c, still so in 0.77.0, 0.78.0 and 0.79.0, and with a wall where neither
+> order builds**
 >
 > *Reproduce.* A wall of 60 x 2 x 20 mm, one long top edge rounded with 1 mm, then
 > the other with 1.5 mm:
@@ -133,17 +170,20 @@ New in v0.79.0 in this shape. Before, both sides came out far too long.
 a chamfer that is off by more than a hundredth is refused, with the largest
 distance found that is right (test `a_chamfer_is_as_long_as_was_asked`).
 
-> **Chamfer: past a short arc the second side is longer than the distance**
->
-> *Reproduce.* Extrude by 10 mm the outline (0, 0), (40, 0), an arc of 2 mm radius
+No issue to file. Upstream means it: past a short arc it takes the arc as carried on,
+measures the distance there, and lets the flat of the chamfer run on to the next face
+(#45289, and its tests). The longer the chamfer beside the arc, the farther that is from
+what was asked, and a distance in a part is one that somebody will measure. To repeat it:
+
+> Extrude by 10 mm the outline (0, 0), (40, 0), an arc of 2 mm radius
 > about (38.5858, 1.4142) to (40.5858, 1.4142), (40.5858, 30), (0, 30). Chamfer the
 > upright edge at (40, 0), where the line meets the arc at 45°, with an equal
 > distance.
 >
-> *Expected.* The cut ends at the distance from the edge on both sides: for 4 mm at
-> (36, 0) and, along the arc and the flat after it, at (40.5858, 3.84). Or a refusal.
+> Asked for is an end at the distance from the edge on both sides: for 4 mm at
+> (36, 0) and, along the arc and the flat after it, at (40.5858, 3.84).
 >
-> *Actual.* The wall's side is right. The other ends at
+> The wall's side is right. The other ends at
 >
 > | Distance | Ends at, on x = 40.5858 | From the edge, along the faces |
 > | --- | --- | --- |
@@ -153,6 +193,54 @@ distance found that is right (test `a_chamfer_is_as_long_as_was_asked`).
 >
 > From 5 mm on it is refused, and the refusal names 4 mm as the distance that
 > builds.
+
+## Small upright edges rounded after two different rims lose too much
+
+*Here:* nothing. The part is wrong, and nobody is told. It was so in v0.77.0.
+
+Upstream has it as #43664, without a way round it, and v0.79.0 mends the half of it: upright
+rounds as large as the larger rim, or larger, come out right now. To repeat the rest: a
+block of 40 x 30 x 20 mm, its top edges rounded with 2 mm, then its bottom edges with
+4 mm, then its four upright edges with 2 mm. By hand that is 23,365.1718 mm³ and all
+three versions give 23,355.4357. With only one of the two rims, or with upright edges of
+1 or 1.5 mm where there is one rim, the volume is right to the last digit.
+
+## A second round at the end of a slope takes off too little
+
+*Here:* nothing. The part is wrong, and nobody is told. New in v0.79.0 for the sizes in the
+last four rows, which v0.78.0 refused.
+
+Upstream has it as #45269, with a script, and lists it among its known problems. A slope in
+the top of a block ends in a slanted face. The slope's edges are rounded first, then the
+slanted face's edges on the top and on the back wall.
+
+| Slope | First round | Second round | Taken off, by upstream's reckoning, mm³ | v0.78.0 | v0.79.0 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8° | 1 mm | 1 mm | 3.9723 | 3.7021 | 3.7021 |
+| 15° | 0.5 mm | 0.55 mm | 0.9176 | refused | 0.9015 |
+| 18° | 0.5 mm | 0.58 mm | 0.9580 | refused | 0.9453 |
+| 20° | 0.5 mm | 0.6 mm | 0.9954 | refused | 0.9847 |
+| 21° | 0.5 mm | 0.62 mm | 1.0513 | refused | 1.0427 |
+
+They are single sizes: with 0.05 mm more the second round is right, says upstream.
+
+## Chamfers close together in one feature come out too narrow
+
+*Here:* `blend.rs`, `cuts_as_asked` measures each chamfer and refuses these. It is stricter
+than it need be at a pin on a round bar: one foot alone is refused as well from some
+0.5 mm on, where the kernel ends 0.589 mm from the edge for 0.6 asked. That is ours to lift.
+
+Upstream has it as #37481 and #45217, and it was so in v0.78.0. To repeat it: a round bar
+of 20 mm, 40 mm long, with two pins of 4 mm standing on it 6 mm apart from middle to
+middle, and a chamfer at the foot of both.
+
+| Chamfer | One feature for each foot, mm³ | One feature for both |
+| --- | ---: | ---: |
+| 0.3 mm | 12,831.9206 | 12,831.9206 |
+| 0.6 mm | 12,835.7163 | 12,834.0780 |
+| 1 mm | 12,845.4372 | 12,840.2100 |
+
+The table is the kernel's own. When it is mended, both columns are the same.
 
 ## Thickening leaves the surface behind
 
@@ -255,13 +343,12 @@ Two limits of ours that look like the kernel's and are not. v0.79.0 does both in
 its own program; each is ours to lift. How long a thread may be was the third, and
 is now mostly the kernel's.
 
-- **A modelled thread has 60 turns at most** (`MAX_THREAD_TURNS`), for a rebuild
-  has 30 s. An edit that makes M6 over 30 mm takes 5 s at a load of 6, over 60 mm
-  13 s (22 s at a load of 20) and over 100 mm 35 s: about nine tenths of it the
-  kernel's, half the sweep and half the cut. The kernel's own program does 30 mm in 1.6 s and looks at
-  less of it. Ours was the mesher, which went through every point of a face for
-  each point on the face's edges; it now looks the nearest up
-  (`cad/crates/rw-cad/src/facet/near.rs`).
+- **A modelled thread has 60 turns at most** (`MAX_THREAD_TURNS`), for a rebuild has 30 s.
+  An edit that makes M6 over 30 mm takes 5 s at a load of 6, over 60 mm 13 s (22 s at a
+  load of 20) and over 100 mm 35 s: about nine tenths of it the kernel's, half the sweep
+  and half the cut. The kernel's own program does 30 mm in 1.6 s and looks at less of it.
+  Ours was the mesher, which went through every point of a face for each point on the
+  face's edges; it now looks the nearest up (`cad/crates/rw-cad/src/facet/near.rs`).
 - **A helix that runs into its own next turn is refused**, and need not be. The
   kernel gives the union of the turns: a wire of 2 mm on a 20 mm coil with a pitch
   of 1.9 mm, three turns, is 586.9177 mm³, which is the union by hand, and a

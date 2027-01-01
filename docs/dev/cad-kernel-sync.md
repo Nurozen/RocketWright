@@ -39,6 +39,8 @@ At the old pin, with nothing else changed:
    and names that may move, what will not compile, what a patch or a ported file
    has to follow. What happens beside the list is what you did not understand.
    Besides `pending/`, read:
+   - first what the release notes say got worse, under "refused in some cases, where
+     <old> worked" and among the known problems. No line of the gate looks for it;
    - the release notes, which are on the release's page and not in the
      repository (`gh release view <new tag> --repo tangency-labs/solidcraft`).
      `pending/` has results that changed, not refusals that were lifted, and a test
@@ -69,12 +71,15 @@ it is short, `target/debug` may go before the whole gate, which makes it again.
    one. In this order: the evidence has a copy of the locks. `make bar-cad-check`
    says whether the two fit. The test suites read both, so `workspace` fails
    without them.
-4. The fixtures are five parts, and that none of them changed does not say that no
-   part does. For each result the notes call wrong before, of a feature we have,
-   make a small part with the old programs, copy the project without its `.rw/`,
-   and run `rw part build` there with the new ones: it says `differs`, with the
-   numbers. Hold the new number against the size that was asked for and not only
-   against the old one. What is still wrong goes into
+4. The fixtures are five parts, and that none of them changed does not say that no part
+   does. The move to v0.78.0 passed this gate whole and refused a third of the blends
+   beside a pocket that v0.77.0 built right (now
+   `patches/0004-upright-openings-together.patch`). Some hundred parts at random with the
+   old programs and the new find such a loss, and no line here does. For each result the
+   notes call wrong before, of a feature we have, make a small part with the old programs,
+   copy the project without its `.rw/`, and run `rw part build` there with the new ones:
+   it says `differs`, with the numbers. Hold the new number against the size that was
+   asked for and not only against the old one. What is still wrong goes into
    [cad-upstream-gaps.md](cad-upstream-gaps.md), and all of it into the report.
 5. `make cad-sync-gate`, whole. It still holds the product against the old
    version's evidence, its locks included, so step 3 hides nothing.
