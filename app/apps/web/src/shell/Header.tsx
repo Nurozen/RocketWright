@@ -29,6 +29,8 @@ export interface HeaderProps {
   projectMenu?: ProjectMenuModel | undefined;
   /** Undo/redo targets (history steps); absent hides the controls. */
   undo?: { undo: ShellHistoryStep | null; redo: ShellHistoryStep | null };
+  /** With a sketch open both move through what was drawn in it: whether there is any of that, each way. */
+  sketchUndo?: { undo: boolean; redo: boolean } | undefined;
   /** A restore is in flight (both disabled). */
   undoBusy?: boolean;
   onUndo?: () => void;
@@ -51,6 +53,9 @@ export function undoTitle(kind: "undo" | "redo", target: ShellHistoryStep | null
   const where = `Step ${stepLabel(target.number)} · ${target.name}`;
   return `${kind === "undo" ? "Undo: back to" : "Redo: forward to"} ${where} (${shortcut(kind, mac)})`;
 }
+
+/** The same while a sketch is open. */
+const sketchUndoTitle = (kind: "undo" | "redo", any: boolean, mac: boolean): string => (any ? `${kind === "undo" ? "Undo" : "Redo"} the last change to the sketch (${shortcut(kind, mac)})` : `Nothing to ${kind} in the sketch`);
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
@@ -101,6 +106,7 @@ export function Header({
   onSwitchProject,
   projectMenu,
   undo,
+  sketchUndo,
   undoBusy = false,
   onUndo,
   onRedo,
@@ -169,12 +175,12 @@ export function Header({
         ))}
       </nav>
       <div className="rw-header__end">
-        {undo !== undefined && (
+        {(undo !== undefined || sketchUndo !== undefined) && (
           <>
             <div className="rw-undo" role="group" aria-label="Undo and redo" data-testid="header.undo-redo">
               {(["undo", "redo"] as const).map((k) => {
-                const target = undo[k];
-                const title = undoTitle(k, target, IS_MAC);
+                const target = sketchUndo === undefined ? (undo?.[k] ?? null) : null;
+                const title = sketchUndo === undefined ? undoTitle(k, target, IS_MAC) : sketchUndoTitle(k, sketchUndo[k], IS_MAC);
                 return (
                   <button
                     key={k}
@@ -185,7 +191,7 @@ export function Header({
                     aria-label={title}
                     title={title}
                     aria-keyshortcuts={k === "undo" ? "Meta+Z Control+Z" : "Shift+Meta+Z Control+Y"}
-                    disabled={target === null || undoBusy}
+                    disabled={sketchUndo === undefined ? target === null || undoBusy : !sketchUndo[k]}
                     onClick={k === "undo" ? onUndo : onRedo}
                   >
                     <Icon name={k} size={20} />

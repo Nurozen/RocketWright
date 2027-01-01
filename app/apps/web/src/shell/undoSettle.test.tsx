@@ -210,6 +210,24 @@ describe("Cmd-Z in the shell", () => {
     await vi.waitFor(() => expect(restores).toEqual(["step:1"]));
   });
 
+  it("is the open sketch's: its buttons are on by what was drawn and not by the history", async () => {
+    const { s, restores } = setup();
+    const button = (k: string) => document.querySelector<HTMLButtonElement>(`[data-testid="header.${k}"]`)!;
+    const fields = { on: { plane: "xy" }, entities: [], constraints: [], dimensions: [], shapes: [] };
+    const sketch = (over: object) => act(() => s.setState((x) => ({ ...x, ui: { ...x.ui, page: "parts" }, parts: { ...x.parts, sketch: { part: "plate", feature: null, fields, past: [], future: [], stale: false, working: false, saving: false, ...over } as never } })));
+    sketch({});
+    // The history has a step to go back to, and the sketch has none.
+    expect([button("undo").disabled, button("redo").disabled]).toEqual([true, true]);
+    sketch({ past: [fields], future: [fields] });
+    expect([button("undo").disabled, button("redo").disabled]).toEqual([false, false]);
+    expect(button("undo").title).toContain("the last change to the sketch");
+    sketch({ past: [fields], saving: true });
+    expect(button("undo").disabled).toBe(true);
+    act(() => s.setState((x) => ({ ...x, parts: { ...x.parts, sketch: null } })));
+    expect(button("undo").title).toContain("Step 01");
+    expect(restores).toEqual([]);
+  });
+
   it("does nothing behind an open dialog", async () => {
     const { restores } = setup();
     const box = document.createElement("div");

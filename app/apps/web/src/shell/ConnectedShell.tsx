@@ -41,6 +41,7 @@ import type { CommandHandlers } from "./commands.ts";
 import { shellModelFrom } from "./connect.ts";
 import { TagVersionDialog } from "./TagVersionDialog.tsx";
 import { isTopTab, PAGE_TABS, pageOf, type DesignTab, type TopTab, type ProjectMenuModel, type ShellHistoryStep, type ShellNavRow, type ShellProject } from "./model.ts";
+import { isShut } from "../pages/parts/sketch/model.ts";
 import { settleForHistory, undoKey, type HistoryMove } from "./undo.ts";
 import { UnsavedPrompt } from "./useProjectActions.tsx";
 import { ViewportToolbar, type ViewChip } from "./ViewportToolbar.tsx";
@@ -339,6 +340,8 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
     onOpenSettings: onOpenSettings ?? (() => openProviders(store)),
     ...(onOpenHelp !== undefined ? { onOpenHelp } : {}),
   };
+  const { sketch } = s.parts;
+  const sketchUndo = !sketching(s) || sketch === null ? undefined : { undo: sketch.past.length > 0 && !isShut(sketch), redo: sketch.future.length > 0 && !isShut(sketch) };
   const goToTab = (t: TopTab) => run(navigatePage(store, pageOf(t, t === "design" ? lastDesign : null)));
 
   // Undo/redo shortcuts (text fields keep their own undo).
@@ -457,6 +460,7 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
       agentExtras={agentExtras}
       agentCover={cover}
       undoLocked={cover !== undefined}
+      sketchUndo={sketchUndo}
       compareOpen={compareOpen}
       reverting={reverting}
       tagLabel={model.currentStepId !== null ? `Tag ${versionLabel(model.currentStepId, snap)}…` : null}
