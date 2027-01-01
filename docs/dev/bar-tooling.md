@@ -88,11 +88,12 @@ Six surfaces cover custom parts: `s-parts-studio`, `s-parts-sketch`, `s-parts-fi
 
 ## Rebuild and agent drives
 
-Two Electron specs hold the product to its no-agent and agent-start paths, and both run under `make e2e`.
+Three Electron specs hold the product to its no-agent and agent-start paths, and all run under `make e2e`.
 
 - `app/e2e/rebuild-case1.spec.ts` launches with no `--project` on a clean profile and rebuilds case 1 through visible human controls. `case1-stages.ts` is the drive and `case1-script.ts` the words it looks for, parsed from `fixtures/case1/*.toml` at test time so a new field cannot be skipped. Controls are found only by visible label and role through visible navigation: `__tests__/case1-scan.test.ts` allowlists the calls the drive may make, so test ids and model paths fail the scan. Every stage is required, in order. `target/bar/e2e/b1/progress.json` counts each row as reached, not found, wrong unit or pending, and names the part and label of any row that failed; when one fails, fix the control, not the script.
 - After the final quit the spec parses the persisted `sims/*.rw.toml` and `configs/*.rw.toml` for explicit values, and scores the flight from the record the app itself made (`rw run summary`), which must be the only run, attributed to the app and flown on the final model. No simulation runs after quit, so a dead Run button cannot pass.
 - `app/e2e/agent-project.spec.ts` drives `rw_project_new` with Lecturn's scripted provider in Supervised and Full access, holding the stubbed native dialog open while it reads what the app has done so far: nothing created and no new thread before the accept, and on Cancel nothing changes.
+- `app/e2e/parts-by-hand-electron.spec.ts` makes custom parts with no agent and needs a real CAD worker (`RW_CAD_WORKER`; skipped without). `parts-by-hand.ts` is the drive: it builds the electronics sled of `tests/bar/cad/lit-rocket/brief.md` from an empty part, exports it from Fabricate at two lengths, and moves the carrier's wire holes by their one size. It clicks and types in visible controls, clicks nothing that something lies over, holds every sketch to no degrees of freedom left, and gives each step two tries. When a step fails, fix the control, not the script. `RW_BY_HAND_OUT=<folder>` keeps a picture of each stage, `*-tries.json` and the exported files, for `tests/bar/cad/judge.sh --gold sled --step <folder>/sled-150.step --stl <folder>/sled-150.stl` (`sled-L170`, `carrier-wirehole-20` for the other two). The spec compares the meshes with the gold parts' size and volume itself.
 
 ## Parity scoreboard (B2)
 
