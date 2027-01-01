@@ -1,5 +1,6 @@
 /** Derived views over the store (pure; safe for `useAppState`). */
 import type { CheckReport } from "@rw/contracts";
+import { unsavedParts } from "./slices/partFeatures.ts";
 import { selectedComponentIds } from "./slices/selection.ts";
 import type { DeepReadonly } from "./deepReadonly.ts";
 import { statusOf, type StatusView } from "./status.ts";
@@ -23,9 +24,9 @@ export function hasNoParts(s: AppState): boolean {
   return s.project.snapshot?.evaluated?.components.length === 0;
 }
 
-/** Header save state: Modified while a draft is pending, else Saved. */
+/** Header save state: Modified while a draft is pending or a custom part has a feature or a sketch that is only open, else Saved. */
 export function saveStatus(s: AppState): StatusView {
-  return statusOf({ kind: "draft", ops: s.draft.ops });
+  return statusOf({ kind: "draft", ops: s.draft.ops, open: unsavedParts(s.parts, s.ui.units).length });
 }
 
 /**

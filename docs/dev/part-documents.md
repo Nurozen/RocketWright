@@ -537,6 +537,21 @@ one step of the history.
 - **Reading** compares `PartEntry.revision` and the state of `part.list` with the
   document on screen and asks `part.get` only where they differ, so a step of the
   history elsewhere, or a wait for a worker, costs the list alone (`isAsRead`).
+  A mesh file that could not be had is asked for again with each reading, as one
+  that is made again has the key it had.
+- **Writing** goes one edit after another (`inTurn` in `slices/parts.ts`), each
+  with `if_revision` of the part as it is on screen (`send`). Of a part that
+  somebody changed meanwhile nothing is written: the page reads it again, and a
+  dialog or a sketch is then out of date with its values kept. Only when the end
+  of a build changed the revision is it sent once more. Undo waits for every
+  edit on its way, a page change only for a parameter's. What a dialog held when
+  it was accepted is what is written: until the answer it is neither changed nor
+  closed (`FeatureDialog.saving`), and it can be left for another part.
+- **Unsaved work** (`unsavedParts`) is a dialog with something given in it or a
+  sketch with something drawn, on screen or left on another part. The header,
+  closing, switching and quitting go by it, and name it. It is never written for
+  the person, and a page change inside the project keeps it. Fabricate and Quick
+  export say that a file is without it.
 - **A part of another CAD kernel** (`upgrade`): what is another in this version
   stands over the part, with "Use the new numbers" (`accept_rebuilt`) where
   `part.get` has `rebuilt`. One that agrees is told of in Measure only.

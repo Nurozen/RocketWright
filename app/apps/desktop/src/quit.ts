@@ -49,7 +49,7 @@ export const QUIT_PROMPT = {
   type: "warning",
   title: "RocketWright",
   message: "Save your edit before quitting?",
-  detail: "A field you were editing has not been saved to the project. If you quit without saving, that edit is lost.",
+  detail: "Something you were editing has not been saved to the project. If you quit without saving, that edit is lost.",
   buttons: ["Keep editing", "Save and quit", "Quit without saving"],
   defaultId: QUIT_KEEP_BUTTON,
   cancelId: QUIT_KEEP_BUTTON,

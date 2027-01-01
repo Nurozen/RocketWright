@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { changedSince, fakePart, needsSlab, type FakePart } from "../../pages/parts/fakePart.ts";
 import { entry, fakeSession, helpOf, partsStore } from "../../pages/parts/fixtures.ts";
 import { Draft } from "../../pages/parts/sketch/model.ts";
-import { resetDirtyFields, settleWrites, writesPending } from "../dirtyFields.ts";
+import { flushAll, flushProject, hasUnsavedOnPage, hasUnsavedWork, resetDirtyFields, settleWrites, writesPending } from "../dirtyFields.ts";
+import { saveStatus } from "../selectors.ts";
 
 const wait = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 afterEach(resetDirtyFields);
@@ -249,5 +250,49 @@ describe("a dialog that comes back to a rolled back part", () => {
     parts().show("plate");
     await wait(20);
     expect(parts()).toMatchObject({ bar: "f1", dialog: { stale: true } });
+  });
+});
+
+describe("a feature or a sketch that is open", () => {
+  const line = async ({ parts }: World) => {
+    parts().newSketch({ plane: "xy" });
+    const d = new Draft(parts().sketch!.fields!);
+    d.line(d.point([0, 0]), d.point([5, 0]));
+    await parts().draw(d.fields);
+  };
+
+  it.each<[string, (w: World) => Promise<void>, string]>([
+    ["a dialog", begin, "Fillet 1"],
+    ["a sketch", line, "Sketch 1"],
+  ])("is unsaved work of the project, and not of the page, open or left open: %s", async (_, start, name) => {
+    const all = await open();
+    const { store, parts, writes } = all;
+    expect(hasUnsavedWork(store.getState())).toBe(false);
+    expect(saveStatus(store.getState())).toMatchObject({ label: "Saved" });
+    await start(all);
+    for (const at of ["plate", "sled"]) {
+      parts().show(at);
+      await wait(20);
+      expect(hasUnsavedWork(store.getState())).toBe(true);
+      expect(hasUnsavedOnPage(store.getState())).toBe(false);
+      // The header's word for it.
+      expect(saveStatus(store.getState())).toMatchObject({ label: expect.stringMatching(/Modified/) });
+      expect(await flushAll(store)).toEqual([`${name} on Plate is not saved. Accept or cancel it on the Parts page.`]);
+      // What is only typed can be written for the person; this cannot.
+      expect(await flushProject(store)).toEqual([]);
+    }
+    expect(writes()).toEqual([]);
+    parts().show("plate");
+    await wait(20);
+    parts().closeDialog();
+    parts().cancelSketch();
+    expect(hasUnsavedWork(store.getState())).toBe(false);
+  });
+
+  it("is no unsaved work before anything was given", async () => {
+    const { store, parts } = await open();
+    await parts().editFeature("f4");
+    expect(hasUnsavedWork(store.getState())).toBe(false);
+    expect(await flushAll(store)).toEqual([]);
   });
 });

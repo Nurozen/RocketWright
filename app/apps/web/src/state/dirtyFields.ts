@@ -10,7 +10,9 @@
  * component, and only one project surface is mounted at a time.
  */
 import { useEffect, useRef } from "react";
+import { unsavedParts } from "./slices/partFeatures.ts";
 import type { AppStore } from "./store.ts";
+import type { AppState } from "./types.ts";
 
 export interface DirtyField {
   /** Holds typed text the model does not have. */
@@ -113,21 +115,21 @@ export function anyDirtyField(): boolean {
   return [...fields].some((f) => f.dirty());
 }
 
-/** Commits every dirty field and waits for every write. Returns what could not be saved; empty means all of it was. */
-export async function flushDirtyFields(): Promise<string[]> {
+/** Commits every dirty field and waits for the writes. Returns what could not be saved; empty means all of it was. */
+export async function flushDirtyFields(of: WriteScope = "project"): Promise<string[]> {
   const problems: string[] = [];
   for (const field of [...fields]) {
     if (!field.dirty()) continue;
     const problem = field.commit();
     if (problem !== null) problems.push(problem);
   }
-  problems.push(...(await settleWrites()));
+  problems.push(...(await settleWrites(of)));
   return problems;
 }
 
-/** Saves everything this project holds that is not yet in the model, draft included. */
-export async function flushProject(store: Pick<AppStore, "getState">): Promise<string[]> {
-  const problems = await flushDirtyFields();
+/** Saves what is typed and not yet in the model, draft included; for `page`, what leaving the page would lose. */
+export async function flushProject(store: Pick<AppStore, "getState">, of: WriteScope = "project"): Promise<string[]> {
+  const problems = await flushDirtyFields(of);
   const { draft } = store.getState();
   if (draft.ops.length === 0) return problems;
   if (draft.stale) return [...problems, "The model changed under your unsaved edit."];
@@ -139,6 +141,18 @@ export async function flushProject(store: Pick<AppStore, "getState">): Promise<s
   return problems;
 }
 
+/**
+ * The same before the project itself is left. A feature or a sketch that is
+ * open on a custom part, or was left open on one, is only in this window, and
+ * only the person can say that it is done: it is named, never written.
+ */
+export async function flushAll(store: Pick<AppStore, "getState">): Promise<string[]> {
+  const problems = await flushProject(store);
+  const { parts, ui } = store.getState();
+  const nameOf = (id: string): string => parts.list?.find((p) => p.id === id)?.name ?? id;
+  return [...problems, ...unsavedParts(parts, ui.units).map(({ part, name }) => `${name} on ${nameOf(part)} is not saved. Accept or cancel it on the Parts page.`)];
+}
+
 /** Each field forgets its typed text: the person chose not to save it. */
 export function discardDirtyFields(): void {
   for (const field of [...fields]) field.discard?.();
@@ -147,10 +161,16 @@ export function discardDirtyFields(): void {
 /**
  * Typed text, an open draft, or a write still on its way, which a page change
  * would lose: a field reads clean from the moment its blur sends the save, and
- * a failure that comes back after the page is gone has nobody to tell.
+ * a failure that comes back after the page is gone has nobody to tell. What is
+ * open on a custom part is there again when its page is.
  */
-export function hasUnsavedWork(state: { draft: { ops: readonly unknown[] } }): boolean {
-  return state.draft.ops.length > 0 || anyDirtyField() || writesPending();
+export function hasUnsavedOnPage(state: { draft: { ops: readonly unknown[] } }): boolean {
+  return state.draft.ops.length > 0 || anyDirtyField() || writesPending("page");
+}
+
+/** What quitting, or closing the project or changing to another, would lose. */
+export function hasUnsavedWork(state: Pick<AppState, "draft" | "parts" | "ui">): boolean {
+  return hasUnsavedOnPage(state) || writesPending() || unsavedParts(state.parts, state.ui.units).length > 0;
 }
 
 /** Test seam: forgets everything registered. */

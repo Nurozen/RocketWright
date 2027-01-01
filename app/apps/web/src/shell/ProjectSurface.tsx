@@ -35,7 +35,7 @@ import { RunSnapshots } from "../pages/results/RunSnapshots.tsx";
 import { RunsRail } from "../pages/results/RunsRail.tsx";
 import type { RunDataSource } from "../pages/results/source.ts";
 import { ThumbnailBaker } from "../render/ThumbnailBaker.tsx";
-import { flushProject, hasUnsavedWork, onDirtyFieldsChanged, watchDirty } from "../state/dirtyFields.ts";
+import { flushAll, flushProject, hasUnsavedWork, onDirtyFieldsChanged, watchDirty } from "../state/dirtyFields.ts";
 import { exportChoices } from "../state/selectors.ts";
 import type { RpcLike } from "../state/rpc.ts";
 import { createAppStore, useAppState } from "../state/store.ts";
@@ -129,7 +129,7 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
   useEffect(() => {
     if (surfaceRef === undefined) return;
     const handle: SurfaceHandle = {
-      flush: () => flushProject(store),
+      flush: (leaving = true) => (leaving ? flushAll(store) : flushProject(store)),
       hasUnsavedWork: () => hasUnsavedWork(store.getState()),
       exportChoices: () => exportChoices(store.getState()),
       disconnect: () => store.getState().project.disconnect(),

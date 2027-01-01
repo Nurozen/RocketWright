@@ -3,7 +3,7 @@ import type { DesktopPrefs, PageId, ViewId } from "@rw/contracts";
 import { NIGHT_BRIGHTNESS } from "../../viewport/look.ts";
 import { VIEW_IDS } from "../../viewport/views.ts";
 import { displayLengthOps, MANIFEST } from "../displayUnits.ts";
-import { discardDirtyFields, flushProject, hasUnsavedWork } from "../dirtyFields.ts";
+import { discardDirtyFields, flushProject, hasUnsavedOnPage } from "../dirtyFields.ts";
 import { createMutate } from "../mutate.ts";
 import type { SliceCtx, UiSlice } from "../types.ts";
 
@@ -34,7 +34,7 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
   let answer: ((leave: boolean) => void) | null = null;
 
   const mayLeavePage = async (): Promise<boolean> => {
-    const problems = await flushProject({ getState: ctx.get });
+    const problems = await flushProject({ getState: ctx.get }, "page");
     if (problems.length === 0) return true;
     const dropped = await new Promise<boolean>((resolve) => {
       answer = resolve;
@@ -60,7 +60,7 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
       leave.go = go;
       return leave.done;
     }
-    if (!hasUnsavedWork(ctx.get())) {
+    if (!hasUnsavedOnPage(ctx.get())) {
       go();
       return Promise.resolve();
     }
