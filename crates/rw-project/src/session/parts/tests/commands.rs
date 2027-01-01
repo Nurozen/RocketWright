@@ -966,6 +966,12 @@ fn a_part_is_previewed_as_it_would_be_written() {
         };
         let p = s.part_preview_within(&i, EXPORT_PREVIEW_MAX_BYTES).unwrap();
         assert!(p.svg.is_none() && !p.coarsened);
+        let whole = ExportFileIn {
+            assembly: true,
+            ..i.clone()
+        };
+        let e = (s.part_preview_within(&whole, EXPORT_PREVIEW_MAX_BYTES)).unwrap_err();
+        assert!(e.message.contains("`assembly` has no preview"), "{e:?}");
         let dry = export(&mut s, i.clone()).unwrap();
         let listed: Vec<_> = (p.solids.iter())
             .map(|s| (s.name.clone(), s.min_mm, s.max_mm))

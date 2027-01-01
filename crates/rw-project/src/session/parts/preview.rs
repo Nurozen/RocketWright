@@ -11,7 +11,7 @@ use crate::cad::CadRole;
 use crate::export_parts;
 use crate::export_preview::{
     ENVELOPE_BYTES, EXPORT_PREVIEW_MAX_BYTES, ExportPreview, coarser, preview_drawing,
-    preview_solid,
+    preview_solid, refuse_assembly,
 };
 
 /// The preview of the custom part `i.part`. The session's lock is free while
@@ -43,6 +43,7 @@ impl Session {
         i: &ExportFileIn,
         max_bytes: usize,
     ) -> Result<ExportPreview, ApiError> {
+        refuse_assembly(i)?;
         self.catch_up();
         let id = i.part.as_deref().unwrap_or_default();
         let mut chord = gate(i)?;
