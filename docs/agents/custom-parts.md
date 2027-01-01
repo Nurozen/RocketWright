@@ -92,6 +92,13 @@ the topic `sketch_tool` has what each takes.
 - `sketches` also has `freedom`, how many numbers can still change. 0 is a sketch
   that is held all over. `notes` says what a tool could not keep, such as a
   dimension of a piece it took away.
+- A place `[x, y]` is in the sketch's own axes. `frame` of the sketch in part_get
+  (without `outline`) says where those are on the part: `origin_mm`, `x`, `y` and
+  `normal`, which is the way an extrusion of it goes. Read it before you draw on
+  a face, on `xz`, or in a sketch that is flipped or turned.
+- Two lines drawn along each other can be made `perpendicular`: one is turned.
+  An error about constraints names those that cannot be met. What one of them
+  stands against may be another, so look at all that is on the same lines.
 - To round or cut off a corner of the solid use the features fillet and chamfer.
   Those of the sketch are for a corner of the outline that later features are
   measured from.

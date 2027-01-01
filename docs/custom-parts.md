@@ -119,8 +119,8 @@ around a point, and rounded or cut off at a corner.
 Where you draw a point is only where it starts. Constraints and dimensions are
 what holds when something changes. The **degrees of freedom** count what can
 still move: at 0 the sketch is held all over, and that is the aim. A constraint
-or dimension too many is refused, and the message names the ones that
-contradict each other.
+or dimension too many is refused, and the message names the ones that cannot be
+met.
 
 The agent draws a sketch when you ask for one, and says how many degrees of
 freedom are left. Everything here is also an op of `rw part edit`.

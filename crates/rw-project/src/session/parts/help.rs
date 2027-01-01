@@ -319,7 +319,8 @@ fn more(name: &str) -> (Vec<String>, Vec<String>, Value) {
             vec![
                 "Each is {\"type\", \"of\"}. `of` lists ids of entities, or origin (a point), x_axis and y_axis (lines), in the order shown.".to_owned(),
                 "pierce also has \"curve\": {\"sketch_curve\": \"<sketch>/<curve>\"}, or an edge or axis.".to_owned(),
-                "One too many is an error that names those in conflict.".to_owned(),
+                "One too many is an error that names those that cannot be met; each may stand against others it does not name.".to_owned(),
+                "Lines need not be drawn nearly square for perpendicular: of two along each other one is turned.".to_owned(),
             ],
             json!({"op": "edit_sketch", "feature": "Sketch", "constraints": [
                 {"type": "midpoint", "of": ["origin", "l5"]}, {"type": "equal", "of": ["l6", "l8"]},

@@ -187,8 +187,8 @@ fn when(name: &str) -> &'static str {
         }
         "part_get" => {
             "Read one custom part: its parameters with the values they come to, its features in order \
-             with how each came out (and for one that failed, why and what would mend it), its bodies \
-             with volume and box, and its revision. Read it before editing it and pass revision to the \
+             with how each came out (for one that failed, why and what would mend it; for a sketch, \
+             frame has where its axes are on the part), its bodies with volume and box, and its revision. Read it before editing it and pass revision to the \
              part_edit tool as if_revision. feature limits it to one feature. outline: true is the short form: \
              instead of all that each feature holds, values lists the sizes that can be changed, by \
              the names the part_edit tool takes. Lengths are mm, angles degrees."
