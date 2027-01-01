@@ -5,7 +5,8 @@ Custom parts are built by a kernel that is pinned to one release
 about a checkout: is the product whole at the kernel it is pinned to? This page
 is for whoever moves the pin, a person or an agent. How to move it, file by
 file, is in [`third_party/solidcraft/README.md`](../../third_party/solidcraft/README.md),
-and what one move came to is in [cad-kernel-bump-v0.78.0.md](cad-kernel-bump-v0.78.0.md).
+and what two moves came to is in [cad-kernel-bump-v0.78.0.md](cad-kernel-bump-v0.78.0.md)
+and [cad-kernel-bump-v0.79.0.md](cad-kernel-bump-v0.79.0.md).
 
 ## Before the pin moves
 
@@ -26,15 +27,19 @@ At the old pin, with nothing else changed:
    those and writes `third_party/solidcraft/upstream/<old>..<new>/`: the
    reasons (`pending/`), the commits that touched what we use (`commits.txt`),
    and the difference (`files.txt`, `diff.patch`). `upstream/git` is the
-   repository, for `git --git-dir=... log -p` on one of them. The first run
+   repository, for `git --git-dir=... log -p` on one of them; it has the
+   commits between the two tags and no others. The first run
    takes minutes and 200 MB. It is upstream's work and stays out of our
    repository; git ignores the folder.
 4. Read, and write down what you expect, before anything is built: the numbers
    and names that may move, what will not compile, what a patch or a ported file
    has to follow. What happens beside the list is what you did not understand.
    Besides `pending/`, read:
-   - the release notes (`README.md` at the new tag). `pending/` has results that
-     changed, not refusals that were lifted, and a test of ours may hold on to one;
+   - the release notes, which are on the release's page and not in the
+     repository (`gh release view <new tag> --repo tangency-labs/solidcraft`).
+     `pending/` has results that changed, not refusals that were lifted, and a test
+     of ours may hold on to one. The list "could give a wrong part" is for step 4
+     of the new pin;
    - the diff of `crates/doc/src/document.rs`: every new field of a struct that
      `rw-cad` writes out has to be set there. Give it the value that means "as
      before", and the first build, which takes half an hour, compiles;
@@ -45,7 +50,9 @@ At the old pin, with nothing else changed:
 
 ## At the new pin
 
-Look at the free disk first: `cad/target` and `target/` grow to 7 GB each.
+Look at the free disk first: `cad/target` grows to 7 GB and `target/` to 11. When
+it is short, `target/debug` may go before the whole gate, which makes it again.
+`cad/target` takes hours from nothing.
 
 1. `make cad-sync-gate ONLY=programs,rust,licence,size,agreement,upgrade,rebuild,gold`.
    These take minutes once the worker is built and say whether the kernel still
@@ -58,9 +65,16 @@ Look at the free disk first: `cad/target` and `target/` grow to 7 GB each.
    one. In this order: the evidence has a copy of the locks. `make bar-cad-check`
    says whether the two fit. The test suites read both, so `workspace` fails
    without them.
-4. `make cad-sync-gate`, whole. It still holds the product against the old
+4. The fixtures are five parts, and that none of them changed does not say that no
+   part does. For each result the notes call wrong before, of a feature we have,
+   make a small part with the old programs, copy the project without its `.rw/`,
+   and run `rw part build` there with the new ones: it says `differs`, with the
+   numbers. Hold the new number against the size that was asked for and not only
+   against the old one. What is still wrong goes into
+   [cad-upstream-gaps.md](cad-upstream-gaps.md), and all of it into the report.
+5. `make cad-sync-gate`, whole. It still holds the product against the old
    version's evidence, its locks included, so step 3 hides nothing.
-5. Commit, and write down what moved: the list from before against what happened,
+6. Commit, and write down what moved: the list from before against what happened,
    and what the `upgrade` line says of each part. Then bring
    [cad-upstream-gaps.md](cad-upstream-gaps.md) and the numbers in
    [cad-foundation.md](cad-foundation.md) up to the new pin.

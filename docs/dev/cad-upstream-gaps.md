@@ -1,6 +1,6 @@
 # Where the CAD kernel falls short
 
-Each entry says what is missing or wrong in SolidCraft v0.78.0, how RocketWright
+Each entry says what is missing or wrong in SolidCraft v0.79.0, how RocketWright
 gets by, and an issue for upstream, drafted. None of them is filed: that is the
 owner's to do. Look at each again when the pin moves, and take out the ones that
 are closed. The drafts name the features as SolidCraft's document does.
@@ -9,6 +9,7 @@ are closed. The drafts name the features as SolidCraft's document does.
 | --- | --- |
 | [A pointed nose is not read](#a-pointed-nose-in-a-step-file-is-not-read) | nothing: patched here |
 | [A second round that ends on the first](#a-round-that-would-end-on-another-round-is-refused) | a refusal with a smaller radius that works |
+| [A chamfer longer than the round beside it](#a-chamfer-longer-than-the-round-beside-it-has-unequal-sides) | a chamfer that is too long on one side |
 | [A long modelled thread](#a-long-modelled-thread-takes-too-long) | at most 30 turns, or a cosmetic thread |
 | [A coil that runs into itself](#a-coil-that-runs-into-itself-is-made) | a refusal before the kernel is asked |
 | [Thickening leaves the surface](#thickening-leaves-the-surface-behind) | nothing |
@@ -71,6 +72,34 @@ says how much of the face the first round leaves.
 > where the new face passes the first fillet and ends on the wall behind it, it
 > builds and the volume is right (2,127.2687 mm³ at 5.1 mm, 1,857.0244 at 8.2,
 > both equal to the section worked out by hand).
+
+## A chamfer longer than the round beside it has unequal sides
+
+New in v0.79.0 in this shape. Before, both sides came out far too long.
+
+*Here:* nothing. The wall's side has the size that was asked for. What a user meets
+is a chamfer that runs too far up the other side, without a word.
+
+> **Chamfer: past a short arc the second side is longer than the distance**
+>
+> *Reproduce.* Extrude by 10 mm the outline (0, 0), (40, 0), an arc of 2 mm radius
+> about (38.5858, 1.4142) to (40.5858, 1.4142), (40.5858, 30), (0, 30). Chamfer the
+> upright edge at (40, 0), where the line meets the arc at 45°, with an equal
+> distance.
+>
+> *Expected.* The cut ends at the distance from the edge on both sides: for 4 mm at
+> (36, 0) and, along the arc and the flat after it, at (40.5858, 3.84). Or a refusal.
+>
+> *Actual.* The wall's side is right. The other ends at
+>
+> | Distance | Ends at, on x = 40.5858 | From the edge, along the faces |
+> | --- | --- | --- |
+> | 2 mm | 1.98 | 2.14 |
+> | 3 mm | 3.82 | 3.97 |
+> | 4 mm | 11.07 | 11.23 |
+>
+> From 5 mm on it is refused, and the refusal names 4 mm as the distance that
+> builds.
 
 ## A long modelled thread takes too long
 

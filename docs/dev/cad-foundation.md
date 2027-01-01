@@ -1,6 +1,6 @@
 # What the CAD kernel costs, and how fast it is
 
-Custom parts are built by SolidCraft's kernel, SolidCore v0.78.0, compiled into a
+Custom parts are built by SolidCraft's kernel, SolidCore v0.79.0, compiled into a
 program of its own, `rw-cad-worker`. This page has what that adds to a build, to
 the download and to memory, whether its files are the same from one run to the
 next, and how the time budgets of the parts stand. Every number is a report.
@@ -18,7 +18,7 @@ with other builds: where the clock matters, the load is given.
 | | macOS arm64 | Linux x86_64 |
 | --- | --- | --- |
 | Kernel and worker from nothing | 42 min 47 s on GitHub's `macos-15` | 14 min 33 s |
-| Every kernel crate again, 5 jobs, a new pin | 36 min on the M4 at a load of 20 to 55 | not measured |
+| Every kernel crate again, 5 jobs, a new pin | 35 min on the M4 at a load of 10 to 40 | not measured |
 | A patch to one kernel crate | 18 to 23 min on the M4 | not measured |
 | A change to `cad/` only | about 20 min on the M4 | 9 min 37 s |
 | Nothing changed, `cad/target` from CI's cache | 6 min 1 s | about 3 min |
@@ -36,16 +36,16 @@ Without symbols, in bytes.
 | --- | --- | --- |
 | CLI before custom parts (`e7ab7e1f`) | 45,038,392 | 50,845,704 |
 | CLI with them | 54,258,296 | 60,717,448 (`e2b87bb0`) |
-| The worker beside it | 170,562,200 | not measured |
+| The worker beside it | 172,612,024 | not measured |
 
 The kernel is not in the CLI. What it grew by is ours: the documents, the
-session, the tools and the help. The worker's file is 214,575,776 bytes on
+session, the tools and the help. The worker's file is 217,239,984 bytes on
 macOS with its symbols, and was 257,155,320 on Linux at v0.77.0.
 
 ## Memory
 
-On the M4 the worker has 50 MB after one rebuild of the gold sled, 126 MB after
-20 and 190 MB after 160, each with a new length (`make cad-bench ONLY=memory`).
+On the M4 the worker has 50 MB after one rebuild of the gold sled, 127 MB after
+20 and 187 MB after 160, each with a new length (`make cad-bench ONLY=memory`).
 It keeps the last 12 parts it built, 8 to 12 MB each, and of one part no more
 than four versions; before that rule it was 197 and 290 MB. What still grows is
 what the kernel remembers of its own checks. All of that has a limit upstream,

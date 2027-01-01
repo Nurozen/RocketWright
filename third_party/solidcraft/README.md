@@ -70,5 +70,6 @@ what to do when a check fails. Go one release at a time.
 6. Look for new brand material: no row of `src/ATTRIBUTION.md` that names
    `LICENSE-BRAND` may be a file in `src/`.
 7. Bring the files in `PORTED.toml` up to date, and the versions and licence
-   texts in `NOTICE.md` and `LICENSES/`.
+   texts in `NOTICE.md` and `LICENSES/`. The kernel's row there names its tag and
+   commit, and a crate that only moved to another version has one as well.
 8. `make cad-worker`, then `make cad-sync-gate`.
