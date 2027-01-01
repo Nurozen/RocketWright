@@ -559,6 +559,8 @@ export async function moveWireHoles(hand: Hand): Promise<void> {
     await hand.step("confirm it", async () => {
       await page.getByRole("button", { name: "Confirm" }).click();
       await expect(page.getByTestId("sketch")).toHaveCount(0, SLOW);
+      // The part from before stays in view, every feature built, until the change is recorded.
+      await expect(page.getByText("Change Wire hole position", { exact: true }).first()).toBeVisible(SLOW);
       await expect(page.getByTestId("parts.view")).toHaveAttribute("data-state", "ready", SLOW);
     });
     await allBuilt(hand);
