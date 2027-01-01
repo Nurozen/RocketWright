@@ -9874,6 +9874,10 @@
         },
         "camera": {
           "$ref": "#/$defs/PictureFrom"
+        },
+        "marked": {
+          "type": "boolean",
+          "description": "Whether anything in it is teal: false when most of the part is new, or\nwhen what changed is not known."
         }
       },
       "required": [
@@ -9881,7 +9885,8 @@
         "width",
         "height",
         "section",
-        "camera"
+        "camera",
+        "marked"
       ],
       "description": "The part after an edit, cut open where the edit changed it. What it changed\nis teal, unless that is most of the part. A part that would stand in a narrow\ncolumn lies on its side, and of a long one there may be only the piece that\nchanged: `camera` says how it is seen."
     },

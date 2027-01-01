@@ -129,7 +129,8 @@
           2.080084
         ],
         "height_mm": 4.659388
-      }
+      },
+      "marked": true
     },
     "draft_open": false,
     "step": "step:3",

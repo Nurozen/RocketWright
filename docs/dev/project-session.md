@@ -768,7 +768,10 @@ the STEP kernel's statics under the worker thread.
   from nearer by. It is drawn on the app's dark ground (`ScenePaper::Dark`): the
   cut in the grey of the viewport's cut rocket with a light outline, what is
   behind it faint, and what the step made or changed in the accent, lighter. The
-  card shows it on the same ground, `#171c20`, which both files name. It is
+  card shows it on the same ground, `#171c20`, which both files name, with a key
+  to the accent under it, `#4fd8cc`, which both name too. `visual.marked` is
+  false when the picture has nothing in the accent (most of the part is new, or
+  the build did not say what made a face), and then there is no key. It is
   drawn after the commit, outside the session's lock, from the meshes the build
   left; it builds nothing and its failure fails nothing. It costs 70 to 100 ms
   of processor time on the electronics sled (release speed, a loaded M-series

@@ -13,9 +13,9 @@
   history_show renders the step it names (its title, Step <n>, a count of the
   model diff when it has one). part_edit is the whole proof of the step: a row
   for what the call expected and one for what the part measures, the picture of
-  the part cut open where the step changed it, and the new issues, in the words and
+  the part cut open where the step changed it with a key to its teal, and the new issues, in the words and
   the numbers of the app's Parts page; when it was refused, the reasons. With its
-  picture it stays at about 280 px, and less for a part that is lower than wide, so that a step and what is said of it are seen
+  picture it stays at about 300 px, and less for a part that is lower than wide, so that a step and what is said of it are seen
   together. The title
   wraps: a step is known by its title, so it is never cut. With nothing to list under the head (no
   changed metric, no diagnostic), the card is one row (data-form="compact"):
@@ -75,6 +75,9 @@
   .facts dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .facts dd[data-issues="some"] { color: var(--rw-warning); }
   .picture { display: block; width: 100%; max-height: 112px; margin: 2px 0 8px; object-fit: contain; border: 1px solid var(--rw-border); border-radius: calc(var(--rw-radius) - 2px); background: #171c20; /* the ground it is drawn on (draw3d.rs) */ }
+  .picture:has(+ .key-of) { margin-bottom: 4px; }
+  .key-of { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--rw-muted); font-size: 11.5px; line-height: 1.3; }
+  .key-of::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 2px; background: #4fd8cc; /* what the step made or changed (step_picture.rs) */ }
   .more, .empty { color: var(--rw-muted); font-size: 12.5px; margin-top: 8px; }
   .diag { margin-top: 8px; font-size: 12.5px; color: var(--rw-warning); }
   .actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
@@ -424,6 +427,12 @@
         img.alt = `${typeof sc.part === "string" ? sc.part : "The part"} after this step`;
         img.src = picture;
         root.appendChild(img);
+        // Not under a picture that says it has nothing in that colour.
+        if (!sc.visual || sc.visual.marked !== false) {
+          const key = el("div", "key-of", "Teal: made or changed by this step");
+          key.setAttribute("data-testid", "rw.step-card.key");
+          root.appendChild(key);
+        }
       }
       if (issues) {
         const list = facts("rw.step-card.issues", [["New issues", issuesText(issues)]]);

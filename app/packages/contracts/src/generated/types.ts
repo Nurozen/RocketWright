@@ -6397,6 +6397,11 @@ export interface PartStepPicture {
    */
   section: SectionCut;
   camera: PictureFrom;
+  /**
+   * Whether anything in it is teal: false when most of the part is new, or
+   * when what changed is not known.
+   */
+  marked: boolean;
 }
 
 /**

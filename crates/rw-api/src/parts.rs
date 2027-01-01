@@ -791,6 +791,9 @@ pub struct PartStepPicture {
     /// larger or a closer look.
     pub section: SectionCut,
     pub camera: PictureFrom,
+    /// Whether anything in it is teal: false when most of the part is new, or
+    /// when what changed is not known.
+    pub marked: bool,
 }
 
 /// What an edit did, or would have done: only what changed, and only problems

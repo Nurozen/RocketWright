@@ -733,7 +733,7 @@ describe("ui://rw/step-card for part_edit", () => {
       expect(picture(m)!.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
       expect(picture(m)!.getAttribute("alt")).toBe("sled after this step");
       // Between what was measured and what is new.
-      expect([...m.doc.getElementById("root")!.children].map((e) => e.getAttribute("data-testid"))).toEqual([null, "rw.step-card.numbers", "rw.step-card.picture", "rw.step-card.issues"]);
+      expect([...m.doc.getElementById("root")!.children].map((e) => e.getAttribute("data-testid"))).toEqual([null, "rw.step-card.numbers", "rw.step-card.picture", "rw.step-card.key", "rw.step-card.issues"]);
       // No row of its own for the button: the card has to stay low.
       expect(m.doc.querySelector('.line [data-testid="rw.step-card.compare"]')).not.toBeNull();
       expect(m.calls).toEqual([]);
@@ -753,6 +753,19 @@ describe("ui://rw/step-card for part_edit", () => {
       expect(m.calls).toEqual([{ name: "rw_render_picture", arguments: { path } }]);
     });
 
+    it("has a key to its teal, unless nothing in it is teal", async () => {
+      const key = async (visual: Record<string, unknown>) => {
+        const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input, result: { content: [{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }], structuredContent: { ...structuredContent, visual } } });
+        open.push(m);
+        await until("the picture", () => picture(m) !== null);
+        return picture(m)!.nextElementSibling!.textContent;
+      };
+      const path = "renders/steps/sled.1.png";
+      expect(await key({ path, marked: true })).toBe("Teal: made or changed by this step");
+      // Most of the part is new, and it is drawn in its own colours.
+      expect(await key({ path, marked: false })).toBe("New issuesNone");
+    });
+
     it("has no place when there is none to show", async () => {
       const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input, result: { content: [{ type: "image", mimeType: "image/png" }], structuredContent: { ...structuredContent, visual: { path: "renders/parts/gone.png" } } } });
       open.push(m);
@@ -760,6 +773,7 @@ describe("ui://rw/step-card for part_edit", () => {
       await new Promise((r) => setTimeout(r, 50));
       expect(picture(m)).toBeNull();
       expect(m.doc.querySelector("img")).toBeNull();
+      expect(m.doc.querySelector('[data-testid="rw.step-card.key"]')).toBeNull();
     });
   });
 

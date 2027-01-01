@@ -530,6 +530,7 @@ fn drawn_step(p: PartPicture) -> Option<(PartStepPicture, Vec<u8>)> {
             through_mm: Some(cut.normal.map(|n| n * cut.at + 0.0)),
         },
         camera: taken_from(&r.camera),
+        marked: r.items.iter().any(|i| !i.marked.is_empty()),
     };
     Some((visual, png))
 }
@@ -765,6 +766,12 @@ pub fn render(s: &mut Session, i: &RenderIn) -> Result<RenderResult, ApiError> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use rw_api::{SceneItem, ScenePaper, ScenePlane, ScenePose, SceneRequest, SceneStyle};
+    use rw_model::components::appearance::resolve;
+    use rw_part::mesh::{Face, MeshFile};
+
     use super::*;
 
     const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -899,6 +906,66 @@ mod tests {
         let out = format!("noise\n{{not json\n{line}\n\n");
         assert_eq!(parse_reply(&out), Some(r));
         assert_eq!(parse_reply("nothing"), None);
+    }
+
+    /// Whoever explains the colour of what changed has to know whether the
+    /// picture has any.
+    #[test]
+    fn a_step_picture_says_whether_it_marks_anything() {
+        let sheet = MeshFile {
+            positions: vec![[-4.0, 0.0, -4.0], [4.0, 0.0, -4.0], [0.0, 0.0, 4.0]],
+            normals: vec![[0.0, -1.0, 0.0]; 3],
+            triangles: vec![[0, 1, 2]],
+            faces: vec![Face {
+                triangles: 0..1,
+                name: "cut".into(),
+                label: String::new(),
+            }],
+            ..MeshFile::default()
+        };
+        let drawn = |marked: &[&str]| {
+            let request = SceneRequest {
+                schema: Default::default(),
+                width: 64,
+                height: 64,
+                camera: SceneCamera {
+                    from: [0.0, -1.0, 0.0],
+                    up: [0.0, 0.0, 1.0],
+                    center: [0.0; 3],
+                    height: 12.0,
+                },
+                section: Some(ScenePlane {
+                    normal: [0.0, -1.0, 0.0],
+                    at: 1.0,
+                }),
+                items: vec![SceneItem {
+                    name: "sheet".into(),
+                    mesh: "sheet".into(),
+                    pose: ScenePose::HERE,
+                    look: resolve(None),
+                    faces: BTreeMap::new(),
+                    marked: marked.iter().map(|m| (*m).to_owned()).collect(),
+                    style: SceneStyle::Solid,
+                }],
+                look: PictureLook::Studio,
+                paper: ScenePaper::Dark,
+            };
+            let meshes = BTreeMap::from([("sheet".to_owned(), sheet.clone())]);
+            let scene = Scene {
+                request,
+                meshes,
+                notes: Vec::new(),
+            };
+            let picture = PartPicture {
+                scene,
+                part: "p".into(),
+                revision: String::new(),
+                bodies: Vec::new(),
+            };
+            drawn_step(picture).unwrap().0.marked
+        };
+        assert!(drawn(&["cut"]));
+        assert!(!drawn(&[]));
     }
 
     #[test]
