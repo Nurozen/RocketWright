@@ -21,6 +21,8 @@ export interface NightState {
   labels: string[];
   /** The part panel is open, with nothing to say of a part. */
   panel: boolean;
+  /** Between the rocket and the nearest edge of the view (px). */
+  room: number;
 }
 
 /** The page as a person reads it; plain data. */
@@ -28,7 +30,7 @@ export function readNight(): NightState {
   const el = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
   const view = el("viewport");
   const choices = [...document.querySelectorAll<HTMLElement>('[data-testid="look"] [role="radio"]')];
-  const probe = (window as unknown as { __rwViewport?: { look(): { lamps: number } } }).__rwViewport;
+  const probe = (window as unknown as { __rwViewport?: { look(): { lamps: number }; room(): number } }).__rwViewport;
   return {
     tab: document.querySelector('.rw-local-tabs [role="tab"][aria-selected="true"]')?.textContent?.trim() ?? "",
     view: view?.dataset["view"] ?? "",
@@ -42,6 +44,7 @@ export function readNight(): NightState {
     notDrawn: [view?.dataset["notDrawn"], view?.dataset["standIns"]].filter((x) => x !== undefined && x !== "").join(","),
     labels: [...document.querySelectorAll('[data-testid="vp.leader-label"]')].map((l) => l.textContent?.trim() ?? ""),
     panel: el("inspector") !== null,
+    room: Math.round(probe?.room() ?? -1),
   };
 }
 
@@ -54,6 +57,7 @@ export function requireNight(s: NightState): void {
   if (s.lamps !== 4) throw new Error(`capture: ${s.lamps} of the rocket's lights are on, not the four strips`);
   if (s.labels.length > 0) throw new Error(`capture: the view names ${s.labels.join(", ")}, with nothing selected`);
   if (s.panel) throw new Error("capture: the part panel is over the rocket, with nothing selected");
+  if (s.room < 8) throw new Error(`capture: the rocket is ${s.room} px from the edge of the view, not whole in it`);
   if (s.brightness === "" || !/not a brightness calculation/.test(s.note)) throw new Error(`capture: the brightness is "${s.brightness}" and its note "${s.note}"`);
 }
 

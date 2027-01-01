@@ -6,10 +6,11 @@
 //! face of one is near the other's but where one is wholly inside the other.
 
 use rw_part::worker::Meets;
-use solidcraft_kernel::{self as kernel, Body, BoolOp, MeshTolerance, PointClass};
+use solidcraft_kernel::{self as kernel, Body, BoolOp, FaceSurface, MeshTolerance, PointClass};
 
 use super::Piece;
-use crate::vector::{V3, add, from_vec3, scale, vec3};
+use crate::typed::matrix;
+use crate::vector::{V3, add, dot, from_vec3, len, scale, sub, vec3};
 
 /// Faces this near, in mm, touch.
 const TOUCH: f64 = 1e-3;
@@ -19,6 +20,19 @@ const SAME_VOLUME: f64 = 1e-3;
 
 /// The common volume of two solids that only touch, for the kernel's rounding.
 const NO_VOLUME: f64 = 1e-6;
+
+/// What two solids share is contact when the boolean gives nothing for it and no
+/// part of it is thicker than this, in mm. It is the tolerance the kernel gives
+/// every body: at 1e-5 the boolean takes two faces for one, whichever of them is
+/// in front, and at this it no longer does. A frame of a part is known to 1e-6.
+const FILM: f64 = 2e-5;
+
+/// A gap the kernel sees at once, in mm. One it can hardly tell from contact
+/// costs it half a minute.
+const CLEAR: f64 = 2e-6;
+
+/// Two flats look at each other when the cosine between them is this near -1.
+const FACING: f64 = 1e-12;
 
 pub enum Met {
     Apart,
@@ -130,6 +144,76 @@ pub fn bodies(a: &Piece, b: &Piece) -> Met {
     }
 }
 
+/// The flat faces of a body, by number: outward normal and a point.
+fn flats(a: &Body) -> Vec<(usize, V3, V3)> {
+    (0..a.face_count())
+        .filter_map(|f| match kernel::face_surface(a, f)? {
+            FaceSurface::Plane { normal, point } => {
+                Some((f, from_vec3(normal.into()), from_vec3(point)))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Where `b` is in the way of `a` by a film: for flats that look at each other
+/// in one plane, the way `b` has to go and how far.
+fn films(a: &Body, b: &Body) -> Vec<(V3, f64)> {
+    let (Some(p), Some(q)) = (a.face_boxes(), b.face_boxes()) else {
+        return Vec::new();
+    };
+    let other = flats(b);
+    let mut out = Vec::new();
+    for (f, n, at) in flats(a) {
+        for (g, m, on) in &other {
+            let deep = dot(sub(at, *on), n);
+            if dot(n, *m) < FACING - 1.0
+                && (-CLEAR..=FILM).contains(&deep)
+                && p[f].distance_to_box(&q[*g]) <= FILM
+            {
+                out.push((n, deep));
+            }
+        }
+    }
+    out
+}
+
+/// The least way that is `more` than far enough for all of `films`.
+fn way_out(films: &[(V3, f64)], more: f64) -> Option<V3> {
+    let short = |t: V3, (n, deep): &(V3, f64)| deep + more - dot(*n, t);
+    let mut t = [0.0; 3];
+    for _ in 0..100 {
+        for f in films {
+            t = add(t, scale(f.0, short(t, f).max(0.0)));
+        }
+    }
+    let through = films.iter().all(|f| short(t, f) < 1e-3 * CLEAR);
+    (through && len(t) <= FILM).then_some(t)
+}
+
+/// Whether what `a` and `b` share, of which the kernel has proof but no volume,
+/// is a film that only the last digit of where they are has made.
+///
+/// `b` is moved out of the way by `t`, shorter than [`FILM`], and the kernel
+/// asked again. If they now share nothing, no line along `t` was in both for
+/// longer than `t`: a point `p` of both, as long as `p - t` is in `b` too, would
+/// be a point of `a` in the moved `b`. So whatever they shared was thinner than
+/// [`FILM`] everywhere, and a real overlap, or one missed elsewhere by the
+/// boolean, cannot pass. How `t` was found does not matter for that: one that is
+/// no good leaves the pair undecided.
+fn only_a_film(a: &Body, b: &Body) -> bool {
+    let films = films(a, b);
+    // In a slot there is no room for a gap on either side.
+    [CLEAR, 0.0].into_iter().any(|more| {
+        let Some([x, y, z]) = way_out(&films, more).filter(|_| !films.is_empty()) else {
+            return false;
+        };
+        let to = [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]];
+        kernel::transform_matrix(b, matrix(&to))
+            .is_ok_and(|b| kernel::interiors_disjoint(a, &b) == Some(true))
+    })
+}
+
 /// How any body of `a` meets any of `b`.
 pub fn solids(a: &[Piece], b: &[Piece]) -> Meets {
     let (mut touch, mut why) = (false, None);
@@ -139,7 +223,7 @@ pub fn solids(a: &[Piece], b: &[Piece]) -> Meets {
             match bodies(p, q) {
                 Met::Apart => {}
                 Met::Contact => match kernel::interiors_disjoint(&p.body, &q.body) {
-                    Some(false) => {
+                    Some(false) if !only_a_film(&p.body, &q.body) => {
                         why = Some("they share a volume the kernel cannot give".to_owned());
                     }
                     _ => touch = true,

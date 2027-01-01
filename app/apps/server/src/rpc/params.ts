@@ -104,8 +104,9 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "part.measure": { projectId: true, part: true, a: true, b: true, density_kg_m3: true },
   "part.names": { projectId: true, part: true, kind: true, feature: true, body: true, text: true, offset: true, limit: true },
   "component.faces": { projectId: true, component: true },
+  "component.outlines": { projectId: true, component: true, part: true, feature: true, sketch: true, after: true, before: true },
   "part.importBody": { projectId: true, path: true, id: true, replace: true, dry_run: true },
-  "part.sketch": { projectId: true, part: true, feature: true, sketch: true, drag: true },
+  "part.sketch": { projectId: true, part: true, feature: true, sketch: true, drawing: true, tool: true, drag: true, after: true, before: true, place: true },
   "part.help": { projectId: true, topic: true, topics: true, schema: true },
   "part.draft": { projectId: true, parts: true },
   "snapshot.list": { projectId: true },
@@ -496,6 +497,20 @@ export function componentFacesArgs(p: JsonObject): schema.ComponentFacesIn {
   return { component: str(p, "component") };
 }
 
+/** `component.outlines` params. */
+export function componentOutlinesArgs(p: JsonObject): schema.ComponentOutlinesIn {
+  const out: schema.ComponentOutlinesIn = { component: str(p, "component"), part: str(p, "part") };
+  for (const key of ["feature", "after", "before"] as const) {
+    const value = optStr(p, key);
+    if (value !== undefined) out[key] = value;
+  }
+  if (p.sketch !== undefined && p.sketch !== null) {
+    if (!isObject(p.sketch)) throw new RpcFail("invalid_params", "sketch: expected an object");
+    out.sketch = p.sketch;
+  }
+  return out;
+}
+
 const PART_NAME_KINDS: readonly schema.PartNameKind[] = ["face", "edge", "vertex", "body", "profile", "frame"];
 
 /** `part.names` params. */
@@ -519,18 +534,28 @@ export function partNamesArgs(p: JsonObject): schema.PartNamesIn {
   return out;
 }
 
-/** `part.sketch` params. `sketch` and `drag` go on as they are: the sidecar refuses a field of either that it does not know. */
+/** `part.sketch` params. `sketch`, `tool` and `drag` go on as they are: the sidecar refuses a field of any that it does not know. */
 export function partSketchArgs(p: JsonObject): schema.PartSketchIn {
-  const out: schema.PartSketchIn = { part: str(p, "part"), feature: str(p, "feature") };
-  const { sketch, drag } = p;
+  const out: schema.PartSketchIn = { part: str(p, "part") };
+  const { sketch, tool, drag } = p;
+  for (const key of ["feature", "drawing", "after", "before"] as const) {
+    const value = optStr(p, key);
+    if (value !== undefined) out[key] = value;
+  }
   if (sketch !== undefined && sketch !== null) {
     if (!isObject(sketch)) throw new RpcFail("invalid_params", "sketch: expected the sketch's fields");
     out.sketch = sketch;
+  }
+  if (out.feature === undefined && out.sketch === undefined && out.drawing === undefined) throw new RpcFail("invalid_params", "feature: a sketch of the part, all of a new one in `sketch`, or in a drag the `drawing` of an earlier answer");
+  if (tool !== undefined && tool !== null) {
+    if (!isObject(tool)) throw new RpcFail("invalid_params", 'tool: expected {"do": "<tool>", ...}');
+    out.tool = tool;
   }
   if (drag !== undefined && drag !== null) {
     if (!isObject(drag)) throw new RpcFail("invalid_params", 'drag: expected {"of": "<id>", "to": [x, y]}');
     out.drag = drag as unknown as schema.PartSketchDrag;
   }
+  if (optBool(p, "place") === true) out.place = true;
   return out;
 }
 

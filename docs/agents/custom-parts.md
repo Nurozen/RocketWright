@@ -27,7 +27,7 @@ Lecturn part_edit is rw_part_edit.
    Either all of it is written or nothing.
 4. **Look.** Read the reply: `summary` first, then the bodies before and
    after, and the picture that comes with it: the part cut open where the edit
-   changed it, what changed in orange. part_names shows what faces and edges
+   changed it, what changed in teal. part_names shows what faces and edges
    there are and where. part_render draws the part larger, whole or from another
    side; `visual.section` and `visual.camera` of the reply give it the same cut.
 5. **Check.** part_measure for the sizes that matter to the person: a wall, a
@@ -92,9 +92,22 @@ the topic `sketch_tool` has what each takes.
 - `sketches` also has `freedom`, how many numbers can still change. 0 is a sketch
   that is held all over. `notes` says what a tool could not keep, such as a
   dimension of a piece it took away.
+- A place `[x, y]` is in the sketch's own axes. `frame` of the sketch in part_get
+  (without `outline`) says where those are on the part: `origin_mm`, `x`, `y` and
+  `normal`, which is the way an extrusion of it goes. Read it before you draw on
+  a face, on `xz`, or in a sketch that is flipped or turned.
+- Two lines drawn along each other can be made `perpendicular`: one is turned.
+  An error about constraints names those that cannot be met. What one of them
+  stands against may be another, so look at all that is on the same lines.
 - To round or cut off a corner of the solid use the features fillet and chamfer.
   Those of the sketch are for a corner of the outline that later features are
   measured from.
+- `{"do": "import", "file": "art/badge.svg", "at": [0, 0]}` draws the curves of a
+  DXF or an SVG, with its middle at `at`. The file has to be in the project's
+  folder. Nothing is constrained: the curves stay as they came until you
+  dimension them. Read `notes`: it has the size in mm, which shows a mistaken
+  unit, and what was left out. A text in the file is not drawn: turn it into
+  outlines there, or add a `text` of your own.
 - What a sketch takes from the part or the rocket is an entity of type
   `projected`. From a face it is the face's whole outline, holes too.
 
@@ -117,6 +130,8 @@ mirror there are these. Read part_help for the one you use.
   it, flat or around a cylinder. The text is an entity of the sketch, in
   `Liberation Sans` or in a font file the project has in `lib/fonts/`, by its path
   (library_search with kind `font` lists them). No font of the computer is used.
+  `Liberation Sans` has no bold letters: `bold` needs a bold or a variable font
+  file. `italic` works with every font.
 - `helix`: winds a region of a sketch around an axis, for a spring or a groove.
 
 ## Parts from another version
@@ -409,8 +424,8 @@ written, and the reply says what the volume is instead:
 - `refused.reason` is `op` when an op makes no sense (`op` is its place in the
   list, from 0), `feature_errors` when a feature would not build, `expect` when
   the result is another. `hint` and `candidates` say what would do.
-- A fillet that is too large says at which edge and which radius it still
-  builds with. Tell the person when that is not the one they asked for.
+- A fillet that is too large says at which edge, or at which end of it, and
+  which radius it still builds with. Tell the person when that is not the one they asked for.
 - Never use `allow_errors` to call a part finished.
 - If a part was deleted or changed by mistake, history_list shows the steps and
   history_restore goes back.
@@ -482,10 +497,15 @@ put right or report what you find:
 - **Interference.** design_check lists solids that overlap (`RW-E158`), with how
   much they share. A part that meant to slide in must not. Faces that only touch
   are no problem.
-- **Fit.** `solids.fits` has the room each part leaves on every side in the tube
-  around it, at its widest corner; `RW-E159` says a part does not go in and by
-  how much. For a rod in a hole, compare the two yourself with part_measure.
-  Quote both numbers.
+- **Fit.** `solids.fits` has the least room each part has over its whole length
+  (`clearance`) and what that is to (`wall`): the tube it is in, or a coupler, a
+  shoulder, a ring or another custom part that is around it there. Quote both:
+  "10 mm to the payload coupler". `tube_clearance` is the room in the tube alone.
+  `RW-E159` says a part does not go in its tube and by how much. A `clearance`
+  below zero to anything else in the tube is an overlap, listed as one. For a rod
+  in a hole of a part it is mounted on, compare the two yourself with
+  part_measure. Inside a nosecone or a transition, where the wall tapers, no room
+  is given; an overlap there is still found.
 - **Openings that have to stay clear.** Wire holes, vent holes, and the way in
   for a screwdriver or a rod. A hole can be the right size in the right place
   and still end against the part beside it, and no overlap shows it. Give
@@ -501,7 +521,7 @@ warning too (`RW-W158`), never silence. The limits are in `rocketwright.toml`:
 
 ```toml
 [cad]
-clearance = "0.2 mm"        # the least room on each side of a part in its tube (0)
+clearance = "0.2 mm"        # the least room from a part to any wall around it (0)
 interference = "0.01 mm^3"  # the least shared volume that counts
 min_wall = "0.8 mm"         # the thinnest printable wall
 bed = ["256 mm", "256 mm", "256 mm"]

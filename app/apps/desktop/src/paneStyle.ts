@@ -3,9 +3,9 @@
  * fonts from the host's theme and nothing else, and its row of a tool call
  * cuts the tool's name and what it did to one line of the pane's 380 px
  * ("Measure custom p… · One body, no wa…"). Here the two are one text that
- * wraps. Electron-free; `main.ts` puts it into each document the pane loads.
- * The hooks are Lecturn's own test ids; one that is gone leaves its row as
- * Lecturn draws it.
+ * wraps, with the space between them that the row's own gap gave. Electron-free;
+ * `main.ts` puts it into each document the pane loads. The hooks are Lecturn's own
+ * test ids; one that is gone leaves its row as Lecturn draws it.
  */
 const ROW = '[data-testid="app-tool-row"]';
 const LABEL = '[data-testid="app-tool-row-label"]';
@@ -38,6 +38,9 @@ ${ROW} ${SUMMARY} {
   overflow: visible;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+${ROW} ${SUMMARY}::before {
+  content: " ";
 }
 `;
 

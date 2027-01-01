@@ -124,7 +124,7 @@ fn answer(request: &BuildPart, doc: &PartDoc, asked: &[&str]) -> PartBuilt {
         } else if let Some(font) = not_sent(f, &request.uses) {
             fail("input", format!("the font file `{font}` was not sent"));
         } else if f.kind == FeatureKind::Sketch {
-            report.sketch = sketch::built(f, i, &request.part.values).map(Box::new);
+            report.sketch = sketch::built(doc, i, &request.part.values).map(Box::new);
         }
         features.push(report);
     }

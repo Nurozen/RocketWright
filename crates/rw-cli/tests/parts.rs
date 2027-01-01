@@ -254,7 +254,9 @@ fn an_edit_shows_what_it_did() {
     let path = visual["path"].as_str().unwrap_or_else(|| panic!("{out}"));
     assert!(path.starts_with("renders/steps/tube."), "{path}");
     let png = std::fs::read(p.0.join(path)).unwrap();
-    assert_eq!(rw_cli::render3d::png_size(&png), Some((600, 168)));
+    let size = (640, visual["height"].as_u64().unwrap() as u32);
+    assert_eq!(rw_cli::render3d::png_size(&png), Some(size));
+    assert!((112..=224).contains(&size.1), "{size:?}");
     use base64::Engine as _;
     let sent = r["content"][1]["data"].as_str().unwrap();
     let sent = base64::engine::general_purpose::STANDARD.decode(sent);
@@ -462,6 +464,8 @@ fn parts_of_another_cad_version_are_compared_by_a_build() {
     let text = std::fs::read_to_string(&path).unwrap();
     let pin = text.lines().find(|l| l.starts_with("pin = ")).unwrap();
     std::fs::write(&path, text.replace(pin, "pin = \"v0.1.0@old\"")).unwrap();
+    // Nor is the build of this one at hand.
+    std::fs::remove_dir_all(p.0.join(".rw/parts")).unwrap();
     let before = sources(&p);
     let o = said(&rw_ok(&p.0, &["part", "list"]));
     assert!(
@@ -469,6 +473,8 @@ fn parts_of_another_cad_version_are_compared_by_a_build() {
         "{o}"
     );
     let o = said(&rw_ok(&p.0, &["part", "build"]));
+    assert!(o.contains("makes the same of it"), "{o}");
+    let o = said(&rw_ok(&p.0, &["part", "list"]));
     assert!(o.contains("makes the same of it"), "{o}");
     let text = std::fs::read_to_string(&path).unwrap();
     std::fs::write(
@@ -486,6 +492,8 @@ fn parts_of_another_cad_version_are_compared_by_a_build() {
         o.contains("names of faces, edges and corners, were 9"),
         "{o}"
     );
+    let o = said(&rw_ok(&p.0, &["part", "list"]));
+    assert!(o.contains("something else of it"), "{o}");
     assert_eq!(sources(&p), before_too);
     assert_ne!(before, before_too);
 }
@@ -970,6 +978,7 @@ fn the_app_follows_an_agents_turn_and_can_go_back_before_it() {
     let listed = s.rpc.result("tools/list", json!({})).to_string();
     for name in [
         "component_faces",
+        "component_outlines",
         "part_draft",
         "part_sketch",
         "snapshot_list",

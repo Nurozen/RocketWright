@@ -29,6 +29,8 @@ import type {
   CfdImportOut,
   ComponentFacesIn,
   ComponentFacesOut,
+  ComponentOutlinesIn,
+  ComponentOutlinesOut,
   ComponentRemoveIn,
   EngineDesignOut,
   ExportFileIn,
@@ -262,7 +264,7 @@ export interface RpcMethods {
   /** Pushes `project.snapshot` once, then `project.patch` on every change. */
   "project.subscribe": { params: P; result: { subscriptionId: string; snapshot: ProjectSnapshot } };
   "project.unsubscribe": { params: { subscriptionId: string }; result: Record<string, never> };
-  /** UI edits: origin `ui`, thread `ui`. `dry_run` previews the delta; with `solids` it waits, for seconds, and says how custom parts would fit. */
+  /** UI edits: origin `ui`, thread `ui`. `dry_run` previews the delta; with `solids` it waits, for seconds, says how custom parts would fit, and has in `diagnostics` the whole check as it would be. */
   "model.patch": { params: P & { ops: PatchOp[]; dry_run?: boolean; solids?: boolean; label?: string }; result: MutationOut };
   /** The evaluated model at a version (`live`, `step:N`, `rev:NN`, `run:<id>`; Compare, M2.7). */
   "model.get": { params: P & { version?: string; config?: string }; result: ModelGetOut };
@@ -317,10 +319,20 @@ export interface RpcMethods {
   /**
    * The sidecar's `component_faces`: the faces of one of the rocket's own
    * components, by the names a mount may use, with their frames and a mesh to
-   * pick on (`PART_MESH_PATH`), in the rocket's axes. A custom part has
+   * pick on (`PART_MESH_PATH`), in the rocket's axes. `measured` is for the
+   * in-page core: `applyAndEval` takes it as `faces`, and a mount on any of
+   * these faces is then placed before it is written. A custom part has
    * `part.get` and `part.names`. No tool of an agent's.
    */
   "component.faces": { params: P & ComponentFacesIn; result: ComponentFacesOut };
+  /**
+   * The sidecar's `component_outlines`: every edge and flat face of a component
+   * that a sketch can project, as curves in the sketch's axes, by the names a
+   * `projected` entity takes. Which sketch, as in `part.sketch`; it need not be
+   * saved. `rocket` has where the mesh of `component.faces` goes round the
+   * part. No tool of an agent's.
+   */
+  "component.outlines": { params: P & ComponentOutlinesIn; result: ComponentOutlinesOut };
   /**
    * The sidecar's `part_import_body`: a STEP file of another program into
    * `lib/bodies/`, for a boolean feature to name. Reads any path, as
@@ -328,12 +340,17 @@ export interface RpcMethods {
    */
   "part.importBody": { params: P & PartImportBodyIn; result: PartImportBodyOut };
   /**
-   * How a sketch solves, the saved one or as the window has it, at rest or with
-   * something of it dragged. Nothing is written. For a drag, send the whole
-   * request for every frame with another `drag.to`; when the answer's
-   * `solved.drag.more` is set, the same request again goes further. A frame
-   * that a newer one overtook fails with `conflict` and is to be dropped. No
-   * tool of an agent's: a tool on a sketch is `part.edit`'s op `sketch_tool`.
+   * How a sketch solves, the saved one or as the window has it, at rest, with
+   * something of it dragged, or after a tool changed it (`change.sketch` is
+   * what to draw on with; a tool that cannot fails as any call does). Nothing is
+   * written. A sketch the part does not have yet goes without `feature`, with
+   * the place it will have in `after` or `before`. `frame` has its axes when
+   * they are at hand: on a face, a plane through points or a mate frame they
+   * take a build, which `place: true` waits for and which is kept. For a drag,
+   * send the whole request for every frame with another `drag.to`; when the
+   * answer's `solved.drag.more` is set, the same request again goes further. A
+   * frame that a newer one overtook fails with `conflict` and is to be dropped.
+   * No tool of an agent's: it has `part.edit`'s op `sketch_tool`.
    */
   "part.sketch": { params: P & PartSketchIn; result: PartSketchOut };
   /** The sidecar's `part_help`: the kinds of feature, and the schema of one, which the Parts page draws its dialog from. */
@@ -459,6 +476,7 @@ export const RPC_METHODS = [
   "part.measure",
   "part.names",
   "component.faces",
+  "component.outlines",
   "part.importBody",
   "part.sketch",
   "part.help",

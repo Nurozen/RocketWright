@@ -70,6 +70,9 @@ proptest! {
     /// Fixed significant figures parse back within half a unit in the last place.
     #[test]
     fn sig_round_trip(v in finite(), sig in 1u8..=17, k in kind()) {
+        // Rounding up to a few figures can pass the largest double: -1.5e308
+        // at one figure prints as -2e308, which no parser can read back.
+        prop_assume!(v.abs() <= f64::MAX / 2.0);
         let unit = k.si_unit();
         let q = Quantity { value: v, dim: k.dimension() };
         let text = format_sig(q, unit, sig).unwrap();

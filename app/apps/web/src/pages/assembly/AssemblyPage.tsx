@@ -140,10 +140,9 @@ export function AssemblyWorkspace({ store, glbDeps, faces = null }: { store: App
       hidden: ui.hidden,
       selected,
       focus,
-      whole: placing !== null,
       uncut,
     }),
-    [ui.view, ui.explode, ui.explodeAnimate, ui.section, ui.sectionAt, ui.showInternals, ui.shadows, ui.look, ui.brightness, ui.hidden, selected, focus, placing, uncut],
+    [ui.view, ui.explode, ui.explodeAnimate, ui.section, ui.sectionAt, ui.showInternals, ui.shadows, ui.look, ui.brightness, ui.hidden, selected, focus, uncut],
   );
   const first = selected[0] ?? null;
   const view = useMemo(() => (first === null ? null : inspectorView(first, evaluated, check, ui.units, files)), [first, evaluated, check, ui.units, files]);

@@ -333,6 +333,22 @@
   gap: 6px;
 }
 
+/* In one line it is full: the view's buttons give up some of their width, so that a line between two groups stands as far from both as its neighbours do. */
+@media (min-width: 1520px) and (max-width: 1719.98px) {
+  .rw-toolbar:has(> .rw-toolbar__controls > .rw-explode) .rw-chips {
+    gap: 6px;
+  }
+
+  .rw-toolbar:has(> .rw-toolbar__controls > .rw-explode) .rw-chip {
+    padding: 0 9px;
+  }
+
+  .rw-toolbar__controls:has(> .rw-explode) > .rw-check + .rw-check,
+  .rw-toolbar__controls:has(> .rw-explode) > .rw-drawing-open {
+    margin-left: -2px;
+  }
+}
+
 /* The toolbar row is the window less the fixed agent pane. Below the width its
    controls need in one line, they drop to their own row under View and Units
    rather than running under Units. */

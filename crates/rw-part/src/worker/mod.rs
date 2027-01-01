@@ -44,9 +44,9 @@ pub use sketch::{
     SketchRegions, SketchSolved, SketchState, SketchStatus, SolveSketch,
 };
 pub use solids::{
-    Bore, BoreFit, COVER_MM3, CheckSolids, Cover, ExportSolids, Meeting, Meets, Opening,
-    OpeningEnd, PIN_GAP_MM, PlacedSolid, SolidAnswer, SolidAsk, SolidScene, SolidSource,
-    SolidsChecked, SolidsExported, ThinWall,
+    Bore, BoreFit, COVER_MM3, CheckSolids, Cover, ExportSolids, Meeting, Meets, NO_ROUND_HOLE,
+    NOT_IN_BORE, Opening, OpeningEnd, PIN_GAP_MM, PlacedSolid, SolidAnswer, SolidAsk, SolidScene,
+    SolidSource, SolidsChecked, SolidsExported, ThinWall,
 };
 pub use tools::{ApplySketchTool, PatternRow, SketchChanged, SketchTool};
 pub use typed::{

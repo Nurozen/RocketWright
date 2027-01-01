@@ -25,22 +25,27 @@
 
 mod ask;
 mod assembly;
+mod axes;
 mod body;
+mod bring;
 mod check;
 mod edit;
 mod export;
 mod faces;
+mod fights;
 mod fill;
 mod find;
 mod flat;
 mod guard;
 mod help;
 mod ops;
+mod outlines;
 mod picture;
 mod place;
 mod preview;
 mod read;
 mod rocket;
+mod room;
 mod settle;
 mod shapes;
 mod sketch;
@@ -50,8 +55,9 @@ mod step_picture;
 #[cfg(test)]
 mod tests;
 mod upgrade;
+mod why;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use rw_api::{ApiError, ApiErrorCode, CallCtx, Command, MutationOut, Origin, Response};
@@ -73,6 +79,7 @@ pub use faces::component_faces_shared;
 pub use fill::{PartFiller, fill_parts_shared};
 pub use guard::{Preflight, asked_for_something_else};
 pub use help::part_help;
+pub use outlines::component_outlines_shared;
 pub use picture::{PartPicture, Scene, part_picture_shared};
 pub use preview::part_preview_shared;
 pub use rocket::{RocketLook, RocketPicture, rocket_look_shared};
@@ -102,7 +109,8 @@ pub(super) struct Parts {
     differs: BTreeMap<String, Rebuilt>,
     /// What was answered about the call that runs now.
     answer: Option<Preflight>,
-    sketch: Option<sketch::AskedSketch>,
+    /// What `part_sketch` was asked about, the newest last.
+    drawings: VecDeque<sketch::Drawing>,
 }
 
 impl Parts {
@@ -115,7 +123,7 @@ impl Parts {
             drawn: BTreeSet::new(),
             differs: BTreeMap::new(),
             answer: None,
-            sketch: None,
+            drawings: VecDeque::new(),
         }
     }
 }
@@ -195,6 +203,9 @@ enum Task {
     /// How solids meet and fit. One that ends in a fault is an answer too: it
     /// was not checked.
     Solids(Vec<solids::Question>),
+    /// Rows of another kernel, for the command to compare. A part this one
+    /// cannot build is an answer too.
+    Compare(Vec<fill::Comparison>),
 }
 
 impl std::fmt::Debug for BuildTicket {
@@ -257,6 +268,17 @@ impl BuildTicket {
                 };
                 (solids::answer(questions, &kernel)).map_err(|error| Fault { part: None, error })
             }
+            Task::Compare(rows) => {
+                for c in &rows {
+                    match c.build(self.role) {
+                        Err(error) if unavailable(&error) => {
+                            return Err(Fault { part: None, error });
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -290,7 +312,8 @@ fn replayable(cmd: &Command) -> Option<OnFault> {
         Command::PartEdit(_)
         | Command::PartNames(_)
         | Command::PartMeasure(_)
-        | Command::ComponentFaces(_) => Some(OnFault::Refuse),
+        | Command::ComponentFaces(_)
+        | Command::ComponentOutlines(_) => Some(OnFault::Refuse),
         // The file is read, and nothing is built: the parts made with it wait.
         Command::PartImportBody(_) => Some(OnFault::Refuse),
         Command::ExportFile(i) if i.part.is_some() || i.assembly => Some(OnFault::Refuse),

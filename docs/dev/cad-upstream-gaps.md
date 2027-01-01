@@ -1,19 +1,31 @@
 # Where the CAD kernel falls short
 
 Each entry says what is missing or wrong in SolidCraft v0.77.0, how RocketWright
-gets by, and an issue for upstream, drafted. None of them is filed: that is the
+gets by, and a report for upstream, drafted. None of them is filed: that is the
 owner's to do. Look at each again when the pin moves, and take out the ones that
-are closed. The drafts name the features as SolidCraft's document does.
+are closed.
 
-| Gap | What a user meets |
-| --- | --- |
-| [A pointed nose is not read](#a-pointed-nose-in-a-step-file-is-not-read) | nothing: patched here |
-| [A second round that ends on the first](#a-round-that-would-end-on-another-round-is-refused) | a refusal with a smaller radius that works |
-| [A long modelled thread](#a-long-modelled-thread-takes-too-long) | at most 30 turns, or a cosmetic thread |
-| [A coil that runs into itself](#a-coil-that-runs-into-itself-is-made) | a refusal before the kernel is asked |
-| [Thickening leaves the surface](#thickening-leaves-the-surface-behind) | nothing |
-| [Threads with a taper or several starts](#threads-with-a-taper-or-several-starts) | a refusal |
-| [A null read in an unoptimised program](#a-fillet-reads-through-a-null-pointer-when-the-link-is-not-optimised) | nothing: the worker is optimised |
+| Gap | What a user meets | Draft |
+| --- | --- | --- |
+| [A pointed nose is not read](#a-pointed-nose-in-a-step-file-is-not-read) | nothing: patched here | a new issue |
+| [A second round that ends on the first](#a-round-that-would-end-on-another-round-is-refused) | a refusal with a smaller radius that works | a comment on their #20515 |
+| [Thickening leaves the surface](#thickening-leaves-the-surface-behind) | nothing | a new issue |
+| [A film too thin for the boolean](#what-two-solids-share-has-no-volume-when-it-is-thinner-than-1e-5-mm) | nothing: it is contact | a new issue, not yet tried with their program |
+| [A null read in an unoptimised program](#a-fillet-reads-through-a-null-pointer-when-the-link-is-not-optimised) | nothing: the worker is optimised | not ready, see there |
+
+## Trying a draft
+
+Upstream asks for a script that its own program runs, so each draft has one and
+says what it printed. `solidcraft-cli-<version>-<system>` is attached to each
+release on GitHub; no build is needed:
+
+    gh release download v0.77.0 -R tangency-labs/solidcraft -p 'solidcraft-cli-0.77.0-macos-aarch64.zip'
+    solidcraft-cli eval repro.json
+
+Try a draft that way before it goes into this page, and not only through our
+worker: what looks like the kernel's fault may be ours (the last section has
+three). The first three were also tried with v0.79.0, the newest when this was
+written, and behave the same there. Upstream wants to know that.
 
 ## A pointed nose in a STEP file is not read
 
@@ -21,98 +33,92 @@ are closed. The drafts name the features as SolidCraft's document does.
 the reader, in the two places the draft names. The test
 `a_pointed_nose_from_another_program_is_read` reads two noses OpenCascade wrote.
 
-> **STEP: a face of revolution that reaches its axis is refused**
+> **STEP: a face of revolution that reaches its axis is refused, or needs repair**
 >
-> *Reproduce.* Revolve the arc of a tangent ogive (27 mm radius at the base,
-> 150 mm long, radius of the arc 430.1667 mm) about its axis with OpenCascade
-> 8.0, close it with a disc, write STEP and import it. The outer face is a
-> `SURFACE_OF_REVOLUTION` of a `CIRCLE` whose centre is on the far side of the
-> axis, bounded by the seam (an arc that starts at the tip) and the base circle.
+> *Reproduce.* This writes a hollow ogive nose with OpenCascade
+> (`uv run --with cadquery==2.8.0 python ogive.py`). Then
+> `solidcraft-cli eval ogive.step`.
 >
-> *Expected.* One solid of 184,904.70 mm³.
+> ```python
+> import cadquery as cq
+> from math import sqrt
 >
-> *Actual.* `a face whose boundary does not lie on its surface`. It depends on
-> the order of the edges: the same face is read when the seam comes first.
+> R = (27**2 + 150**2) / (2 * 27)  # the arc of a tangent ogive, 27 mm wide and 150 mm long
+> c = 27 - R                       # its centre, on the far side of the axis
+> i = R - 0.6                      # the inside of a wall of 0.6 mm
+> tip = lambda r: sqrt(r * r - c * c)
+> half = lambda r, z: (c + sqrt(r * r - z * z), z)
+> nose = (cq.Workplane("XZ").moveTo(26.4, 0).lineTo(27, 0)
+>         .threePointArc(half(R, 75), (0, 150)).lineTo(0, tip(i))
+>         .threePointArc(half(i, tip(i) / 2), (26.4, 0)).close()
+>         .revolve(360, (0, 0), (0, 1)))
+> print(nose.val().Volume())
+> cq.exporters.export(nose, "ogive.step")
+> ```
+>
+> *Expected.* One solid of 10,198.98 mm³.
+>
+> *Actual.* An open surface body of two faces, and `pcurves failed on 1 of 3
+> faces; first: face #122: not supported yet: a face whose boundary does not lie
+> on its surface`. The face is the outer one: a `SURFACE_OF_REVOLUTION` of a
+> `CIRCLE` whose centre is on the far side of the axis, bounded by the seam, which
+> reaches the tip, and the base circle. It depends on the order in which the
+> profile was drawn.
+>
+> *And then.* Start the same profile at the other corner of the base
+> (`.moveTo(27, 0)` and no `.lineTo(27, 0)`) and the solid is read, with the right
+> volume, but `needs repair before it can be modelled`: `SmSurface::Test #5 Bad
+> Surf Pole Approximation: Surface is close to singular at boundary - should be
+> tightened to exactly singular`.
 >
 > *Cause.* `revolution_of` in `solidcore-step/src/topology/swept.rs` takes the
 > profile's side of the axis from the middle one of the boundary points,
-> `ts[ts.len() / 2]`. With the base circle first and the seam second that is the
-> seam's first point, the tip, whose distance from the axis is zero, so
+> `ts[ts.len() / 2]`. That can be the tip, whose distance from the axis is zero, so
 > `normalized()` gives nothing and the side falls back to that of the profile's
-> farthest point, which for an ogive's circle is the wrong one.
+> farthest point, which for an ogive's circle is the wrong one. In the second
+> case the arc is cut where it meets the axis, and its end is some 1e-13 mm away
+> from it.
 >
-> *Suggestion.* Take the side from the boundary point farthest from the axis.
->
-> *And then.* With that mended, a hollow ogive nose (180 mm long, 98 mm wide, wall
-> 2.5 mm, with a shoulder) is read with the right volume but fails the kernel's
-> check: `SmSurface::Test #5 Bad Surf Pole Approximation: Surface is close to
-> singular at boundary - should be tightened to exactly singular`. The arc is cut
-> where it meets the axis, and its end is some 1e-13 mm away from it. Put on the
-> axis, it passes.
+> *Suggestion.* Take the side from the boundary point farthest from the axis, and
+> put an end of the profile that is a rounding away from the axis on it. With both,
+> the two files are read as sound solids.
 
 ## A round that would end on another round is refused
 
 *Here:* the kernel's words and its largest smaller radius are passed on. The app
 says how much of the face the first round leaves.
 
-> **Fillet: refused where the rolled face ends on a neighbouring fillet, though a
-> larger radius builds**
+Upstream has it: case c of
+[#20515](https://github.com/tangency-labs/solidcraft/issues/20515), open. There the
+same two rounds build in the other order; here they do not, which is worth a
+comment and not an issue of its own.
+
+> **Case c, still so in 0.77.0 and 0.79.0, and with a wall where neither order
+> builds**
 >
-> *Reproduce.* Extrude a rectangle of 60 x 2 mm by 20 mm. Fillet one long top edge
-> with 1 mm. Fillet the other long top edge with 1.5 mm.
+> *Reproduce.* A wall of 60 x 2 x 20 mm, one long top edge rounded with 1 mm, then
+> the other with 1.5 mm:
+>
+> ```json
+> {"commands": [
+>   {"command": "solid.box", "params": {"length": 60, "width": 2, "height": 20}},
+>   {"command": "solid.fillet", "params": {"edges": [[30, 0, 20]], "radius": 1}},
+>   {"command": "solid.fillet", "params": {"edges": [[30, 2, 20]], "radius": 1.5}}]}
+> ```
 >
 > *Expected.* A solid. The rolled cylinder leaves the top face and ends on the
-> first fillet, as it does on the wall's far side when it is larger.
+> first fillet, as it ends on the wall behind it when it is larger.
 >
-> *Actual.* `the fillet is larger than the faces beside its edges allow: a contact
-> line leaves the face it rolls on; it builds at a radius of 0.999 mm`. So it is
-> for every radius over 1 mm up to 5 mm, whatever `overflow` says. From 5.1 mm on,
-> where the new face passes the first fillet and ends on the wall behind it, it
-> builds and the volume is right (2,127.2687 mm³ at 5.1 mm, 1,857.0244 at 8.2,
-> both equal to the section worked out by hand).
-
-## A long modelled thread takes too long
-
-M6 on a machine with ten cores and five times the work it has cores for: 10 turns
-5 to 6 s, 20 turns 9 to 14 s, 30 turns 23 to 29 s, 40 turns 41 s. A rebuild has
-30 s.
-
-*Here:* a thread of more than 30 turns is refused before the kernel is asked, and
-says to thread a shorter length, or to make it cosmetic, which cuts nothing and
-keeps the size, pitch and length with the part.
-
-> **Thread: the time grows faster than the length**
+> *Actual.* `the fillet is larger than the faces beside its edges allow, at the
+> edge at (30.000, 2.000, 20.000): a contact line leaves the face it rolls on; it
+> builds at a radius of 0.999 mm`. So it is for every radius we tried over 1 mm up
+> to 5 mm. From 5.1 mm on, where the new face passes the first fillet and ends on
+> the wall behind it, it builds and the volume is right (2,127.2687 mm³ at 5.1 mm,
+> 1,857.0244 at 8.2, both equal to the section worked out by hand).
 >
-> *Reproduce.* A rod of 6 mm diameter and 40 mm length; `Thread` M6, `modeled`,
-> over all of it.
->
-> *Expected.* Time in proportion to the turns, a few seconds here: every turn but
-> the first and the last is the same.
->
-> *Actual.* 41 s for 40 turns, 23 to 29 s for 30, 5 to 6 s for 10, on ten busy
-> cores. The kernel's own tests allow a quarter of an hour for M8 x 60.
->
-> *Suggestion.* Cut the groove of one turn and repeat it along the thread.
-
-## A coil that runs into itself is made
-
-*Here:* the adapter looks at the outline first: it must stay on one side of the
-axis, and must not cross itself moved by one pitch.
-
-> **Coil: a section taller than the pitch gives a solid that covers itself**
->
-> *Reproduce.* A rectangle of 2 x 3 mm (3 along the axis), its middle 10 mm from
-> the axis. `Coil` with pitch 2 mm, 3 turns. Or any section that the axis goes
-> through.
->
-> *Expected.* A refusal, or the union of the turns.
->
-> *Actual.* A solid that passes the body check. Its volume is that of the section
-> times its path, 1,131 mm³, so what two turns share is counted twice, and nothing
-> later tells.
->
-> *Suggestion.* Refuse a section that meets itself moved by the pitch, or that
-> has the axis inside.
+> In the other order, 1.5 mm first and then 1 mm, the second fails too, with other
+> words: `the blend failed (status 1001): (...) Fillet Surface Computation
+> Failure`.
 
 ## Thickening leaves the surface behind
 
@@ -121,34 +127,54 @@ in the part the document describes.
 
 > **Thicken: an option to use up the surface**
 >
-> *Reproduce.* `SurfaceExtrude` a line, then `Thicken` the surface body by 2 mm as
-> a new body.
+> *Reproduce.*
+>
+> ```json
+> {"commands": [
+>   {"command": "sketch.create", "params": {"plane": "XY", "name": "Line"}},
+>   {"command": "sketch.line", "params": {"points": [[0, 0], [40, 0]]}},
+>   {"command": "sketch.finish", "params": {}},
+>   {"command": "surface.extrude", "params": {"sketch": "Line", "curves": ["l1"], "distance": 10, "body_name": "Sheet"}},
+>   {"command": "surface.thicken", "params": {"bodies": "Sheet", "thickness": 2, "body_name": "Wall"}}]}
+> ```
 >
 > *Expected.* A way to say that only the wall is wanted.
 >
-> *Actual.* The part has two bodies, the wall and the surface it was made from,
-> until a `Remove` takes the second away.
+> *Actual.* The design has two bodies, `Wall` (800 mm³) and the `Sheet` it was
+> made from, until a Remove takes the second away.
 
-## Threads with a taper or several starts
+## What two solids share has no volume when it is thinner than 1e-5 mm
 
-They build, but no closed form checks them here, and nothing in a rocket has
-asked for one.
+Neither answer is wrong. A frame of a part is kept to a nanometre, so a strip
+sits up to 5e-7 mm inside the flat it was put on: the proof sees that, and the
+boolean takes the two faces for one. A wire hole under the strip hides it from
+the proof, which gives no answer near a curved edge.
 
-*Here:* refused as unsupported, with the size that was asked for.
+*Here:* `cad/crates/rw-cad/src/placed/meet.rs`, `only_a_film`. Where the proof
+says that they share something and the boolean gives nothing in either order, one
+solid is moved out of the way by less than 2e-5 mm and the proof is asked again.
+If nothing is shared then, what was shared was thinner than that everywhere, and
+the answer is contact. If not, the pair stays unchecked.
 
-> **Thread: state what a tapered and a multi-start thread should measure**
+> **`interiors_disjoint`: say how deep an overlap is that the boolean does not see**
 >
-> *Reproduce.* `Thread` with `1/8-27 NPT`, and with `M16xPh3P1.5`, on a rod of the
-> right diameter.
+> *Reproduce.* Two blocks of 40 x 30 x 20 mm, one on the other and 5e-7 mm into
+> it. `interiors_disjoint` and `boolean(Intersect)`, which has nothing to give.
 >
-> *Expected.* The volume or the pitch diameter such a thread should have, in the
-> documentation or in a test, so that a program built on the kernel can check it.
+> *Expected.* A way to tell this from a real overlap that the boolean missed: the
+> depth, or a tolerance to pass.
 >
-> *Actual.* Both build, and we found nothing to hold the result against.
+> *Actual.* `Some(false)` and `None`. The proof works to 1e-9 of the size of the
+> two, the boolean to their tolerance of 2e-5 mm. `penetration_at` cannot settle
+> it for a printed carrier and a light strip in contact: with a tolerance of 1e-5
+> and two million polls its bracket is 0 to 6 mm.
+>
+> *And then.* With the strip 1.6e-9 mm off the carrier's flat, over a wire hole,
+> the proof took 32 s and was left open; 5e-7 mm off, it took 0.06 s.
 
 ## A fillet reads through a null pointer when the link is not optimised
 
-Seen on Linux x86_64 only, in the test program and never in the worker: the
+Seen on Linux x86_64 only, in our test program and never in the worker: the
 kernel's crates are compiled with `opt-level = 3` and thin LTO, and the program
 that contains them is linked with `opt-level = 0`.
 
@@ -156,16 +182,29 @@ that contains them is linked with `opt-level = 0`.
 (`RW_CAD_TEST_OPT=shipped`, see `scripts/cad/test.sh`). On macOS the unoptimised
 link works and is the quick default.
 
+*Not ready to file.* The steps below build upstream's own program the way ours was
+built when it died. Nobody has run them: they need Linux on x86_64 and a build of
+an hour or more. If the program does not die, the fault may be ours, and the draft
+goes.
+
 > **Null read in `SurfOfRevolution::rebuild_polar_converter_from` with thin LTO
 > and an unoptimised final crate (Linux x86_64)**
 >
-> *Reproduce.* Build a program on `solidcraft-doc` for `x86_64-unknown-linux-gnu`
-> with `lto = "thin"`, `codegen-units = 16`, `opt-level = 3`, its own crate with
-> `-C opt-level=0` (`cargo rustc --release -- -C opt-level=0`). In it, round
-> the upright edges of an extruded plate. Ours died in the first fillet it made.
+> *Reproduce.* At v0.77.0, whose release profile is `opt-level = 3`, `lto = "thin"`
+> and `codegen-units = 16`:
 >
-> *Expected.* What the same program does with `opt-level = 3`, and on macOS arm64
-> with either: the part.
+>     cargo rustc --release -p solidcraft-cli -- -C opt-level=0
+>     target/release/solidcraft-cli eval plate.json
+>
+> with this as `plate.json`:
+>
+> ```json
+> {"commands": [
+>   {"command": "solid.box", "params": {"length": 60, "width": 40, "height": 5}},
+>   {"command": "solid.fillet", "params": {"edges": [[0, 0, 2.5], [60, 0, 2.5], [60, 40, 2.5], [0, 40, 2.5]], "radius": 4}}]}
+> ```
+>
+> *Expected.* What the released program does: one solid of 11,931.33 mm³.
 >
 > *Actual.* SIGSEGV, `movsd (%rax),%xmm2` with `rax = 0`, in safe code and not at
 > the end of the stack. From the top: `rebuild_polar_converter_from`,
@@ -174,5 +213,25 @@ link works and is the quick default.
 > `AnalyticSupport::on_form`, `face_surface`, `solidcore_convert::brep::build`,
 > `blend::exact_round::on_kernel`, `blend::blend_session`.
 >
-> *Unknown.* Whether the fault is the kernel's or the compiler's. No smaller
-> program shows it yet.
+> *Unknown.* Whether the fault is the kernel's or the compiler's.
+
+## Not upstream's
+
+Three limits of ours that look like the kernel's and are not. v0.77.0 does all of
+this in its own program; each is ours to lift.
+
+- **A modelled thread has 30 turns at most because we are slow.** The kernel cuts
+  M6 over 30 mm in 1.6 s and over 40 mm in 2.2 s, in step with the length. An
+  edit that makes the first takes 16 s here, and one of 10 mm takes 4 s. Nearly
+  all of it is our mesher: `Net::nearest` (`cad/crates/rw-cad/src/facet/net.rs`)
+  goes through every point it has of a face for each point on the face's edges,
+  and a longer thread has more of both.
+- **A helix that runs into its own next turn is refused**, and need not be. The
+  kernel gives the union of the turns: a wire of 2 mm on a 20 mm coil with a pitch
+  of 1.9 mm, three turns, is 586.9177 mm³, which is the union by hand, and a
+  section with the axis inside is refused with the reason.
+- **Tapered and several-start threads are refused** for want of a number to hold
+  them to. A thread with several starts has the volume of one start of the same
+  pitch (`M16xPh3P1.5` and `M16x1.5` over 30 mm both give 5,371.6555 mm³), and
+  upstream's `crates/engine/src/thread_tests.rs` holds R 1/2 and 1/2-14 NPT to the
+  measures of their standards.

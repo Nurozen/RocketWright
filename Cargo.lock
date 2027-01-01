@@ -3082,6 +3082,7 @@ dependencies = [
  "notify",
  "notify-debouncer-full",
  "proptest",
+ "quick-xml",
  "rw-aero",
  "rw-api",
  "rw-cea-sys",

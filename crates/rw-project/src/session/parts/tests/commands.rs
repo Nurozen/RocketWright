@@ -1050,12 +1050,12 @@ fn a_flat_part_is_exported_as_a_drawing() {
     let out = export(&mut s, dry.clone()).unwrap();
     let can = [ExportFormat::Stl, ExportFormat::ThreeMf, ExportFormat::Step];
     assert_eq!(out.writable_formats, can);
-    assert!(
-        out.formats[3]
-            .reason
-            .as_ref()
-            .unwrap()
-            .contains("not square")
+    assert_eq!(
+        out.formats[3].reason.as_deref(),
+        Some(
+            "DXF and SVG need a flat part: Shroud is not flat, because a round face is not square \
+             to its flat sides. Export it as STL, 3MF or STEP."
+        )
     );
 
     let sharp = json!([{ "op": "suppress_feature", "feature": "Round" }]);
@@ -1178,14 +1178,14 @@ fn another_kernels_part_is_accepted_by_an_op() {
     let cad = Fake::of("pin-2", 1.5);
     let mut s = open_with(&d, &cad);
     let accept = json!([{ "op": "accept_rebuilt" }]);
-    let r = edit(&mut s, "shroud", accept.clone()).refused.unwrap();
-    assert!(r.hint.unwrap().contains("`differs`"));
     s.fill_parts().unwrap();
     let p = get(&mut s, "shroud");
     assert_eq!(p.state, rw_api::PartBuildState::Differs);
     let new = p.rebuilt.unwrap();
-    let out = done(&mut s, "shroud", accept);
+    let out = done(&mut s, "shroud", accept.clone());
     assert_eq!(out.numbers.as_ref(), Some(&new));
+    let r = edit(&mut s, "shroud", accept).refused.unwrap();
+    assert!(r.hint.unwrap().contains("`differs`"));
     assert_eq!(get(&mut s, "shroud").numbers, Some(new));
     assert_eq!(
         s.part_list().parts[0].state,

@@ -53,8 +53,8 @@ impl Session {
         let budget = max_bytes.saturating_sub(ENVELOPE_BYTES);
 
         if is_drawing(i.format) {
-            let plates = self.plates(&looked.request, &built)?;
-            let plates = plates.map_err(|why| not_flat(id, &why))?;
+            let plates = self.plates(id, &looked.request, &built)?;
+            let plates = plates.map_err(|why| not_flat(&why))?;
             let mut outlines = Vec::with_capacity(plates.len());
             for p in &plates {
                 outlines.push(self.drawing(&looked.request, p, chord)?);

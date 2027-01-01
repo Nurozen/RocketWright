@@ -15,7 +15,7 @@
   for what the call expected and one for what the part measures, the picture of
   the part cut open where the step changed it, and the new issues, in the words and
   the numbers of the app's Parts page; when it was refused, the reasons. With its
-  picture it stays under 280 px, so that a step and what is said of it are seen
+  picture it stays at about 280 px, and less for a part that is lower than wide, so that a step and what is said of it are seen
   together. The title
   wraps: a step is known by its title, so it is never cut. With nothing to list under the head (no
   changed metric, no diagnostic), the card is one row (data-form="compact"):
@@ -74,7 +74,7 @@
   .facts dt { color: var(--rw-muted); padding-right: 12px; }
   .facts dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .facts dd[data-issues="some"] { color: var(--rw-warning); }
-  .picture { display: block; width: 100%; max-height: 92px; margin: 2px 0 8px; object-fit: contain; border: 1px solid var(--rw-border); border-radius: calc(var(--rw-radius) - 2px); background: #f4f6f8; /* the paper it is drawn on (draw3d.rs) */ }
+  .picture { display: block; width: 100%; max-height: 112px; margin: 2px 0 8px; object-fit: contain; border: 1px solid var(--rw-border); border-radius: calc(var(--rw-radius) - 2px); background: #171c20; /* the ground it is drawn on (draw3d.rs) */ }
   .more, .empty { color: var(--rw-muted); font-size: 12.5px; margin-top: 8px; }
   .diag { margin-top: 8px; font-size: 12.5px; color: var(--rw-warning); }
   .actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }

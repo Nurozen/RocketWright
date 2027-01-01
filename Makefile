@@ -46,6 +46,10 @@ RW_DEBUG_BIN = $(RW_TARGET)/debug/rocketwright
 RW_PLAIN_BIN = $(RW_TARGET)/rw-plain/rocketwright
 RW_DOUBLES_BIN = $(RW_TARGET)/rw-doubles/rocketwright
 RW_STEP_BIN = $(RW_TARGET)/rw-step/rocketwright
+#   RW_SHIPPED_BIN  the optimised build the desktop app ships. Judge time with
+#                   this one only: the others add several times as much to
+#                   every call.
+RW_SHIPPED_BIN = $(RW_TARGET)/release/rocketwright
 # $(call install_bin,<dest>,<want doubles: yes|no>[,<feature it must name>]):
 # copies the fresh target/debug build to <dest> atomically, after checking its
 # --version names (or does not name) `doubles`, and names the third argument
@@ -72,7 +76,7 @@ endef
 
 .PHONY: help env-check check check-fast check-rust check-ts check-cea schema schema-check merge-gate audit docs-check test-gpu \
 	e2e wasm dev bombadil bombadil-replay bombadil-campaign parity cea-tables cea-data seed-fixture \
-	bar bar-visual bar-parity bar-agent bar-cad bar-cad-live bar-cad-check cad-pin-evidence cad-sync-gate bar-live bar-b2-live kit package bin-plain bin-doubles bin-step vendor-lecturn
+	bar bar-visual bar-parity bar-agent bar-cad bar-cad-live bar-cad-check cad-pin-evidence cad-sync-gate bar-live bar-b2-live kit package bin-plain bin-doubles bin-step bin-shipped vendor-lecturn
 
 help:
 	@echo "targets: env-check check check-fast check-cea schema schema-check merge-gate audit docs-check e2e wasm test-gpu dev bombadil parity cad-worker cad-test cad-e2e cad-bench"
@@ -204,7 +208,8 @@ occt:
 #               (scripts/cad/test.sh)
 #   cad-e2e     the part commands of the plain CLI on the real worker
 #   cad-bench   the time budgets of custom parts on this machine, as a table; never a
-#               gate. Builds the CLI as it ships (target/release). ONLY=open RUNS=5
+#               gate. Builds the CLI as it ships (bin-shipped). ONLY=open RUNS=5
+#               RW_CAD_WORKER=<file> takes that worker and builds none
 #   FORCE=1                     fetch again
 #   RW_SOLIDCRAFT_GIT=<url>     fetch from a mirror or a local clone
 RW_CAD_TARGET = $(abspath $(or $(CARGO_TARGET_DIR),cad/target))
@@ -229,9 +234,8 @@ cad-e2e: bin-plain cad-worker
 	RW_BIN="$(RW_PLAIN_BIN)" scripts/cad/real-worker.py
 	RW_CAD_WORKER="$(RW_CAD_WORKER_BIN)" $(CARGO) test -p rw-project --lib -- session::parts::tests::real session::parts::tests::reference
 
-cad-bench: cad-worker
-	$(CARGO) build --release --locked -p rw-cli --bin rocketwright
-	RW_BIN="$(abspath $(or $(CARGO_TARGET_DIR),target))/release/rocketwright" RW_CAD_WORKER="$(RW_CAD_WORKER_BIN)" \
+cad-bench: $(if $(RW_CAD_WORKER),,cad-worker) bin-shipped
+	RW_BIN="$(RW_SHIPPED_BIN)" RW_CAD_WORKER="$(or $(RW_CAD_WORKER),$(RW_CAD_WORKER_BIN))" \
 	  scripts/cad/bench.py $(if $(ONLY),--only "$(ONLY)",) $(if $(RUNS),--runs "$(RUNS)",)
 
 # Shell tests of the scripts that act on folders outside target/: build-occt.sh
@@ -577,7 +581,9 @@ kit:
 #   SIGNED=1      sign and notarize (macOS; the CSC_* and APPLE_API_* env, see the doc)
 #   RW_PACKAGE_CAD_WORKER=<file>  ship this CAD worker, not cad-worker's build
 #                 (never built here: it can take hours; missing is an error)
-package: vendor-lecturn wasm
+bin-shipped:
 	$(CARGO) build --release -p rw-cli --features step --bin rocketwright
+
+package: vendor-lecturn wasm bin-shipped
 	$(PNPM) --filter @rw/web build
 	node scripts/desktop/package.ts $(if $(TARGETS),--targets "$(TARGETS)",) $(if $(VERSION),--version "$(VERSION)",) $(if $(SIGNED),--signed,)

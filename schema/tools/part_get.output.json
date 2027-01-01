@@ -234,6 +234,17 @@
             }
           ],
           "description": "The screw thread it is, also when its turns are not in the shape."
+        },
+        "frame": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchFrame"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Of a sketch: where its axes are in the part. Absent with `outline`, and\nwhere only a build says it that is not at hand on this machine."
         }
       },
       "required": [
@@ -368,6 +379,55 @@
         "modelled"
       ],
       "description": "A screw thread, for whoever cuts, taps or measures it."
+    },
+    "PartSketchFrame": {
+      "type": "object",
+      "properties": {
+        "origin_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "x": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "y": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The way an extrusion of it goes: out of the face it lies on, unless it is\nflipped."
+        }
+      },
+      "required": [
+        "origin_mm",
+        "x",
+        "y",
+        "normal"
+      ],
+      "description": "The axes of a sketch in the part's: a place [x, y] of the sketch is\n`origin_mm + x * X + y * Y`. They are of length one and square to each other."
     },
     "PartNumbers": {
       "type": "object",

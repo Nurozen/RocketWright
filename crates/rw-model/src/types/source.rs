@@ -59,7 +59,7 @@ pub struct ProjectManifest {
 /// the CAD worker may take. Quantities here are written out, not computed.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct CadSettings {
-    /// The least room between a custom part and the wall of the tube it is in
+    /// The least room between a custom part and any wall around it in its tube
     /// (`RW-W154`). Absent or 0: any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clearance: Option<QLength>,

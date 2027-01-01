@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use rw_api::{PictureLook, SceneItem, ScenePlane, SceneRequest, SceneStyle};
+use rw_api::{PictureLook, SceneItem, ScenePaper, ScenePlane, SceneRequest, SceneStyle};
 use rw_model::components::appearance::Pbr;
 use rw_part::mesh::MeshFile;
 
@@ -49,6 +49,18 @@ const OFF: f64 = 1e-3;
 type Rgb = [f32; 3];
 
 const PAPER: Rgb = [0.905, 0.925, 0.945];
+
+// The colours of a drawing on the dark ground, linear. They are the app's:
+// its viewport's ground, the grey and the hatching of its cut rocket and its
+// text (`tokens.css`, `section.ts`).
+/// `--rw-bg-viewport-bottom`, #171c20.
+const GROUND: Rgb = [0.0086, 0.0116, 0.0144];
+/// #aab3b8 and #4e565b.
+const CUT: [Rgb; 2] = [[0.402, 0.451, 0.479], [0.0762, 0.0931, 0.1046]];
+/// `--rw-text-primary`, #e6e9ea.
+const LINE: Rgb = [0.791, 0.815, 0.823];
+/// How much is left of what lies behind the cut.
+const FAINT: f32 = 0.16;
 const STAND_IN: Rgb = [0.90, 0.36, 0.02];
 
 /// A mesh as this picture sees it: x to the right and y down, in samples, z
@@ -63,8 +75,9 @@ struct Seen<'a> {
     looks: Vec<Paint>,
     /// The edges of the shape.
     lines: Vec<Vec<[f64; 3]>>,
-    /// Where the plane cuts what is marked, and its colour.
-    marks: Vec<([[f64; 3]; 2], Rgb)>,
+    /// Where the plane cuts what is marked, its colour, and half the width of
+    /// the line in samples. On the dark ground all that is cut has such a line.
+    marks: Vec<([[f64; 3]; 2], Rgb, i64)>,
     /// Outline of the points: x and y.
     span: [(f64, f64); 2],
 }
@@ -80,6 +93,7 @@ struct Paint {
     /// How much of what is behind it is hidden, looked at squarely.
     cover: f32,
     style: SceneStyle,
+    marked: bool,
 }
 
 /// The plane as this picture sees it: `z` of a sample on it, and whether the
@@ -119,6 +133,7 @@ pub fn draw(req: &SceneRequest, meshes: &BTreeMap<String, MeshFile>) -> Result<R
         ]
     };
 
+    let dark = req.paper == ScenePaper::Dark;
     let mut seen = Vec::with_capacity(req.items.len());
     for item in &req.items {
         let mesh = (meshes.get(&item.mesh))
@@ -142,18 +157,30 @@ pub fn draw(req: &SceneRequest, meshes: &BTreeMap<String, MeshFile>) -> Result<R
         let faces = (mesh.faces.iter())
             .map(|f| match item.faces.get(&f.name) {
                 Some(l) if !f.name.is_empty() => {
-                    looks.push(paint(l, item.style));
+                    looks.push(Paint {
+                        marked: item.marked.contains(&f.name),
+                        ..paint(l, item.style)
+                    });
                     (looks.len() - 1) as u16
                 }
                 _ => 0,
             })
             .collect();
-        let marks = match &req.section {
-            Some(plane) if !item.marked.is_empty() => (cut_lines(item, mesh, plane).into_iter())
-                .map(|(ends, look)| (ends.map(&project), paint(look, item.style).base))
-                .collect(),
-            _ => Vec::new(),
-        };
+        let mut marks = Vec::new();
+        if let Some(plane) = &req.section {
+            let mut lines = |marked: bool, color: &dyn Fn(&Pbr) -> Rgb, wide: i64| {
+                let cut = cut_lines(item, mesh, plane, marked).into_iter();
+                marks.extend(cut.map(|(ends, look)| (ends.map(&project), color(look), wide)));
+            };
+            if dark {
+                lines(false, &|_| LINE, OUTLINE);
+            }
+            lines(
+                true,
+                &|look| paint(look, item.style).base,
+                MARK[usize::from(dark)],
+            );
+        }
         let span = [0, 1].map(|k| {
             points
                 .iter()
@@ -218,7 +245,7 @@ pub fn draw(req: &SceneRequest, meshes: &BTreeMap<String, MeshFile>) -> Result<R
                     }
                     let rows = n * BAND..((n + 1) * BAND).min(h);
                     let first = rows.start as usize * w as usize * 4;
-                    let band = Band::new(samples, &rows, night.as_ref());
+                    let band = Band::new(samples, &rows, night.as_ref(), dark);
                     let (px, glow) = band.drawn(&seen, cut.as_ref(), scale);
                     let mut all = done.lock().unwrap_or_else(|e| e.into_inner());
                     all.0[first..first + px.len()].copy_from_slice(&px);
@@ -253,6 +280,8 @@ struct Band<'n> {
     who: Vec<u32>,
     layers: Vec<Layer>,
     night: Option<&'n Night>,
+    /// Drawn on the dark ground ([`ScenePaper::Dark`]).
+    dark: bool,
     /// At night, the light given off at a sample.
     glow: Vec<Rgb>,
 }
@@ -262,7 +291,13 @@ impl<'n> Band<'n> {
         (wide, _): (usize, usize),
         rows: &std::ops::Range<u32>,
         night: Option<&'n Night>,
+        dark: bool,
     ) -> Band<'n> {
+        let ground = match night {
+            Some(_) => night::DARK,
+            None if dark => GROUND,
+            None => PAPER,
+        };
         let top = rows.start as i64 * FINE as i64 - MARGIN as i64;
         let rows = (rows.end - rows.start) as usize * FINE + 2 * MARGIN;
         let n = wide * rows;
@@ -271,10 +306,11 @@ impl<'n> Band<'n> {
             top,
             rows,
             depth: vec![f32::NEG_INFINITY; n],
-            color: vec![night.map_or(PAPER, |_| night::DARK); n],
+            color: vec![ground; n],
             who: vec![0; n],
             layers: Vec::new(),
             night,
+            dark,
             glow: vec![[0.0; 3]; night.map_or(0, |_| n)],
         }
     }
@@ -475,6 +511,12 @@ impl<'n> Band<'n> {
     fn lit(&self, p: &Paint, n: Rgb, xy: (f64, f64), z: f32, clear: bool) -> (Rgb, f32) {
         let (color, facing, n) = lit(p, n);
         let Some(night) = self.night else {
+            let faint = self.dark && !p.marked;
+            let color = if faint {
+                mix(GROUND, color, FAINT)
+            } else {
+                color
+            };
             return (color, facing);
         };
         let lamps = night.on(xy, f64::from(z), n, clear);
@@ -496,6 +538,7 @@ impl<'n> Band<'n> {
     fn inked(&self, c: Rgb) -> Rgb {
         let bright = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
         match self.night {
+            None if self.dark => mix(c, LINE, 0.2),
             _ if bright > 0.06 => c.map(|v| v * 0.22),
             None => c.map(|v| v + 0.16),
             Some(_) => c.map(|v| v + 0.02),
@@ -528,11 +571,16 @@ impl<'n> Band<'n> {
         if z <= self.depth[at] {
             return;
         }
-        let dark = stripe(xy, 7.0, n % 2 == 1);
-        let color = look.base.map(|c| {
-            let c = 0.12 + 0.80 * c;
-            if dark { c * 0.55 } else { c }
-        });
+        let other = n % 2 == 1;
+        let color = if self.dark {
+            CUT[usize::from(hatch(xy, other))]
+        } else {
+            let dark = stripe(xy, 7.0, other);
+            look.base.map(|c| {
+                let c = 0.12 + 0.80 * c;
+                if dark { c * 0.55 } else { c }
+            })
+        };
         let color = color.map(|c| c * self.drawn_at());
         self.depth[at] = z;
         self.color[at] = color;
@@ -643,7 +691,8 @@ impl<'n> Band<'n> {
     /// Draws the lines the plane cuts what is marked in, over the edges.
     fn marks(&mut self, s: &Seen<'_>, scale: f64) {
         let near = 1.0 / scale;
-        for ([a, b], color) in &s.marks {
+        for ([a, b], color, wide) in &s.marks {
+            let wide = *wide;
             let long = (b[0] - a[0]).abs().max((b[1] - a[1]).abs());
             if long.is_nan() || long >= 1e6 {
                 continue;
@@ -653,10 +702,10 @@ impl<'n> Band<'n> {
                 let t = i as f64 / steps as f64;
                 let p = [0, 1, 2].map(|k| a[k] + t * (b[k] - a[k]));
                 let (col, row) = (p[0].floor() as i64, p[1].floor() as i64 - self.top);
-                for dy in -MARK..=MARK {
-                    for dx in -MARK..=MARK {
+                for dy in -wide..=wide {
+                    for dx in -wide..=wide {
                         let (c, r) = (col + dx, row + dy);
-                        let round = dx * dx + dy * dy <= MARK * MARK;
+                        let round = dx * dx + dy * dy <= wide * wide;
                         if !round
                             || c < 0
                             || r < 0
@@ -711,17 +760,21 @@ impl<'n> Band<'n> {
     }
 }
 
-/// The lines the plane of the section cuts the marked faces in, and how each
-/// face looks.
+/// The lines the plane of the section cuts the faces in that are marked, or the
+/// others, and how each face looks.
 fn cut_lines<'i>(
     item: &'i SceneItem,
     mesh: &MeshFile,
     plane: &ScenePlane,
+    marked: bool,
 ) -> Vec<([[f64; 3]; 2], &'i Pbr)> {
     let mut out = Vec::new();
     for f in &mesh.faces {
-        let look = (item.marked.contains(&f.name)).then(|| item.faces.get(&f.name));
-        let Some(look) = look.flatten() else { continue };
+        let look = match item.faces.get(&f.name) {
+            Some(look) if item.marked.contains(&f.name) == marked => look,
+            None if !marked => &item.look,
+            _ => continue,
+        };
         for t in &mesh.triangles[f.triangles.start as usize..f.triangles.end as usize] {
             let p = t.map(|i| item.pose.apply(mesh.positions[i as usize].map(f64::from)));
             let off = p.map(|p| dot(plane.normal, p) - plane.at);
@@ -739,8 +792,11 @@ fn cut_lines<'i>(
     out
 }
 
-/// Half the width of the line round what is marked, in samples.
-const MARK: i64 = 3;
+/// Half the width of the line round what is marked, in samples: on white, and
+/// on the dark ground, where a picture is shown at half its size.
+const MARK: [i64; 2] = [3, 6];
+/// And of the one round all else that is cut, on the dark ground.
+const OUTLINE: i64 = 1;
 
 /// How far behind what is solid, in samples, a clear surface still counts as
 /// before it: a glass tube on the coupler that fills it.
@@ -750,6 +806,17 @@ const TOUCH: f32 = 0.2;
 fn stripe((x, y): (f64, f64), wide: f64, other: bool) -> bool {
     let along = if other { x - y } else { x + y };
     (along / (wide * FINE as f64 / 3.0)).rem_euclid(3.0) < 1.0
+}
+
+/// The hatching of a drawing: thin lines, far enough apart for a picture shown
+/// at half its size.
+fn hatch((x, y): (f64, f64), other: bool) -> bool {
+    let along = if other { x - y } else { x + y };
+    (along / FINE as f64).rem_euclid(13.0) < 2.5
+}
+
+fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    [0, 1, 2].map(|k| a[k] + t * (b[k] - a[k]))
 }
 
 fn paint(l: &Pbr, style: SceneStyle) -> Paint {
@@ -775,6 +842,7 @@ fn paint(l: &Pbr, style: SceneStyle) -> Paint {
             1.0 - 0.85 * through
         },
         style,
+        marked: false,
     }
 }
 
@@ -897,6 +965,7 @@ mod tests {
             section,
             items,
             look: PictureLook::Studio,
+            paper: ScenePaper::White,
         }
     }
 
@@ -1044,6 +1113,46 @@ mod tests {
         for (x, z) in [(3.0, 3.0), (5.0, 0.0), (0.0, 0.0)] {
             assert_eq!(at(&plain, x, z), at(&shown, x, z));
         }
+    }
+
+    /// On the dark ground the cut is the lightest, what is behind it is faint,
+    /// and what is marked has its colour in front of both.
+    #[test]
+    fn on_the_dark_ground_the_cut_stands_out() {
+        let plane = ScenePlane {
+            normal: [0.0, -1.0, 0.0],
+            at: 0.0,
+        };
+        let mut req = scene(vec![item("box", SceneStyle::Solid)], Some(plane));
+        let name = req.name();
+        req.paper = ScenePaper::Dark;
+        assert_ne!(req.name(), name);
+        let sum = |c: [u8; 3]| c.map(u32::from).iter().sum::<u32>();
+        let plain = draw(&req, &hollow()).unwrap();
+        assert_eq!(at(&plain, 5.0, 5.0), [0x17, 0x1c, 0x20]);
+        let behind = sum(at(&plain, 0.0, 0.0));
+        // Walls 20 px thick: the lightest of what a column of them has.
+        let most = |x0: f64| {
+            let all = (0..20).map(|k| sum(at(&plain, x0 + f64::from(k) / 10.0, 3.0)));
+            all.max().unwrap()
+        };
+        assert!(most(-1.0) > behind + 150, "{} {behind}", most(-1.0));
+        assert!(behind > sum(at(&plain, 5.0, 5.0)));
+        let line = at(&plain, 4.0, 1.0);
+        assert!(sum(line) > most(-1.0), "{line:?}");
+
+        let teal = Pbr {
+            color: [79, 216, 204],
+            ..resolve(None)
+        };
+        req.items[0].faces.insert("all".into(), teal);
+        req.items[0].marked.insert("all".into());
+        let marked = draw(&req, &hollow()).unwrap();
+        for (x, z) in [(4.0, 1.0), (-2.0, 0.5)] {
+            let [r, g, b] = at(&marked, x, z).map(i32::from);
+            assert!(g - r > 60 && b - r > 60, "{x} {z}: {r} {g} {b}");
+        }
+        assert!(sum(at(&marked, 0.0, 0.0)) > behind + 50);
     }
 
     /// A plate that looks at the eye, another edge-on beside it, and a lamp

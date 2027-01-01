@@ -66,6 +66,7 @@ impl Session {
             return Ok(self.refused(i, wrong.refusal(Some(op))));
         }
         self.permit(&Command::PartEdit(i.clone()), ctx)?;
+        self.refuse_outside(i, ctx.origin)?;
         match i.ops[0] {
             PartOp::DeletePart {} => return self.delete_part(i, ctx),
             PartOp::AcceptRebuilt {} => return self.accept_part(i, ctx),
@@ -322,6 +323,7 @@ impl Session {
             delta: self.checker.delta(&self.report, &self.report, None),
             warnings: Vec::new(),
             solids: None,
+            diagnostics: None,
         }
     }
 }

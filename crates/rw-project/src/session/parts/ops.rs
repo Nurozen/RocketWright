@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 
 use super::Session;
 use super::find::{Stop, Use, Wrong, feature, nearest, of_the_shape};
+use super::sketch::give_way;
 
 /// The lists of a sketch whose items have ids.
 const LISTS: [&str; 4] = ["entities", "constraints", "dimensions", "shapes"];
@@ -181,7 +182,8 @@ impl Session {
         let has = BTreeSet::new();
         renumber(d, &id, &mut given, &has)?;
         self.resolve_all(part, d, at, &mut given)?;
-        let made = feature_from_json(&id, &name, &given.into()).map_err(|ds| Wrong::of(&ds))?;
+        let mut made = feature_from_json(&id, &name, &given.into()).map_err(|ds| Wrong::of(&ds))?;
+        give_way(&mut made);
         d.doc.features.insert(at, made);
         d.ids.insert(name, id);
         Ok(())
@@ -228,7 +230,7 @@ impl Session {
                 v => whole.insert(k.clone(), v.clone()),
             };
         }
-        let new = loop {
+        let mut new = loop {
             let ds = match feature_from_json(&old.id, &old.name, &whole.clone().into()) {
                 Ok(f) => break f,
                 Err(ds) => ds,
@@ -245,6 +247,7 @@ impl Session {
                 whole.remove(k);
             }
         };
+        give_way(&mut new);
         d.doc.features[at] = Feature {
             suppressed: old.suppressed,
             record: old.record,
@@ -349,8 +352,9 @@ impl Session {
             dim.insert("value".to_owned(), value.clone());
         }
 
-        let new =
+        let mut new =
             feature_from_json(&old.id, &old.name, &whole.into()).map_err(|ds| Wrong::of(&ds))?;
+        give_way(&mut new);
         d.doc.features[at] = Feature {
             suppressed: old.suppressed,
             record: old.record,
@@ -529,7 +533,11 @@ impl Session {
 }
 
 /// Where a feature goes that comes after or before another.
-fn place(doc: &PartDoc, after: &Option<String>, before: &Option<String>) -> Result<usize, Wrong> {
+pub(super) fn place(
+    doc: &PartDoc,
+    after: &Option<String>,
+    before: &Option<String>,
+) -> Result<usize, Wrong> {
     match (after, before) {
         (Some(_), Some(_)) => Err(Wrong::new(
             "`after` and `before` are both given",

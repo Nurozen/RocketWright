@@ -49,6 +49,49 @@ describe("the names of a placement", () => {
     expect(labels.map((l) => l.id)).toEqual(["mate", "carrier"]);
   });
 
+  describe("of the part being placed", () => {
+    // A 1280 x 800 window: the part and the strip on it are small blocks in one another, so only one of them has a line.
+    const view = { width: 637, height: 486 };
+    const rocket: Rect = { x: 0, y: 336, w: 637, h: 51 };
+    const avoid: Rect[] = [{ x: 221, y: 0, w: 104, h: 120 }, { x: 0, y: 0, w: 221, h: 116 }, { x: 12, y: 424, w: 613, h: 62 }, { x: 317, y: 0, w: 320, h: 324 }];
+    const mate: CalloutAnchor = { id: "mate", text: "Mate", width: 31, points: [[144, 361]], aside: true };
+    const carrier: CalloutAnchor = { id: "carrier", text: "Light carrier", width: 75, accessory: 26, keep: true, points: [[35, 357], [33, 357], [32, 357]] };
+    const others: CalloutAnchor[] = [
+      { id: "tube", text: "Clear payload tube", width: 116, points: [[144, 361], [95, 361], [194, 361], [231, 361]] },
+      { id: "strip", text: "Light strip", width: 61, points: [[40, 361]] },
+      { id: "sled", text: "Electronics sled", width: 97, points: [[321, 357], [319, 357], [323, 357], [318, 357], [325, 357]] },
+      { id: "chute", text: "Parachute", width: 62, points: [[601, 361], [587, 361], [616, 361], [577, 361], [626, 361]] },
+    ];
+    const named = (all: CalloutAnchor[], obstacles: Rect[] = [rocket]) => layoutCallouts(all, { ...view, avoid, obstacles });
+
+    it("is there where another part has the same place and a shorter line", () => {
+      expect(named([mate, carrier, ...others]).map((l) => l.id)).toEqual(["mate", "carrier", "tube", "sled", "chute"]);
+    });
+
+    it("is there where more of the others would have theirs without it", () => {
+      // Across the one row under the rocket.
+      const wide = { ...carrier, width: 500 };
+      const without = named([{ ...wide, keep: false }, ...others]);
+      const labels = named([wide, ...others]);
+      expect(without.map((l) => l.id)).toEqual(["tube", "strip", "sled", "chute"]);
+      expect(labels.map((l) => l.id)).toContain("carrier");
+      expect(labels.length).toBeLessThan(without.length);
+    });
+
+    it("is there where the part is no wider than the mate's axis", () => {
+      expect(named([mate, { ...carrier, points: [[143, 357]] }]).map((l) => l.id)).toContain("carrier");
+    });
+
+    it("goes over the rocket only where there is no room beside it", () => {
+      const all: Rect = { x: 0, y: 118, w: 637, h: 306 };
+      expect(named([mate, { ...carrier, keep: false }, ...others], [all])).toEqual([]);
+      const over = named([mate, carrier, ...others], [all]);
+      expect(over.map((l) => l.id)).toEqual(["carrier"]);
+      for (const r of avoid) expect(rectsOverlap(over[0]!.box, r, 0)).toBe(false);
+      for (const l of named([mate, carrier, ...others])) expect(rectsOverlap(l.box, rocket, 0)).toBe(false);
+    });
+  });
+
   it("are as wide as their text, with the button right after it", () => {
     const [label] = layoutCallouts([anchors[1]!], { width: 900, height: 700, obstacles: [TUBE] });
     expect(label!.box.w).toBe(76 + 12 + 26);

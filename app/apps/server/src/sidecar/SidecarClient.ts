@@ -54,18 +54,20 @@ export interface SidecarStartOptions {
  * one, can take longer (ten solids at up to 5 s each, plus STEP's mesh
  * pass; R3.5), and the sidecar keeps computing after the client gives up,
  * so the caller would see a timeout for work that then lands. A tool that may
- * have custom parts built first (`builds_parts` in `rw-project`) waits for the
- * CAD worker, up to 120 s a part. Those tools get 300 s; every other call keeps
- * the SDK default.
+ * have custom parts built first, or ask how they fit (`builds_parts` in
+ * `rw-project`), waits for the CAD worker, up to 120 s a part. Those tools get
+ * 300 s; every other call keeps the SDK default.
  */
 export const LONG_TOOL_TIMEOUT_MS = 300_000;
 const LONG_TOOLS: ReadonlySet<string> = new Set([
+  "design_check",
   "export_file",
   "export_preview",
   "part_edit",
   "part_get",
   "part_names",
   "component_faces",
+  "component_outlines",
   "part_measure",
   "part_sketch",
   "part_render",

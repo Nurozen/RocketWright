@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use rw_api::{
     ApiError, ApiErrorCode, CallCtx, PartRenderIn, PartView, PictureFrom, PictureLook, SceneCamera,
-    SceneItem, ScenePlane, ScenePose, SceneRequest, SceneStyle, SectionCut,
+    SceneItem, ScenePaper, ScenePlane, ScenePose, SceneRequest, SceneStyle, SectionCut,
 };
 use rw_model::components::appearance::{self, Pbr};
 use rw_model::parts::PartUse;
@@ -444,6 +444,7 @@ impl Stage {
                 section: plane,
                 items: self.items,
                 look: PictureLook::Studio,
+                paper: ScenePaper::White,
             },
             meshes: self.meshes,
             notes: self.notes,

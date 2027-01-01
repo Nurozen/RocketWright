@@ -28,7 +28,7 @@ import { UndrawnParts, undrawnAttrs } from "./UndrawnParts.tsx";
 import { SECTION_AT_MAX, type AssemblyModel } from "./scene.ts";
 import { ASSEMBLY_SPACING } from "./explode.ts";
 import { StillPanel } from "./StillPanel.tsx";
-import { SECTION_BAR_HEIGHT, SECTION_BAR_WIDTH, SectionBar } from "./SectionBar.tsx";
+import { SECTION_BAR_HEIGHT, SECTION_BAR_WIDTH, SECTION_NOTE_WIDTH, SectionBar } from "./SectionBar.tsx";
 import { BrightnessBar, LOOK_SWITCH, LookSwitch } from "./LookControls.tsx";
 import { NIGHT_BACKDROP, NIGHT_BRIGHTNESS, type Look } from "./look.ts";
 import { isLit } from "./night.ts";
@@ -144,6 +144,8 @@ export interface ViewportProbeApi {
    * state: the tween's end is the store's explode either way.
    */
   seekExplode(t: number | null): void;
+  /** The room between the drawn rocket and the nearest edge of the view (px); less than 0 where some of it is out of the view. */
+  room(): number;
   /** Screen centres of the visible parts (canvas px), for motion checks on captured clips. */
   screenCentres(): Record<string, [number, number]>;
   /** Unit screen direction (px, y down) of the body axis. */
@@ -253,7 +255,7 @@ function occludersFor(w: number, h: number, inset: Insets, sectionBar = false): 
   if (inset.whole !== null) out.push({ x: 0, y: 0, w: WHOLE_AT + inset.whole.w, h: WHOLE_AT + inset.whole.h });
   if (sectionBar) {
     const right = barRight(h, inset);
-    const bar = Math.min(w - right - 24, SECTION_BAR_WIDTH);
+    const bar = Math.min(w - right - 24, SECTION_BAR_WIDTH + (inset.whole === null ? 0 : SECTION_NOTE_WIDTH));
     out.push({ x: (w - right - bar) / 2, y: h - SECTION_BAR_HEIGHT, w: bar, h: SECTION_BAR_HEIGHT });
   }
   if (inset.right > 0) out.push({ x: w - inset.right - 8, y: 0, w: inset.right + 8, h: Math.min(h, inset.height ?? h) });
@@ -343,7 +345,7 @@ export function AssemblyViewport({
     let alive = true;
     const relayout = () => {
       if (!alive) return;
-      setOverlay(computeOverlay(engine, live.current.state, namesRef.current, insets(), live.current.labelOnly, live.current.pool, live.current.buildModel === undefined, mateFrame(live.current.mate, live.current.evaluated), live.current.stations, live.current.placing !== null, live.current.night && live.current.mate == null ? new Set([...live.current.state.selected, ...(hovered.current === null ? [] : [hovered.current])]) : null));
+      setOverlay(computeOverlay(engine, live.current.state, namesRef.current, insets(), live.current.labelOnly, live.current.pool, live.current.buildModel === undefined, mateFrame(live.current.mate, live.current.evaluated), live.current.stations, live.current.placing, live.current.night && live.current.mate == null ? new Set([...live.current.state.selected, ...(hovered.current === null ? [] : [hovered.current])]) : null));
     };
     const fit = (w: number, h: number) => {
       engine.setOccluders(occludersFor(w, h, insets(), barInTheWay(live.current)));
@@ -684,6 +686,7 @@ export function AssemblyViewport({
           text={sectionText(state.sectionAt ?? 0, model.sectionDepth(), formatLength)}
           onChange={onSectionAt}
           onCentre={() => onSectionAt(0)}
+          note={placing !== null && state.uncut?.includes(placing) === true ? `${names.get(placing) ?? placing} shown whole` : undefined}
         />
       )}
       {looks && <LookSwitch look={night ? "night" : "studio"} right={lookRight(edge, !insetOpen)} onLook={(look) => onLook({ look })} />}
@@ -746,8 +749,8 @@ function AxisGizmo({ axes, right, top, view }: { axes: GizmoAxis[]; right: numbe
   );
 }
 
-/** `pool`: draw the studio light pool; `assembly`: the meshed assembly (labels spread evenly), else a page's own scene; `named`: at Night, the only parts with their names. */
-function computeOverlay(engine: ViewportEngine, state: EngineState, names: ReadonlyMap<string, string>, inset: Insets, only: ReadonlySet<string> | null, pool: boolean, assembly: boolean, mate: MateFrame | null, stations: readonly Station[], placing: boolean, named: ReadonlySet<string> | null = null): Overlay {
+/** `pool`: draw the studio light pool; `assembly`: the meshed assembly (labels spread evenly), else a page's own scene; `named`: at Night, the only parts with their names; `placing`: the part being placed. */
+function computeOverlay(engine: ViewportEngine, state: EngineState, names: ReadonlyMap<string, string>, inset: Insets, only: ReadonlySet<string> | null, pool: boolean, assembly: boolean, mate: MateFrame | null, stations: readonly Station[], placing: string | null, named: ReadonlySet<string> | null = null): Overlay {
   const parts = engine.model ? engine.screenParts() : [];
   // Internal parts are labelled once they are visible: pulled out, x-rayed, or cut open.
   const showInternal = state.explode >= INTERNAL_LABEL_EXPLODE || state.showInternals || state.section;
@@ -766,8 +769,8 @@ function computeOverlay(engine: ViewportEngine, state: EngineState, names: Reado
   const under = engine.model === null || (state.focus ?? []).length > 0 ? [] : stationsOnScreen(engine, stations, h - (state.section ? SECTION_BAR_HEIGHT : 0) - 34);
   const avoid = [...occludersFor(w, h, inset, state.section), ...under.map((s) => ({ x: s.x - 20, y: s.y - 14, w: 40, h: 46 }))];
   const opts: LabelLayoutOptions = { width: w, height: h, charWidth: LABEL_CHAR_WIDTH, normal, avoid, obstacles: engine.partFootprints(16), spread: assembly ? "even" : "alternate" };
-  const labels = placing ? callouts(engine, anchors, mark, selected, avoid) : assembly ? seated(engine, anchors, opts, new Set(state.selected.filter((id) => showInternal || engine.model?.parts.get(id)?.internal !== true)), state.showInternals) : layoutLabels(anchors, opts);
-  return { labels, gizmo: gizmoAxes(engine.basis(), GIZMO_SIZE), axis: engine.axisGaps(), anim: engine.explodeAnimState(), pool: pool ? engine.poolOnScreen() : null, mate: mark, stations: under, span: placing ? engine.span() : null };
+  const labels = placing !== null ? callouts(engine, anchors, mark, placing, selected, avoid) : assembly ? seated(engine, anchors, opts, new Set(state.selected.filter((id) => showInternal || engine.model?.parts.get(id)?.internal !== true)), state.showInternals) : layoutLabels(anchors, opts);
+  return { labels, gizmo: gizmoAxes(engine.basis(), GIZMO_SIZE), axis: engine.axisGaps(), anim: engine.explodeAnimState(), pool: pool ? engine.poolOnScreen() : null, mate: mark, stations: under, span: placing !== null ? engine.span() : null };
 }
 
 /** How far inside its part a leader ends (px), to ask what is there: on the outline itself there may be nothing. */
@@ -815,8 +818,8 @@ const ACROSS = [0.5, 0.35, 0.65, 0.2, 0.8, 0.12, 0.88, 0.05, 0.95] as const;
 /** Places looked for on each part: every one is a pick, and this runs with each frame of a turn. */
 const PLACES = 5;
 
-/** The names of a placement: the part and what it is on first, each line ending where a click would find that part. */
-function callouts(engine: ViewportEngine, parts: readonly { id: string; text: string; accessory: number; order: number }[], mark: MateOnScreen | null, selected: ReadonlySet<string>, avoid: readonly Rect[]): PlacedLabel[] {
+/** The names of a placement: the part and what it is on first, each line ending where a click would find that part. The one being placed is named also where others hide it. */
+function callouts(engine: ViewportEngine, parts: readonly { id: string; text: string; x: number; y: number; accessory: number; order: number }[], mark: MateOnScreen | null, placing: string, selected: ReadonlySet<string>, avoid: readonly Rect[]): PlacedLabel[] {
   const { w, h } = engine.viewSize();
   const slices = bridged(engine.partFootprints(48));
   const free = (x: number, y: number) => x > 6 && y > 6 && x < w - 6 && y < h - 6 && !avoid.some((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
@@ -841,7 +844,11 @@ function callouts(engine: ViewportEngine, parts: readonly { id: string; text: st
     return out.length > 0 ? out : thin.slice(0, PLACES);
   };
   const chosen = [...parts].sort((a, b) => Number(selected.has(b.id)) - Number(selected.has(a.id)) || a.order - b.order);
-  const anchors: CalloutAnchor[] = chosen.map((p) => ({ id: p.id, text: p.text, width: textWidth(p.text), accessory: p.accessory, points: seen(p.id) }));
+  const anchors: CalloutAnchor[] = chosen.map((p) => {
+    const keep = p.id === placing;
+    const points = seen(p.id);
+    return { id: p.id, text: p.text, width: textWidth(p.text), accessory: p.accessory, keep, points: keep && points.length === 0 && free(p.x, p.y) ? [[p.x, p.y]] : points };
+  });
   if (mark !== null && free(mark.x, mark.y)) anchors.unshift({ id: MATE_LABEL, text: "Mate", width: textWidth("Mate"), points: [[mark.x, mark.y]], aside: true });
   return layoutCallouts(anchors, { width: w, height: h, avoid, obstacles: slices });
 }
@@ -950,6 +957,10 @@ function probeApi(engine: ViewportEngine, canvas: HTMLCanvasElement, mateAt: (x:
         out[p.id] = row;
       }
       return out;
+    },
+    room() {
+      const { w, h } = engine.viewSize();
+      return Math.min(...engine.partFootprints().flatMap((r) => [r.x, r.y, w - r.x - r.w, h - r.y - r.h]));
     },
     screenCentres() {
       const out: Record<string, [number, number]> = {};

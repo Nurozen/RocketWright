@@ -7,10 +7,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use rw_part::worker::{CadError, CadErrorCode, Call, Reply, ReplyBody, Request};
+use rw_api::PartSketchSolved;
+use rw_part::worker::{
+    CadError, CadErrorCode, Call, DeadlineClass, Reply, ReplyBody, Request, SketchDrag,
+};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use super::process::{Outgoing, Worker};
-use super::{CadAnswer, CadConfig, CadLimits, CadRequest, CadRole, CadService};
+use super::{CadAnswer, CadConfig, CadLimits, CadRequest, CadRole, CadService, HeldSketch};
 
 /// Runs up to three worker processes, one per [`CadRole`], from one program.
 ///
@@ -53,6 +58,72 @@ impl CadSupervisor {
         std::thread::spawn(move || end_when_idle(&slot, serial, idle));
         Ok(running)
     }
+
+    /// Sends `message` when its turn comes and reads the answer.
+    fn ask<R: Answering>(&self, q: &Asking, message: Outgoing) -> Result<(R, Vec<u8>), CadError> {
+        let limits = *self.limits.lock().unwrap_or_else(|e| e.into_inner());
+        let mut turn = Slot::take_turn(self.slot(q.role), q.preview)?;
+        // Between requests a worker can be killed from outside.
+        let kept = turn.running.take().and_then(Running::if_alive);
+        let mut running = match kept {
+            Some(running) => running,
+            None => self.start(q.role)?,
+        };
+        // Every early return below drops the worker, which kills it.
+        let worker = &mut running.worker;
+        let limit = limits.deadline(q.deadline);
+        let (reply, payload) = worker.exchange(message, q.what, limit, limits.memory_bytes)?;
+        let reply: R = serde_json::from_str(reply.get())
+            .map_err(|e| bad_reply(q.what, &format!("it cannot be read: {e}")))?;
+        if reply.id() != q.id {
+            return Err(bad_reply(q.what, "it answers another request"));
+        }
+        if q.ends {
+            running.worker.close();
+        } else if !worker.is_over(limits.memory_bytes) {
+            turn.running = Some(running);
+        }
+        Ok((reply, payload))
+    }
+}
+
+/// What the supervisor has to know of a request.
+struct Asking {
+    id: u64,
+    role: CadRole,
+    deadline: DeadlineClass,
+    preview: bool,
+    what: &'static str,
+    /// The worker exits after it.
+    ends: bool,
+}
+
+/// The answer to a request, as it is read.
+trait Answering: DeserializeOwned {
+    fn id(&self) -> u64;
+}
+
+impl Answering for Reply {
+    fn id(&self) -> u64 {
+        self.id
+    }
+}
+
+/// [`Reply`] to a frame of a drag, read at once as the API has it: many of them
+/// come a second.
+#[derive(Deserialize)]
+struct FrameReply {
+    id: u64,
+    #[serde(default)]
+    result: Option<PartSketchSolved>,
+    #[serde(default)]
+    error: Option<CadError>,
+}
+
+impl Answering for FrameReply {
+    fn id(&self) -> u64 {
+        self.id
+    }
 }
 
 impl Default for CadSupervisor {
@@ -72,41 +143,47 @@ impl Drop for CadSupervisor {
 
 impl CadService for CadSupervisor {
     fn call(&self, request: CadRequest) -> Result<CadAnswer, CadError> {
-        let what = request.call.name();
-        let limits = *self.limits.lock().unwrap_or_else(|e| e.into_inner());
-        let limit = limits.deadline(request.deadline);
-        let ends = matches!(request.call, Call::Shutdown);
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let asking = Asking {
+            id: self.next_id.fetch_add(1, Ordering::Relaxed),
+            role: request.role,
+            deadline: request.deadline,
+            preview: request.preview,
+            what: request.call.name(),
+            ends: matches!(request.call, Call::Shutdown),
+        };
         let message = Request {
-            id,
+            id: asking.id,
             deadline: request.deadline,
             call: request.call,
         };
         let message = Outgoing::new(&message, request.payload)?;
-
-        let mut turn = Slot::take_turn(self.slot(request.role), request.preview)?;
-        // Between requests a worker can be killed from outside.
-        let kept = turn.running.take().and_then(Running::if_alive);
-        let mut running = match kept {
-            Some(running) => running,
-            None => self.start(request.role)?,
-        };
-        // Every early return below drops the worker, which kills it.
-        let worker = &mut running.worker;
-        let (reply, payload) = worker.exchange(message, what, limit, limits.memory_bytes)?;
-        let reply: Reply = serde_json::from_value(reply)
-            .map_err(|e| bad_reply(what, &format!("it cannot be read: {e}")))?;
-        if reply.id != id {
-            return Err(bad_reply(what, "it answers another request"));
-        }
-        if ends {
-            running.worker.close();
-        } else if !worker.is_over(limits.memory_bytes) {
-            turn.running = Some(running);
-        }
+        let (reply, payload) = self.ask::<Reply>(&asking, message)?;
         match reply.body {
             ReplyBody::Result(output) => Ok(CadAnswer { output, payload }),
             ReplyBody::Error(e) => Err(e),
+        }
+    }
+
+    fn drag(&self, held: &HeldSketch, drag: &SketchDrag) -> Result<PartSketchSolved, CadError> {
+        let asking = Asking {
+            id: self.next_id.fetch_add(1, Ordering::Relaxed),
+            role: CadRole::Sketch,
+            deadline: DeadlineClass::Call,
+            preview: true,
+            what: "solve_sketch",
+            ends: false,
+        };
+        let message = held.outgoing(asking.id, drag)?;
+        match self.ask::<FrameReply>(&asking, message)?.0 {
+            FrameReply {
+                result: Some(solved),
+                ..
+            } => Ok(solved),
+            FrameReply { error: Some(e), .. } => Err(e),
+            _ => Err(bad_reply(
+                asking.what,
+                "it has neither a result nor an error",
+            )),
         }
     }
 

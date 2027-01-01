@@ -41,6 +41,11 @@ pub struct MutationOut {
     /// no CAD worker to say so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solids: Option<Box<rw_check::SolidsReport>>,
+    /// With `solids`: all the checks would say of the rocket then, in place of
+    /// what they say now. `delta.new_diagnostics` has those of a code and a path
+    /// that were not there; one that stays can have other numbers in its message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<Vec<rw_model::Diagnostic>>,
 }
 
 /// One metric compared between two runs, versions, or a run and a golden.
@@ -198,7 +203,8 @@ pub struct ModelPatchIn {
     #[serde(default)]
     pub dry_run: bool,
     /// With `dry_run`: wait until the solids are checked as they would be, and
-    /// return what is found in `solids`. Every new place takes seconds, so ask
+    /// return what is found in `solids`, and in `diagnostics` all the checks
+    /// would say. Every new place takes seconds, so ask
     /// where a part comes to rest and not while it moves.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub solids: bool,

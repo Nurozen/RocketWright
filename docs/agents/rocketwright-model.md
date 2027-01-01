@@ -837,8 +837,9 @@ the document. It then has a mass, a place and a look like any other, and
   `copies`, `built`, and `mount`: `current`, `pending` (something it depends on
   is not built) or `invalid` (it names something that is not there).
 - `"dry_run": true, "solids": true` tries a place without writing it. `solids` in
-  the reply has the room left to the tube's wall (`fits`, `clearance` in m) and
-  what the part would touch or run into (`meetings`).
+  the reply has the room left to the nearest wall around the part (`fits`:
+  `clearance` in m, and `wall`, what it is to) and what the part would touch or run
+  into (`meetings`).
 
 ```sh
 rw part place sled --to electronics_bay.mid --at mid --material petg
@@ -1474,7 +1475,7 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-W151` | `part-not-built` | warning | A placed custom part is not built for what the project says now, so its size, its material mass and its centre of mass are missing. |
 | `RW-W152` | `part-drag` | warning | A custom part is placed on the outside of the airframe, and its drag is not modelled. |
 | `RW-W153` | `part-mount-pending` | warning | What a custom part is mounted on is not worked out for what the project says now, so the part is where `attach` alone puts it. |
-| `RW-W154` | `part-clearance` | warning | A custom part is closer to the wall of its tube than the `clearance` of the project's `[cad]` table. Off until a project sets one. |
+| `RW-W154` | `part-clearance` | warning | A custom part is closer to a wall around it, that of its tube or of something in the tube, than the `clearance` of the project's `[cad]` table. Off until a project sets one. |
 | `RW-W155` | `opening-covered` | warning | Something is within 5 mm of the mouth of a hole that its custom part marks `keep_clear`. |
 | `RW-W156` | `part-thin-wall` | warning | The thinnest wall of a custom part is thinner than the project prints (`min_wall` in the `[cad]` table, 0.8 mm unless set). A part with a stated mass is bought and not measured. |
 | `RW-W157` | `part-too-big` | warning | A custom part is larger than the printer bed, whichever side it stands on and however it is turned (`bed` in the `[cad]` table, 256 x 256 x 256 mm unless set). |

@@ -624,7 +624,9 @@ impl State {
     /// reaches the owner (the CLI's own check, `forward::owner_knows`).
     /// Until then, asks the owner for its tools, once.
     fn release(&mut self, sends: &mut Sends) {
-        let Some(tools) = self.tools.clone() else {
+        // Borrowed and put back: the list is most of a megabyte, and a drag comes
+        // through here sixty times a second.
+        let Some(tools) = self.tools.take() else {
             if self.tools_asked.is_none() && !self.held.is_empty() {
                 let id = self.next_id();
                 self.tools_asked = Some(id_key(&id));
@@ -671,6 +673,7 @@ impl State {
                 }
             }
         }
+        self.tools = Some(tools);
     }
 
     /// Records an upstream line; returns it for the client unless it

@@ -3,9 +3,10 @@
 //! that becomes the outline the writers of components' DXF and SVG files take.
 
 use rw_api::ApiError;
+use rw_part::document::{PartDoc, RefKind};
 use rw_part::worker::{
-    BuildPart, Call, CheckPlate, FaceOutline, OutlineCurve, OutlineFace, OutlineLoop, Output,
-    PartBuilt, Plate,
+    BodyReport, BuildPart, Call, CheckPlate, FaceOutline, OutlineCurve, OutlineFace, OutlineLoop,
+    Output, PartBuilt, Plate,
 };
 use rw_solid::outline::Outline;
 use rw_solid::tree::{Contour2, Point2, Region2, Seg2, contour_moved};
@@ -16,9 +17,11 @@ use super::{Session, bad_answer};
 const HALVINGS: u32 = 12;
 
 impl Session {
-    /// The two flat faces of every body of a part, or why it is no plate.
+    /// The two flat faces of every body of the part `id`, or a sentence, without
+    /// its full stop, that says why it is no plate.
     pub(super) fn plates(
         &mut self,
+        id: &str,
         part: &BuildPart,
         built: &PartBuilt,
     ) -> Result<Result<Vec<Plate>, String>, ApiError> {
@@ -36,10 +39,7 @@ impl Session {
                 (Some(p), _) => out.push(p.clone()),
                 (None, why) => {
                     let why = why.as_deref().unwrap_or("it is not a plate");
-                    return Ok(Err(match built.bodies.len() {
-                        1 => why.to_owned(),
-                        _ => format!("{}: {why}", b.label),
-                    }));
+                    return Ok(Err(not_flat(self.document(id)?, built, b, why)));
                 }
             }
         }
@@ -66,6 +66,46 @@ impl Session {
             _ => Err(bad_answer("the worker was asked for an outline")),
         }
     }
+}
+
+/// Why the body `b` is no plate, for a person. The worker has a face by its
+/// label, which quotes the feature and the sketch's entities; here it is the
+/// feature's name alone.
+fn not_flat(doc: &PartDoc, built: &PartBuilt, b: &BodyReport, why: &str) -> String {
+    let who = match built.bodies.len() {
+        1 => doc.name.clone(),
+        _ => format!("{} of {}", b.label, doc.name),
+    };
+    let heights = why
+        .strip_prefix("its flat faces are at ")
+        .and_then(|w| w.strip_suffix(" different heights, not two"));
+    let because = if let Some(n) = heights {
+        format!("it has flat faces at {n} heights instead of two")
+    } else if let Some(face) = why.strip_suffix(" is not square to its flat faces") {
+        let what = match face.strip_prefix('"').and_then(|f| f.strip_suffix('"')) {
+            Some(label) => face_of(doc, built, &b.name, label),
+            None => face.to_owned(),
+        };
+        format!("{what} is not square to its flat sides")
+    } else {
+        why.to_owned()
+    };
+    format!("{who} is not flat, because {because}")
+}
+
+fn face_of(doc: &PartDoc, built: &PartBuilt, body: &str, label: &str) -> String {
+    let named = (built.named.iter())
+        .find(|n| n.kind == RefKind::Face && n.body == body && n.label == label);
+    let kind = match named.and_then(|n| n.shape.as_deref()) {
+        Some("plane") => "a flat face",
+        Some("cylinder") => "a round face",
+        _ => "a face",
+    };
+    let feature = named.and_then(|n| {
+        let id = n.feature.as_deref()?;
+        doc.features.iter().find(|f| f.id == id)
+    });
+    feature.map_or_else(|| kind.to_owned(), |f| format!("{kind} of {}", f.name))
 }
 
 fn outline(face: &FaceOutline, tolerance: f64) -> Option<Outline> {
@@ -241,7 +281,49 @@ impl Spline<'_> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    #[test]
+    fn a_part_that_is_not_flat_is_told_in_plain_words() {
+        let text = include_str!("../../../../../fixtures/night-launch-lit/parts/carrier.part.toml");
+        let doc = rw_part::document::parse("parts/carrier.part.toml", text).unwrap();
+        let bore = doc.features.iter().find(|f| f.name == "Bore").unwrap();
+        let label = "round face of \"Bore\" from `c6`, diameter 35 mm";
+        let body = |name: &str, label: &str| {
+            json!({ "name": name, "label": label, "volume": 1.0, "area": 1.0,
+                "center": [0, 0, 0], "min": [0, 0, 0], "max": [1, 1, 1] })
+        };
+        let built: PartBuilt = serde_json::from_value(json!({
+            "summary": { "bodies": 1, "volume": 1.0, "area": 1.0, "center": [0, 0, 0],
+                "inertia": [0, 0, 0, 0, 0, 0], "min": [0, 0, 0], "max": [1, 1, 1], "names": { "count": 1, "hash": "" } },
+            "features": [],
+            "bodies": [body("b1", "Ring")],
+            "named": [{ "kind": "face", "body": "b1", "name": "f1/side", "label": label,
+                "exact": true, "shape": "cylinder", "feature": bore.id }]
+        }))
+        .unwrap();
+        let said = |built: &PartBuilt, why: &str| not_flat(&doc, built, &built.bodies[0], why);
+        assert_eq!(
+            said(
+                &built,
+                &format!("\"{label}\" is not square to its flat faces")
+            ),
+            "Light carrier is not flat, because a round face of Bore is not square to its flat sides"
+        );
+        assert_eq!(
+            said(&built, "\"\" is not square to its flat faces"),
+            "Light carrier is not flat, because a face is not square to its flat sides"
+        );
+        let mut two = built.clone();
+        two.bodies.push(two.bodies[0].clone());
+        assert_eq!(
+            said(&two, "its flat faces are at 3 different heights, not two"),
+            "Ring of Light carrier is not flat, because it has flat faces at 3 heights instead \
+             of two"
+        );
+    }
 
     /// A quarter of a circle as a rational spline, and the two lines that close
     /// it.
