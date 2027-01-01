@@ -41,6 +41,13 @@ const ROUND = 5e-4;
 /** Two stretches that meet at less than this go on smoothly (the sine of the angle). */
 const SMOOTH = 0.01;
 
+/** More than one of it: "copies of a symbol", "hatches". */
+function several(what: string): string {
+  const [thing = what, ...of] = what.split(" of ");
+  const many = /[^aeiou]y$/.test(thing) ? `${thing.slice(0, -1)}ies` : /(s|x|ch|sh)$/.test(thing) ? `${thing}es` : `${thing}s`;
+  return [many, ...of].join(" of ");
+}
+
 /** Collects the curves of a file. Every length is the file's. */
 export class Pen {
   readonly curves: FileCurve[] = [];
@@ -51,7 +58,7 @@ export class Pen {
     this.missed.set(what, (this.missed.get(what) ?? 0) + 1);
   }
   left(): string[] {
-    return [...this.missed].map(([what, n]) => (n === 1 ? `1 ${what}` : `${n} ${what}s`));
+    return [...this.missed].map(([what, n]) => `${n} ${n === 1 ? what : several(what)}`);
   }
 
   line(a: P2, b: P2): void {

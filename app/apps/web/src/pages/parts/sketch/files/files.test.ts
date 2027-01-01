@@ -86,6 +86,7 @@ describe("a DXF drawing", () => {
     const got = readDxf(dxf("0 LINE 10 0 20 0 11 1 21 0 0 TEXT 1 A 0 MTEXT 1 B 0 DIMENSION 2 D 0 LINE 67 1 10 0 20 0 11 9 21 9"));
     expect(kinds(got)).toEqual(["line"]);
     expect(got.left).toEqual(["2 texts", "1 dimension"]);
+    expect(readDxf(dxf("0 LINE 10 0 20 0 11 1 21 0 0 HATCH 0 HATCH 0 MESH 0 MESH 0 3DFACE 0 3DFACE")).left).toEqual(["2 hatches", "2 3D meshes", "2 3D faces"]);
     expect(() => readDxf("hello\nthere")).toThrow("This is not a DXF drawing.");
     expect(() => readDxf("AutoCAD Binary DXF\r\n\x1a\0")).toThrow(/binary DXF/);
   });
@@ -138,6 +139,7 @@ describe("an SVG picture", () => {
     expect(kinds(got)).toEqual(["line", "line", "line", "line", "arc", "arc", "arc", "arc", "line", "line", "line", "ellipse"]);
     expect(boxOf(got.curves.slice(0, 8))).toMatchObject({ min: [expect.closeTo(0, 6), expect.closeTo(-20, 6)], max: [expect.closeTo(10, 6), expect.closeTo(0, 6)] });
     expect(got.left).toEqual(["1 text", "1 copy of a symbol"]);
+    expect(svg('<path d="M0 0H4"/><use href="#x"/><use href="#x"/><foreignObject/><foreignObject/><image/><image/>').left).toEqual(["2 copies of a symbol", "2 pieces of another document", "2 pictures"]);
     // Leaning, a circle is an ellipse.
     const leaning = only(svg('<circle cx="0" cy="0" r="10" transform="skewX(30)"/>'), "ellipse");
     expect(dist(leaning.center, leaning.major) * leaning.minor).toBeCloseTo(100, 6);

@@ -132,6 +132,7 @@ function Lettering({ store, w, put, first }: { store: AppStore; w: Wording; put:
       <Choice name="align" title="Align" value={w.align} options={ALIGN} onChange={(align) => put({ align: align as Wording["align"] })} />
       <Field name="turn" title="Turned by" value={w.turn} onChange={(turn) => put({ turn })} />
       <span className="rw-sketch__flags">
+        {/* A text a file asks for in bold of the shipped font is refused: the tick is there to take it back. */}
         {(["bold", "italic"] as const).filter((k) => k === "italic" || w.bold || w.font !== SHIPPED).map((k) => (
           <label key={k} className="rw-feature-field__flag">
             <input type="checkbox" data-testid={`sketch.panel.${k}`} checked={w[k]} onChange={(e) => put({ [k]: e.currentTarget.checked })} />

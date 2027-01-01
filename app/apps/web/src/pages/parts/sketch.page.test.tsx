@@ -844,6 +844,16 @@ describe("what is not lines and circles", () => {
     await click(q("sketch.panel.apply"));
     await settle();
     expect(drawn().entities.filter((e) => e.type === "text")).toMatchObject([{ text: "DAY", font: "assets/Stencil-Bold.ttf", bold: true, turn: "-15 deg", height: "6 mm" }]);
+
+    // Back in the font that comes with the app it is bold no more; italic is made of any font.
+    await type(q("sketch.panel.font") as HTMLSelectElement, "Liberation Sans");
+    expect(q("sketch.panel.bold")).toBeNull();
+    await click(q("sketch.panel.italic"));
+    await click(q("sketch.panel.apply"));
+    await settle();
+    const [last] = drawn().entities.filter((e) => e.type === "text");
+    expect(last).toMatchObject({ font: "Liberation Sans", italic: true });
+    expect(last).not.toHaveProperty("bold");
   });
 
   it("projects what is clicked of the part once, and what the kernel finds of a component of the rocket", async () => {
