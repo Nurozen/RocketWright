@@ -15,7 +15,7 @@ export interface ProbedTopo {
   key: string;
   name: string;
   words: string;
-  /** Page coordinates of a point on it; null while something is in front of it. */
+  /** Page coordinates of a point on it, one that no button lies over where there is one; null while the part itself is in front of it. */
   at: { x: number; y: number } | null;
 }
 
@@ -24,6 +24,9 @@ export interface PartsProbe {
   /** Page coordinates of a place on the open sketch's plane (mm). */
   sheet(at: readonly [number, number]): { x: number; y: number } | null;
 }
+
+/** Nothing to press stands over this place of the view: a drag handle does, or a dialog. */
+const bare = ({ x, y }: { x: number; y: number }): boolean => document.elementFromPoint?.(x, y)?.closest("button, input, select, form") == null;
 
 /** Places to try: a face's own middle may be too near an edge to be the face's. */
 function pointsOn(mesh: PartMeshFile, t: Topo): THREE.Vector3[] {
@@ -67,8 +70,12 @@ export function registerPartsProbe(read: () => { model: PickModel; camera: PickC
           const p = project(camera, point);
           const first = p === null ? undefined : pickAt(model.index, camera, p.x, p.y, kind === "body" ? { filter: "body" } : {})[0];
           if (p === null || first === undefined || topoKey(first.topo) !== topoKey(t)) continue;
-          at = { x: box.left + p.x, y: box.top + p.y };
-          break;
+          const here = { x: box.left + p.x, y: box.top + p.y };
+          at ??= here;
+          if (bare(here)) {
+            at = here;
+            break;
+          }
         }
         return { kind, key: topoKey(t), name: t.name, words: model.words.of(t).text, at };
       });

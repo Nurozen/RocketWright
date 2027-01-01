@@ -321,6 +321,11 @@
   background: var(--rw-panel);
 }
 
+/* With a tool in hand a click is for what is drawn, also where a mark has come up under the pointer. */
+[data-testid="sketch"]:not([data-tool="select"]) .rw-sketch__mark {
+  pointer-events: none;
+}
+
 :is(.rw-sketch__size, .rw-sketch__mark):is(:hover, :focus-visible, [aria-pressed="true"]) {
   border-color: var(--rw-accent);
 }
