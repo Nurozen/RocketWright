@@ -173,7 +173,7 @@ export function createDraftSlice(ctx: SliceCtx): DraftSlice {
         try {
           const { client, projectId } = ctx.conn();
           const out = await client.call("model.patch", { projectId, ops: ctx.get().draft.ops, dry_run: true, solids: true });
-          solids = out.solids == null ? { state: "failed", message: "The session did not compare the shapes." } : { state: "done", report: out.solids, delta: out.delta };
+          solids = out.solids == null || out.diagnostics == null ? { state: "failed", message: "The session did not compare the shapes." } : { state: "done", report: out.solids, diagnostics: out.diagnostics };
         } catch (e) {
           solids = { state: "failed", message: e instanceof Error ? e.message : String(e) };
         }

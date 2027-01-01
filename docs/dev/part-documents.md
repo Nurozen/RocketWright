@@ -709,7 +709,8 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
   with the real worker, so only once the placement has stood still for
   `REST_MS`, and one at a time (`draft.compareSolids`). Until it answers, the
   page says that they are being checked and never repeats those of where the
-  part was. `pending` and `unavailable` are said too: neither is a pass.
+  part was. Its `diagnostics` are then the whole list: a finding that stays can
+  have other numbers, which the delta does not name. `pending` and `unavailable` are said too: neither is a pass.
 - **Mass, centre of gravity and stability** come from the preview of the draft,
   or from the dry run where the preview has none. The change a placement made
   stays in the status line until the rocket changes again (`ui.placed`).

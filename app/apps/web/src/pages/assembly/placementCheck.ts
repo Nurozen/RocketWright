@@ -49,19 +49,15 @@ const OF_SOLIDS: ReadonlySet<string> = new Set([INTERFERENCE, NO_FIT, NOT_CHECKE
  * compared as the draft has them, that is on its way; `fault` is why it cannot
  * be.
  */
-export function draftedCheck(check: Check | null, saved: Check | null, solids: DeepReadonly<DraftSolids> | null, fault: string | null = null): Check | null {
+export function draftedCheck(check: Check | null, solids: DeepReadonly<DraftSolids> | null, fault: string | null = null): Check | null {
   if (check === null) return null;
   const rest = check.diagnostics.filter((d) => !OF_SOLIDS.has(d.code));
   const unable = (message: string): Check => ({ ...check, solids: { state: "unavailable" }, diagnostics: [...rest, { code: NOT_CHECKED, severity: "warning", path: "", message } as schema.Diagnostic] });
   if (fault !== null) return unable("The shapes are compared once the placement works.");
   if (solids?.state === "failed") return unable(solids.message);
   if (solids?.state !== "done") return { ...check, solids: { state: "pending" }, diagnostics: rest };
-  const key = (d: DeepReadonly<schema.Diagnostic>) => `${d.code}@${d.path ?? ""}`;
-  const { new_diagnostics = [], resolved_diagnostics = [] } = solids.delta;
-  const said = new Set([...resolved_diagnostics, ...new_diagnostics.map(key)]);
-  // The answer names only what changed.
-  const stays = (saved?.diagnostics ?? []).filter((d) => OF_SOLIDS.has(d.code) && !said.has(key(d)));
-  return { ...check, solids: solids.report, diagnostics: [...rest, ...stays, ...new_diagnostics.filter((d) => OF_SOLIDS.has(d.code))] };
+  // Not what changed, which leaves out a finding that only has other numbers now.
+  return { ...check, solids: solids.report, diagnostics: solids.diagnostics };
 }
 
 /** Why there are no results of the solids to show, or null when there are. */

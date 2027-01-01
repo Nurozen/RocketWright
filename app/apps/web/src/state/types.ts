@@ -51,8 +51,8 @@ export type Landed = Pick<MutationOut, "model_hash" | "step">;
 
 export type DraftSolids =
   | { state: "checking" }
-  /** `delta` has what the comparison found, as findings of the check. */
-  | { state: "done"; report: schema.SolidsReport; delta: CheckDelta }
+  /** `diagnostics` is all the check would say of the rocket with the draft written. */
+  | { state: "done"; report: schema.SolidsReport; diagnostics: schema.Diagnostic[] }
   | { state: "failed"; message: string };
 
 export interface DraftSlice {

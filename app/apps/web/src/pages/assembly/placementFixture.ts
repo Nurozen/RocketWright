@@ -117,7 +117,7 @@ export async function litSession(core: Required<PreviewCore>): Promise<LitSessio
       const now = read(files, params.ops);
       const changed = { "mass.liftoff": [old.mass.liftoff, now.check.mass.liftoff], "mass.cg": [old.mass.cg, now.check.mass.cg], "stability.liftoff": [old.stability.liftoff, now.check.stability.liftoff] };
       const out = { model_hash: now.evaluated.model_hash, dry_run: params.dry_run === true, files: [], delta: { changed, new_diagnostics: [], resolved_diagnostics: [] } };
-      if (params.dry_run === true && params.solids === true) return new Promise((done) => asked.push({ ops: params.ops!, answer: (r, found = []) => done({ ...out, solids: r, delta: { ...out.delta, new_diagnostics: found } }) }));
+      if (params.dry_run === true && params.solids === true) return new Promise((done) => asked.push({ ops: params.ops!, answer: (r, found = []) => done({ ...out, solids: r, diagnostics: [...now.check.diagnostics.filter((d) => !extra.includes(d)), ...found] }) }));
       if (params.dry_run === true) return out;
       before.push(files);
       files = written(files, params.ops!);

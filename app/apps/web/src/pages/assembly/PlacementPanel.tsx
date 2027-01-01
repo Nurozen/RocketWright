@@ -164,7 +164,7 @@ export function PlacementPanel({ store, open }: { store: AppStore; open: OpenPla
 
   const fault = open.edited ? placementFault(open.id, draft.previewCheck, draft.delta) : null;
   const problem = draft.error ?? draft.previewError ?? fault;
-  const checked = open.edited ? draftedCheck(draft.previewCheck ?? saved, saved, draft.solids, problem) : saved;
+  const checked = open.edited ? draftedCheck(draft.previewCheck ?? saved, draft.solids, problem) : saved;
   const results = partResults(open.id, components, checked, units);
   const findings = results.findings.filter((f) => f.message !== fault);
   const blocked = open.saving || draft.stale || fault !== null;
