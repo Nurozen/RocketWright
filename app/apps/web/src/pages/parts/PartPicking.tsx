@@ -20,13 +20,16 @@ import { inUnits } from "./partUnits.ts";
 import { sectionPlane, type PartScene } from "./partScene.ts";
 import { usePartsUi, useHover, type Hover, type PartsUi } from "./partsUi.ts";
 import { pickMenu, type MenuActions } from "./pickMenu.tsx";
-import { grown, hullOf, tipAt } from "./tipAt.ts";
+import { grown, hullOf, leadTo, tipAt } from "./tipAt.ts";
 import type { Words } from "./topoWords.ts";
+import { edgesTurnedAway } from "./turnedAway.ts";
 
 /** The person's change is ringed while it is no wider or higher on the canvas than this (CSS pixels). */
 const RINGED_PX = 90;
 /** A press that moves less than this is a click (CSS pixels). */
 const CLICK_PX = 4;
+/** The kinds that work along edges. */
+const EDGED = ["fillet", "chamfer", "variable_fillet"];
 /** The pointer has not moved, for a second look at what lies under it. */
 const SAME_PX = 3;
 
@@ -38,7 +41,7 @@ export interface PickModel {
   bodies: readonly TopoBody[];
   words: Words;
   /** What is drawn, when that is not what is picked on: the result of the change on show. */
-  drawn: { index: TopoIndex; words: Words } | null;
+  drawn: { index: TopoIndex; bodies: readonly TopoBody[]; words: Words } | null;
   /** It is the part as it is saved, so the session can measure it. */
   whole: boolean;
 }
@@ -294,6 +297,8 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
   const over = hover?.stack[hover.at] ?? null;
   /** The faces on show are what would build, not what was asked for. */
   const instead = dialog !== null && dialog.preview && dialog.result === null && dialog.would !== null;
+  /** What is being tried runs along edges, and is as narrow as its size. */
+  const narrow = dialog !== null && dialog.preview && (dialog.result ?? dialog.would) !== null && EDGED.includes(dialog.kind);
   const made = useMemo((): readonly Topo[] => {
     if (model === null || feature === null) return [];
     const { index, words } = model.drawn ?? model;
@@ -325,6 +330,15 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     model.scene.made.set("would", instead ? [...made, ...topoOf(index, "edge").filter((t) => words.of(t).maker === feature)] : []);
     view.current?.invalidate();
   }, [model, made, instead, feature, view]);
+  // A round on the far side of a wall shows as a hairline, so its edges are drawn wider while it is tried.
+  const eye = model === null || !narrow ? null : camera();
+  const away = eye === null ? [] : edgesTurnedAway((model!.drawn ?? model!).bodies, made, eye);
+  const awayKeys = away.map(topoKey).join("|");
+  useEffect(() => {
+    if (model === null) return;
+    model.scene.made.set("away", away);
+    view.current?.invalidate();
+  }, [model, awayKeys, view]);
   useEffect(() => {
     if (model === null) return;
     // The edges it is made on are gone from the shape on show, and would lie over what took their place.
@@ -425,6 +439,7 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     if (w > 0 && (w !== size.w || h !== size.h)) setSize({ w, h });
   });
   const tipped = hover === null ? null : tipAt(hover, size, outline, { w: width, h: height });
+  const tied = hover === null || tipped === null || menu !== null ? null : leadTo(hover, tipped, size, outline);
 
   return (
     <>
@@ -435,6 +450,14 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
             return p === null ? null : <circle key={topoKey(t)} className="rw-part-picking__dot" data-testid="parts.picked-corner" cx={p.x} cy={p.y} r={5} />;
           })}
           {over !== null && over.topo.kind === "vertex" && dot(over.topo) !== null && <circle className="rw-part-picking__dot" data-hover="true" cx={dot(over.topo)!.x} cy={dot(over.topo)!.y} r={6} />}
+          {tied !== null && (
+            <g className="rw-part-picking__tie" data-testid="parts.tip.tie">
+              {/* A dark one under a light one: it goes over the part and over the colour of the face. */}
+              <line data-under="true" x1={tied.x} y1={tied.y} x2={hover!.x} y2={hover!.y} />
+              <line x1={tied.x} y1={tied.y} x2={hover!.x} y2={hover!.y} />
+              <circle cx={hover!.x} cy={hover!.y} r={3} />
+            </g>
+          )}
         </svg>
         {mark !== null && yours !== null && (
           <>

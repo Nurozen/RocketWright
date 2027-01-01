@@ -294,7 +294,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
     };
     const said = makers?.part === shape.part ? makers.of : undefined;
     const words = (bodies: readonly PartBodyMesh[]) => topoWords(bodies, { features: list, bodyName, makers: said });
-    return { part: shape.part, scene: shape.scene, bodies: shape.over, index, words: words(shape.over), drawn: drawnIndex === null ? null : { index: drawnIndex, words: words(shape.bodies) }, whole: dialog === null && shape.keys === own };
+    return { part: shape.part, scene: shape.scene, bodies: shape.over, index, words: words(shape.over), drawn: drawnIndex === null ? null : { index: drawnIndex, bodies: shape.bodies, words: words(shape.bodies) }, whole: dialog === null && shape.keys === own };
   }, [shape, index, drawnIndex, entry.id, features, makers, draftId, own, dialog === null]);
 
   // The part as it is saved, for what the agent's pane draws of it. It stays while something else is on show.
@@ -386,7 +386,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
     // What was lit on the part is not part of the drawing.
     const lit = sceneRef.current?.scene;
     for (const key of ["pick", "hover"] as const) lit?.marks.set(key, []);
-    for (const key of ["made", "would", "agent", "yours"] as const) lit?.made.set(key, []);
+    for (const key of ["made", "would", "away", "agent", "yours"] as const) lit?.made.set(key, []);
     square();
   }, [ui, square, drawing, waiting, lies, sketch?.part, backend === "pending"]);
   useEffect(() => {

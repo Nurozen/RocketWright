@@ -905,6 +905,23 @@ circle.rw-sketch-picks__reach {
   stroke-width: 1.25;
 }
 
+/* From the words to what they name, where they stand off it. */
+.rw-part-picking__tie line {
+  stroke: var(--rw-text-primary);
+  stroke-width: 1.25;
+}
+
+.rw-part-picking__tie line[data-under="true"] {
+  stroke: var(--rw-bg-canvas);
+  stroke-width: 3.5;
+}
+
+.rw-part-picking__tie circle {
+  fill: var(--rw-text-primary);
+  stroke: var(--rw-bg-canvas);
+  stroke-width: 1.5;
+}
+
 .rw-part-picking__yours {
   position: absolute;
   max-width: 420px;
@@ -1130,9 +1147,14 @@ circle.rw-sketch-picks__reach {
   opacity: 1;
 }
 
-/* What made the thing under the pointer, and what made what is picked: a ring. The fill is the chosen row's alone. */
+/* What made what is picked, and what made the thing under the pointer: a tint, as a ring is what has the focus. The chosen row's fill is stronger, and has a bar at its start. It ends short of the row, so that nothing of it is left at the edge of the list by a row that is scrolled away. */
 .rw-feature-row:is([data-made="true"], [data-over="true"]):not([aria-selected="true"]) {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rw-accent) 50%, transparent);
+  --rw-row-tint: color-mix(in srgb, var(--rw-accent) 14%, transparent);
+  background: linear-gradient(var(--rw-row-tint), var(--rw-row-tint)) center / 100% calc(100% - 4px) no-repeat;
+}
+
+.rw-feature-row[data-over="true"]:not([aria-selected="true"]) {
+  color: var(--rw-accent);
 }
 
 .rw-feature-row:is([data-made="true"], [data-over="true"]):not([aria-selected="true"], [data-rolled="true"]) > .rw-icon:first-child {
@@ -1357,6 +1379,18 @@ circle.rw-sketch-picks__reach {
   color: var(--rw-accent);
 }
 
+/* As it is there is nothing to apply: what is missing, or does not build, comes first. */
+.rw-feature-dialog:is([data-state="failed"], [data-state="incomplete"]) .rw-feature-dialog__accept {
+  border-color: var(--rw-line);
+  background: none;
+  color: color-mix(in srgb, var(--rw-text-secondary) 70%, transparent);
+}
+
+/* What it holds is on its way, and takes no change until the answer. */
+.rw-feature-dialog[data-saving="true"] :is(.rw-feature-dialog__body, .rw-feature-dialog__cancel) {
+  opacity: 0.55;
+}
+
 .rw-feature-dialog__body {
   display: flex;
   flex: 0 1 auto;
@@ -1379,18 +1413,6 @@ circle.rw-sketch-picks__reach {
 .rw-feature-dialog__more {
   position: absolute;
   right: 1px;
-/* As it is there is nothing to apply: what is missing, or does not build, comes first. */
-.rw-feature-dialog:is([data-state="failed"], [data-state="incomplete"]) .rw-feature-dialog__accept {
-  border-color: var(--rw-line);
-  background: none;
-  color: color-mix(in srgb, var(--rw-text-secondary) 70%, transparent);
-}
-
-/* What it holds is on its way, and takes no change until the answer. */
-.rw-feature-dialog[data-saving="true"] :is(.rw-feature-dialog__body, .rw-feature-dialog__cancel) {
-  opacity: 0.55;
-}
-
   bottom: 100%;
   left: 1px;
   display: none;

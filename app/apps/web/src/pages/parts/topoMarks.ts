@@ -11,7 +11,7 @@ import { attribute, color, float, mix, normalView, smoothstep, vec3 } from "thre
 import * as THREE from "three/webgpu";
 import type { Topo } from "../../viewport/topo.ts";
 
-export type MarkRole = "agent" | "yours" | "made" | "would" | "pick" | "hover";
+export type MarkRole = "agent" | "yours" | "made" | "would" | "away" | "pick" | "hover";
 
 interface Look {
   color: number;
@@ -33,6 +33,8 @@ const LOOK: Record<MarkRole, Look> = {
   // What would build in place of what was typed. The bright green of a thing being made: amber is the message's, and
   // that of what the person changed.
   would: { color: 0x4fd8cc, opacity: 0.96, ghost: 0, width: 2.5, order: 1, round: true, edge: 0x2fa89c },
+  // The edges of a narrow thing that is turned from the eye, of which little else is to be seen.
+  away: { color: 0x4fd8cc, opacity: 0.96, ghost: 0, width: 5.5, order: 2 },
   pick: { color: 0x2fa69b, opacity: 0.82, ghost: 0.16, width: 4, order: 2 },
   hover: { color: 0x7fe0d6, opacity: 0.62, ghost: 0.22, width: 4, order: 3 },
 };

@@ -539,6 +539,10 @@ one step of the history.
   history elsewhere, or a wait for a worker, costs the list alone (`isAsRead`).
   A mesh file that could not be had is asked for again with each reading, as one
   that is made again has the key it had.
+- **The colours over the part** (`topoMarks.ts`) each have a role. While a round
+  or a chamfer is tried, the edges of its faces that are turned from the eye are
+  drawn wider (`turnedAway.ts`): on the far side of a wall little else shows.
+  The words of a face stand off it, with a line to the pointer (`tipAt.ts`).
 - **Writing** goes one edit after another (`inTurn` in `slices/parts.ts`), each
   with `if_revision` of the part as it is on screen (`send`). Of a part that
   somebody changed meanwhile nothing is written: the page reads it again, and a

@@ -47,6 +47,16 @@ const FAR = 130;
 const STEP = 14;
 
 /**
+ * The nearest place of the words to the pointer, for a line between the two.
+ * Words that were moved off a face lie over its neighbour, and would be read
+ * as that one's. Null where they are at the pointer as any tooltip is.
+ */
+export function leadTo(at: XY, tip: XY, { w, h }: { w: number; h: number }, face: readonly XY[]): XY | null {
+  if (face.length === 0 || (tip.x === at.x + 16 && tip.y === at.y + 18)) return null;
+  return { x: Math.max(tip.x, Math.min(tip.x + w, at.x)), y: Math.max(tip.y, Math.min(tip.y + h, at.y)) };
+}
+
+/**
  * The top left corner. Below and to the right of the pointer, as a tooltip is;
  * where that is over the face, the nearest place that is not, and where the
  * face is all there is round the pointer, below it again.

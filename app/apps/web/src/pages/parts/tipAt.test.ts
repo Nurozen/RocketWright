@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { covers, grown, hullOf, tipAt } from "./tipAt.ts";
+import { covers, grown, hullOf, leadTo, tipAt } from "./tipAt.ts";
 
 const stage = { w: 640, h: 510 };
 const size = { w: 176, h: 34 };
@@ -23,6 +23,17 @@ describe("where the words of what is pointed at stand", () => {
       expect(Math.hypot(dx, dy)).toBeLessThan(200);
       expect(tip.x >= 4 && tip.y >= 4 && tip.x + size.w <= 636 && tip.y + size.h <= 506).toBe(true);
     }
+  });
+  it("has a line to the pointer where it was moved off the face, and none where it stands as a tooltip does", () => {
+    for (const p of [at(350, 290), at(300, 240)]) {
+      const tip = tipAt(p, size, WALL, stage);
+      const from = leadTo(p, tip, size, WALL)!;
+      expect(from.x >= tip.x && from.x <= tip.x + size.w && from.y >= tip.y && from.y <= tip.y + size.h).toBe(true);
+    }
+    const all = hullOf([at(-50, -50), at(700, -50), at(700, 600), at(-50, 600)]);
+    expect(leadTo(at(300, 200), tipAt(at(300, 200), size, all, stage), size, all)).toBeNull();
+    // An edge or a corner has no outline to keep clear of.
+    expect(leadTo(at(456, 372), tipAt(at(456, 372), size, [], stage), size, [])).toBeNull();
   });
   it("is below the pointer again on a face that is all there is round it, and turns at the edges", () => {
     const all = hullOf([at(-50, -50), at(700, -50), at(700, 600), at(-50, 600)]);

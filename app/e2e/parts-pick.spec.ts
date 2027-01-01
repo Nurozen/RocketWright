@@ -46,6 +46,9 @@ test("hover names and colours what is under the pointer, clicks and boxes pick i
     await page.mouse.move(t.at.x, t.at.y);
     await expect(tip(page)).toHaveText(t.words);
     await expect(picking).toHaveAttribute("data-hover", kind);
+    // The row of the feature that made it is tinted; a ring there is what has the focus.
+    const row = page.locator('.rw-feature-row[data-over="true"]:not([aria-selected="true"])');
+    if ((await row.count()) > 0) expect(await row.evaluate((r) => [getComputedStyle(r).boxShadow, getComputedStyle(r).backgroundImage === "none"])).toEqual(["none", false]);
   }
   for (const kind of ["face", "edge", "vertex"] as const) for (const t of await things(page, kind)) expect(t.words).not.toMatch(/`|\bf\d+[:/]/);
 
