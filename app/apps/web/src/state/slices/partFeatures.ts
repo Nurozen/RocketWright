@@ -9,6 +9,7 @@ import type { schema } from "@rw/contracts";
 import { cannotSay, changedFields, featureForm, formProblems, isRequired, newValues, refKey, refsOf, refTarget, shownFields, words, writtenFields, type FeatureForm, type FormField, type Ref, type Values } from "../../pages/parts/featureForm.ts";
 import { explain, refusalText, sentence, type Failure } from "../../pages/parts/featureText.ts";
 import type { PartDoc, PartFeature } from "../../pages/parts/model.ts";
+import { withParams } from "../../pages/parts/paramNames.ts";
 import type { Topo } from "../../viewport/topo.ts";
 import { isTouched } from "./partSketch.ts";
 import type { FeatureDialog, PartFeatures, PartShape, PartsSlice, SliceCtx, Units } from "../types.ts";
@@ -135,8 +136,13 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
 
   const patchDialog = (partial: Partial<FeatureDialog>): void => ctx.patch("parts", (p) => (p.dialog === null ? {} : { dialog: { ...p.dialog, ...partial } }));
 
+  /** A parameter of the part can be typed by its name alone. */
+  const spelt = (fields: Readonly<Record<string, unknown>>, doc: PartDoc): Record<string, unknown> => {
+    const names = doc.params.map((p) => p.name);
+    return Object.fromEntries(Object.entries(fields).map(([key, v]) => [key, typeof v === "string" ? withParams(v, names) : v]));
+  };
   const opOf = (d: FeatureDialog, doc: PartDoc): Record<string, unknown> => {
-    const fields = writtenFields(d.form, d.values, units());
+    const fields = spelt(writtenFields(d.form, d.values, units()), doc);
     if (d.feature !== null) return { op: "change_feature", feature: d.feature, set: fields };
     return { op: "add_feature", name: d.name, ...placeAtBar(doc.features, slice().bar), feature: { kind: d.kind, ...fields } };
   };
@@ -533,7 +539,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
       ctx.patch("parts", { busy: true });
       accepting = true;
       try {
-        const set = d.feature === null ? opOf(d, doc) : { op: "change_feature", feature: d.feature, set: changedFields(d.form, d.values, d.was, units()) };
+        const set = d.feature === null ? opOf(d, doc) : { op: "change_feature", feature: d.feature, set: spelt(changedFields(d.form, d.values, d.was, units()), doc) };
         const out = await client.call("part.edit", { projectId, part: d.part, ops: ops([set]), label: `${d.feature === null ? "Add" : "Change"} ${d.name}`, ...(force ? { allow_errors: true } : {}) });
         if (!out.applied) {
           if (n !== opened) return false;

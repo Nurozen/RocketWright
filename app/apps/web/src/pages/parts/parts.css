@@ -627,6 +627,7 @@
 }
 
 .rw-params__name {
+  position: relative;
   width: 50%;
   overflow: hidden;
   padding: 0 8px 0 0;
@@ -637,6 +638,62 @@
   vertical-align: top;
   line-height: 32px;
   white-space: nowrap;
+}
+
+/* Over the end of a name that is too long for both. */
+.rw-params__drop {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  color: var(--rw-text-secondary);
+  opacity: 0;
+}
+
+.rw-params__row:hover .rw-params__drop,
+.rw-params__drop:focus-visible {
+  opacity: 1;
+}
+
+.rw-params__drop:hover {
+  color: var(--rw-text-primary);
+}
+
+.rw-params__add {
+  margin-left: auto;
+}
+
+.rw-params__new {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px 8px;
+  margin: 0 12px 10px;
+}
+
+.rw-params__new .rw-params__input {
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  border: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-params__new .rw-params__input:focus {
+  border-color: var(--rw-accent);
+}
+
+.rw-params__new .rw-params__input[aria-invalid="true"] {
+  border-color: var(--rw-danger);
+}
+
+.rw-params__new .rw-params__error {
+  grid-column: 1 / -1;
 }
 
 .rw-params__value {
@@ -1712,7 +1769,7 @@ circle.rw-sketch-picks__reach {
 
 .rw-shortcuts__groups {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px 32px;
 }
 

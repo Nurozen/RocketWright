@@ -126,7 +126,7 @@ export interface UiSlice {
   /** How bright those parts are drawn at Night, 0 to 1. */
   brightness: number;
   units: Units;
-  /** The Parts tab is shown (the window's setting of that name, off as shipped). */
+  /** The Parts tab is shown (the window's setting of that name, on as shipped). */
   partsWorkspace: boolean;
   setPartsWorkspace(on: boolean): void;
   /** Component ids hidden with the tree eye toggle. */
@@ -527,6 +527,10 @@ export interface PartsSlice extends PartFeatures, PartSketching {
   remove(id: string): Promise<boolean>;
   /** Null once written, else why the value was not taken. */
   setParam(id: string, name: string, value: string): Promise<string | null>;
+  /** One the part has not. `kind` is what it measures, which a plain number does not say. */
+  addParam(id: string, name: string, value: string | number, kind: string): Promise<string | null>;
+  /** One that something uses stays, and the answer says what. */
+  deleteParam(id: string, name: string): Promise<string | null>;
 }
 
 /** The Fabricate tab's Export parts panel (R7.4, `slices/fabricate.ts`). */

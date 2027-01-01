@@ -203,6 +203,21 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     parkDialog();
     parkSketch();
   };
+  /** Null once written, else why not. */
+  const writeParam = (part: string, op: schema.PartOp, label: string): Promise<string | null> => {
+    const { client, projectId } = ctx.conn();
+    ctx.patch("parts", { busy: true });
+    const write = client
+      .call("part.edit", { projectId, part, ops: [op], label })
+      .then(async (out) => {
+        if (!out.applied) return out.refused?.messages.join(" ") ?? out.summary;
+        wrote(part, out);
+        await read();
+        return null;
+      }, message)
+      .finally(() => ctx.patch("parts", { busy: false }));
+    return trackWrite(write, (why) => why);
+  };
   const names = (): string[] => (slice().list ?? []).map((p) => p.name);
   const ids = (): string[] => (slice().list ?? []).map((p) => p.id);
   const nameOf = (id: string): string => slice().list?.find((p) => p.id === id)?.name ?? id;
@@ -345,19 +360,8 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
         return refuse(message(e));
       }
     },
-    setParam(id, name, value): Promise<string | null> {
-      const { client, projectId } = ctx.conn();
-      ctx.patch("parts", { busy: true });
-      const write = client
-        .call("part.edit", { projectId, part: id, ops: [{ op: "set_param", name, value }], label: `Set ${name} to ${value}` })
-        .then(async (out) => {
-          if (!out.applied) return out.refused?.messages.join(" ") ?? out.summary;
-          wrote(id, out);
-          await read();
-          return null;
-        }, message)
-        .finally(() => ctx.patch("parts", { busy: false }));
-      return trackWrite(write, (why) => why);
-    },
+    setParam: (id, name, value) => writeParam(id, { op: "set_param", name, value }, `Set ${name} to ${value}`),
+    addParam: (id, name, value, kind) => writeParam(id, { op: "set_param", name, value, kind, add: true }, `Add parameter ${name}`),
+    deleteParam: (id, name) => writeParam(id, { op: "delete_param", name }, `Delete parameter ${name}`),
   };
 }

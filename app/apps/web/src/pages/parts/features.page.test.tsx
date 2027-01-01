@@ -387,7 +387,7 @@ describe("a feature's dialog", () => {
     const { part } = await open();
     await twice(row("f4"));
     await settle();
-    await type(size("distance"), "= params.half / 2");
+    await type(size("distance"), "= half / 2");
     await key("Enter", {}, size("distance"));
     await settle();
     expect(part.features[1]!.fields!["distance"]).toBe("= params.half / 2");

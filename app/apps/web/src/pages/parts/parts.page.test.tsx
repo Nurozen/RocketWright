@@ -68,10 +68,10 @@ async function open(over: Partial<World> = {}): Promise<{ world: World; store: A
 
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 80))));
 const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click());
-const type = (el: HTMLInputElement, value: string) =>
+const type = (el: HTMLInputElement | HTMLSelectElement, value: string) =>
   act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
   });
 const key = (el: Element, k: string) => act(async () => void el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })));
 const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((i) => i.textContent?.startsWith(label));
@@ -351,6 +351,68 @@ describe("the parameters", () => {
     expect(input("width").value).toBe("40");
     expect(q("parts.param.error")).toBeNull();
     expect(edits()).toHaveLength(1);
+  });
+
+  it("adds one by its name, its value and what it measures, and says why it will not", async () => {
+    const { world, edits } = await open();
+    const form = () => q("parts.params.new");
+    const said = () => q("parts.params.new.error")?.textContent;
+    const [name, value] = ["Name of the new parameter", "Value of the new parameter"].map((l) => () => document.querySelector<HTMLInputElement>(`input[aria-label="${l}"]`)!) as [() => HTMLInputElement, () => HTMLInputElement];
+    const kind = () => form()!.querySelector("select")!;
+    await click(q("parts.params.add"));
+    expect(document.activeElement).toBe(name());
+    await click(q("parts.params.new.add"));
+    expect(said()).toBe("Give it a name, such as wall_height.");
+    await type(name(), "Width");
+    await click(q("parts.params.new.add"));
+    expect(said()).toBe("There is a parameter width already.");
+    await type(name(), "Wall height");
+    await type(value(), "tall");
+    await click(q("parts.params.new.add"));
+    expect(said()).toContain("Give a value, such as 20 mm");
+    expect(edits()).toEqual([]);
+    // A bare number is in the project's unit, and a name after = is the part's own.
+    await type(value(), "20");
+    world.edit = () => refused(["wall_height is taken"]);
+    await click(q("parts.params.new.add"));
+    await settle();
+    expect(said()).toContain("wall_height is taken");
+    expect([name().value, value().value]).toEqual(["Wall height", "20"]);
+    world.edit = () => took();
+    await type(value(), "= width / 2");
+    await click(q("parts.params.new.add"));
+    await settle();
+    expect(edits()).toMatchObject([
+      { label: "Add parameter wall_height", ops: [{ op: "set_param", add: true, name: "wall_height", value: "20 mm", kind: "length" }] },
+      { ops: [{ op: "set_param", add: true, name: "wall_height", value: "= params.width / 2", kind: "length" }] },
+    ]);
+    expect([form(), document.activeElement]).toEqual([null, q("parts.params.add")]);
+    await click(q("parts.params.add"));
+    await type(name(), "holes");
+    await type(value(), "4");
+    await type(kind(), "count");
+    await click(q("parts.params.new.add"));
+    await settle();
+    expect(edits().at(-1)).toMatchObject({ ops: [{ name: "holes", value: 4, kind: "count" }] });
+    await click(q("parts.params.add"));
+    await key(name(), "Escape");
+    expect(form()).toBeNull();
+  });
+
+  it("deletes one, and says beside it what still uses it", async () => {
+    const { world, edits } = await open();
+    const drop = (name: string) => click(document.querySelector<HTMLElement>(`[data-param="${name}"] [data-testid="parts.param.delete"]`)!);
+    world.edit = () => refused(["half uses params.width"]);
+    await drop("width");
+    await settle();
+    expect(edits()).toMatchObject([{ label: "Delete parameter width", ops: [{ op: "delete_param", name: "width" }] }]);
+    expect(document.querySelector('[data-param="width"] [data-testid="parts.param.error"]')!.textContent).toContain("half uses params.width");
+  });
+
+  it("takes the part's own names after an = without their prefix", async () => {
+    const { edits } = await open();
+    await enter(input("half"), "= width / 4");
+    expect(edits()).toMatchObject([{ ops: [{ op: "set_param", name: "half", value: "= params.width / 4" }] }]);
   });
 
   it("says so when a part has none", async () => {

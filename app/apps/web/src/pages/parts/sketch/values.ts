@@ -1,11 +1,10 @@
 /** A size as a person types it and as the document writes it. */
 import type { Units } from "../../../state/types.ts";
 import { displayUnit, parseLiteral, toSource } from "../../../ui/fields/units.ts";
+import { withParams, wordsIn } from "../paramNames.ts";
 import { angleText, lengthText } from "../partUnits.ts";
 
 export type SizeKind = "length" | "angle";
-
-const WORD = /(?<![\w.])[a-z_]\w*(?![\w.(])/gi;
 
 /**
  * A number, a number with a unit, or an expression. The names of the part's
@@ -23,10 +22,10 @@ export function sizeText(typed: string, kind: SizeKind, units: Units, params: re
   const known = new Set(params);
   const body = text.replace(/^=\s*/, "");
   if (body === "") return { why: `Say what it comes to, such as = ${params[0] ?? "params.width"} / 2.` };
-  const names = body.match(WORD) ?? [];
+  const names = wordsIn(body);
   // A bare word that is no parameter is a slip; the session judges what has a dot in it.
   if (!text.startsWith("=") && !names.some((w) => known.has(w)) && !/\b(params|rocket|c)\./.test(body)) return { why: `Give a size, such as ${sample}, or a parameter's name.` };
-  return { value: `= ${body.replace(WORD, (w) => (known.has(w) ? `params.${w}` : w))}` };
+  return { value: withParams(`= ${body}`, params) };
 }
 
 /** What it measures, as a field takes it: in the project's unit, to a ten-thousandth of it. */
