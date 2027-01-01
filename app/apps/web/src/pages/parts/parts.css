@@ -403,35 +403,37 @@
   min-height: 130px;
 }
 
-/* A short window: the rows and heads sit closer, so more of what was built is in sight. */
+/* The rows and heads sit close, so that a part of some size has all it is made of in sight. */
+.rw-rail:has(.rw-parts-rail) .rw-rail__threads {
+  padding-block: 8px;
+}
+
+.rw-rail:has(.rw-parts-rail) .rw-thread {
+  height: 32px;
+}
+
+.rw-parts-rail .rw-rail__nav {
+  padding-block: 4px;
+}
+
+.rw-parts-rail .rw-rail__nav-head {
+  min-height: 36px;
+}
+
+.rw-parts-rail .rw-parts-rail__foot {
+  min-height: 22px;
+  margin-top: 2px;
+  padding-top: 2px;
+}
+
+.rw-parts-rail .rw-parts-rail__page {
+  height: 22px;
+}
+
+/* A short window: the same of a dialog. */
 @media (max-height: 919.98px) {
-  .rw-rail:has(.rw-parts-rail) .rw-rail__threads {
-    padding-block: 8px;
-  }
-
-  .rw-rail:has(.rw-parts-rail) .rw-thread {
-    height: 32px;
-  }
-
-  .rw-parts-rail .rw-rail__nav {
-    padding-block: 4px;
-  }
-
-  .rw-parts-rail .rw-rail__nav-head {
-    min-height: 36px;
-  }
-
-  .rw-parts-rail .rw-feature-row {
-    min-height: 28px;
-  }
-
   .rw-parts-rail .rw-feature-row__message {
     margin-bottom: 3px;
-  }
-
-  .rw-parts-rail .rw-rollback {
-    height: 22px;
-    margin-block: 3px;
   }
 
   /* One value is as low as they go before the list gives way. */
@@ -459,16 +461,6 @@
 
   .rw-parts-rail .rw-feature-dialog + .rw-parts-rail__features {
     min-height: 148px;
-  }
-
-  .rw-parts-rail .rw-parts-rail__foot {
-    min-height: 22px;
-    margin-top: 2px;
-    padding-top: 2px;
-  }
-
-  .rw-parts-rail .rw-parts-rail__page {
-    height: 22px;
   }
 }
 
@@ -550,10 +542,11 @@
   opacity: 1;
 }
 
+/* As high in every window: a part has more features than the rest of the rail has rows. */
 .rw-feature-row {
   gap: 12px;
   height: auto;
-  min-height: 36px;
+  min-height: 28px;
 }
 
 .rw-feature-row > .rw-icon {
@@ -828,29 +821,17 @@
   gap: 8px;
   width: max-content;
   max-width: 340px;
+  box-sizing: border-box;
   padding: 7px 11px;
   border: var(--rw-hairline) solid var(--rw-line);
   border-radius: var(--rw-radius-sm);
   background: color-mix(in srgb, var(--rw-bg-canvas) 94%, transparent);
   color: var(--rw-text-primary);
   line-height: 18px;
-  transform: translate(16px, 18px);
 }
 
 .rw-part-picking__nameless {
   color: var(--rw-warning);
-}
-
-.rw-part-picking__tip[data-flip-x="true"] {
-  transform: translate(calc(-100% - 12px), 18px);
-}
-
-.rw-part-picking__tip[data-flip-y="true"] {
-  transform: translate(16px, calc(-100% - 12px));
-}
-
-.rw-part-picking__tip[data-flip-x="true"][data-flip-y="true"] {
-  transform: translate(calc(-100% - 12px), calc(-100% - 12px));
 }
 
 /* The part's drawings, while a field takes what is drawn. */
@@ -1138,15 +1119,17 @@ circle.rw-sketch-picks__reach {
   opacity: 1;
 }
 
-/* The features that made what is picked. */
-.rw-feature-row[data-made="true"]:not([aria-selected="true"]) {
-  background: color-mix(in srgb, var(--rw-accent-fill) 70%, transparent);
+/* What made the thing under the pointer, and what made what is picked: a ring. The fill is the chosen row's alone. */
+.rw-feature-row:is([data-made="true"], [data-over="true"]):not([aria-selected="true"]) {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rw-accent) 50%, transparent);
+}
+
+.rw-feature-row:is([data-made="true"], [data-over="true"]):not([aria-selected="true"], [data-rolled="true"]) > .rw-icon:first-child {
   color: var(--rw-accent);
 }
 
-/* The one that made what is under the pointer. */
-.rw-feature-row[data-over="true"]:not([aria-selected="true"], [data-made="true"]) {
-  background: color-mix(in srgb, var(--rw-accent-fill) 45%, transparent);
+.rw-parts-rail__page[data-over="true"] {
+  color: var(--rw-accent);
 }
 
 /* ---- the feature list ------------------------------------------------------- */
@@ -1225,6 +1208,11 @@ circle.rw-sketch-picks__reach {
   color: inherit;
 }
 
+/* A sketch says that it is open by its tag. Amber is for a change that is not applied. */
+.rw-feature-row:is([data-editing="true"], [data-draft="true"]):has(> .rw-feature-row__tag) {
+  color: var(--rw-text-primary);
+}
+
 .rw-feature-row__input {
   width: 100%;
   height: 26px;
@@ -1243,11 +1231,11 @@ circle.rw-sketch-picks__reach {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 26px;
-  margin: 4px 10px;
+  height: 22px;
+  margin: 3px 10px;
   padding: 0 10px;
-  border-radius: 13px;
-  background: var(--rw-line);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--rw-text-secondary) 42%, var(--rw-bg-canvas));
   color: var(--rw-text-primary);
   font-size: var(--rw-font-size-secondary);
   cursor: grab;
@@ -1266,13 +1254,17 @@ circle.rw-sketch-picks__reach {
   white-space: nowrap;
 }
 
+/* With a dialog or a sketch open it stays where it is, and as plain to see. */
 .rw-rollback[aria-disabled="true"] {
-  color: var(--rw-text-secondary);
   cursor: default;
 }
 
+.rw-rollback[aria-disabled="true"] > .rw-icon:first-child {
+  opacity: 0.4;
+}
+
 .rw-rollback:hover:not([aria-disabled="true"]) {
-  background: color-mix(in srgb, var(--rw-line) 70%, var(--rw-text-secondary));
+  background: color-mix(in srgb, var(--rw-text-secondary) 58%, var(--rw-bg-canvas));
 }
 
 .rw-rollback[aria-selected="true"],

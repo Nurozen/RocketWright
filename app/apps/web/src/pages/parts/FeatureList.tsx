@@ -42,13 +42,14 @@ function bring(list: HTMLElement | null, row: HTMLElement | null | undefined): v
 const SLIVER = 2;
 const NONE = { over: false, above: 0, below: 0, bar: null as "above" | "below" | null };
 
+/** At which end of the list a row is out of sight; null while it is in sight. */
+const sideOf = (list: HTMLElement, e: HTMLElement): "above" | "below" | null => (e.offsetTop < list.scrollTop - SLIVER ? "above" : e.offsetTop + e.offsetHeight > list.scrollTop + list.clientHeight + SLIVER ? "below" : null);
+
 /** How many features the list has out of sight at each end, and at which the rollback bar is. A row that is cut is one. */
 export function outOfSight(list: HTMLElement): typeof NONE {
   const pad = Number.parseFloat(list.style.getPropertyValue("--rw-rest") || "0");
-  const room = list.clientHeight;
-  if (list.scrollHeight - pad <= room + 1) return NONE;
-  const at = list.scrollTop;
-  const side = (e: HTMLElement): "above" | "below" | null => (e.offsetTop < at - SLIVER ? "above" : e.offsetTop + e.offsetHeight > at + room + SLIVER ? "below" : null);
+  if (list.scrollHeight - pad <= list.clientHeight + 1) return NONE;
+  const side = (e: HTMLElement): "above" | "below" | null => sideOf(list, e);
   const sides = [...list.querySelectorAll<HTMLElement>(".rw-feature-row")].map(side);
   const bar = list.querySelector<HTMLElement>(".rw-rollback");
   return { over: true, above: sides.filter((s) => s === "above").length, below: sides.filter((s) => s === "below").length, bar: bar === null ? null : side(bar) };
@@ -97,6 +98,11 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
     const now = outOfSight(el);
     setHidden((was) => (was.over === now.over && was.above === now.above && was.below === now.below && was.bar === now.bar ? was : now));
   });
+  /** Where what made the thing under the pointer is, when the list does not show it. */
+  const overAway = ((): "above" | "below" | null => {
+    const [el, row] = [list.current, overBy === null ? undefined : rows.current.get(overBy)];
+    return el === null || row === undefined || !hidden.over ? null : sideOf(el, row);
+  })();
   /** By as many whole rows as it shows, less one that stays in sight. */
   const page = (way: 1 | -1): void => {
     const el = list.current;
@@ -110,8 +116,8 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
     if (selected !== null) setBarChosen(false);
   }, [selected]);
   // The row that matters is in sight, wherever the list had been scrolled to and whatever room it has:
-  // an open dialog's feature, else what made the thing under the pointer, else what made the pick.
-  const about = dialog !== null ? (dialog.feature ?? "") : (overBy ?? madeBy.at(-1) ?? null);
+  // an open dialog's feature, else what made the pick. The list keeps still under what is only pointed at.
+  const about = dialog !== null ? (dialog.feature ?? "") : (madeBy.at(-1) ?? null);
   const inDialog = dialog !== null;
   useEffect(() => {
     const el = list.current;
@@ -367,8 +373,8 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
           )}
           {hidden.over && (
             <span className="rw-parts-rail__more">
-              <More way="above" count={hidden.above} bar={hidden.bar === "above"} go={() => page(-1)} />
-              <More way="below" count={hidden.below} bar={hidden.bar === "below"} go={() => page(1)} />
+              <More way="above" count={hidden.above} bar={hidden.bar === "above"} over={overAway === "above"} go={() => page(-1)} />
+              <More way="below" count={hidden.below} bar={hidden.bar === "below"} over={overAway === "below"} go={() => page(1)} />
             </span>
           )}
         </div>
@@ -386,13 +392,13 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
   );
 }
 
-/** What the list has past one of its ends, and the way there. */
-function More({ way, count, bar, go }: { way: "above" | "below"; count: number; bar: boolean; go: () => void }) {
+/** What the list has past one of its ends, and the way there. `over`: what made the thing under the pointer is that way. */
+function More({ way, count, bar, over, go }: { way: "above" | "below"; count: number; bar: boolean; over: boolean; go: () => void }) {
   if (count === 0 && !bar) return null;
   const what = count === 0 ? "Rollback" : `${count} ${way}`;
   const all = [count > 0 && `${count} ${count === 1 ? "feature" : "features"}`, bar && "the rollback bar"].filter(Boolean).join(" and ");
   return (
-    <button type="button" className="rw-parts-rail__page" data-testid={`parts.features.${way}`} data-count={count} aria-label={`Show what is ${way}: ${all}`} title={`${all[0]!.toUpperCase()}${all.slice(1)} ${way}`} onClick={go}>
+    <button type="button" className="rw-parts-rail__page" data-testid={`parts.features.${way}`} data-count={count} data-over={over ? "true" : undefined} aria-label={`Show what is ${way}: ${all}`} title={`${all[0]!.toUpperCase()}${all.slice(1)} ${way}`} onClick={go}>
       <Icon name={way === "above" ? "chevron-up" : "chevron-down"} size={14} />
       {what}
     </button>

@@ -6,7 +6,7 @@
  * Nothing here is about pixels of the picture: `topoPick` works on the mesh,
  * and this keeps the hover, the picks and the overlay in step with it.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { FeatureDialog } from "../../state/types.ts";
 import { topoKey, type Topo, type TopoKind } from "../../viewport/topo.ts";
@@ -20,6 +20,7 @@ import { inUnits } from "./partUnits.ts";
 import { sectionPlane, type PartScene } from "./partScene.ts";
 import { usePartsUi, useHover, type Hover, type PartsUi } from "./partsUi.ts";
 import { pickMenu, type MenuActions } from "./pickMenu.tsx";
+import { hullOf, tipAt } from "./tipAt.ts";
 import type { Words } from "./topoWords.ts";
 
 /** A press that moves less than this is a click (CSS pixels). */
@@ -384,6 +385,21 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
   const width = host.current?.clientWidth ?? 0;
   const tag = mark === null ? { x: 0, y: 0 } : tagAt(mark, width, chipOf(host.current));
   const height = host.current?.clientHeight ?? 0;
+  /** The face under the pointer as it is seen, for its words to stand off it. */
+  const outline = useMemo(() => {
+    const mesh = over?.topo.kind === "face" ? model?.bodies.find((b) => b.body === over.topo.body)?.mesh : undefined;
+    const f = mesh?.faces[over!.topo.index];
+    if (c === null || mesh === undefined || f === undefined) return [];
+    const corners = [...new Set(mesh.triangles.subarray(3 * f.firstTriangle, 3 * (f.firstTriangle + f.triangleCount)))];
+    return hullOf(corners.flatMap((i) => project(c, [mesh.positions[3 * i]!, mesh.positions[3 * i + 1]!, mesh.positions[3 * i + 2]!]) ?? []));
+  }, [model, over, frame, width, height]);
+  const tip = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 34 });
+  useLayoutEffect(() => {
+    const { offsetWidth: w = 0, offsetHeight: h = 0 } = tip.current ?? {};
+    if (w > 0 && (w !== size.w || h !== size.h)) setSize({ w, h });
+  });
+  const tipped = hover === null ? null : tipAt(hover, size, outline, { w: width, h: height });
 
   return (
     <>
@@ -414,7 +430,7 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
           />
         )}
         {over !== null && hover !== null && menu === null && (
-          <div className="rw-part-picking__tip" data-testid="parts.tip" data-flip-x={hover.x > width - 280 ? "true" : undefined} data-flip-y={hover.y > height - 80 ? "true" : undefined} style={{ left: hover.x, top: hover.y }}>
+          <div ref={tip} className="rw-part-picking__tip" data-testid="parts.tip" style={{ left: tipped!.x, top: tipped!.y }}>
             <span className="rw-part-picking__words">{text(over.topo)}</span>
             {takes !== null && over.topo.name === "" && (
               <span className="rw-part-picking__nameless" data-testid="parts.tip.nameless">

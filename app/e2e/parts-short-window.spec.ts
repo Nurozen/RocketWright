@@ -7,7 +7,7 @@
  * their arrows, with no hole where what does not fit would be.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { clickPart, openPart, real, seededProject, type NightLaunch } from "./parts-helpers.ts";
+import { clickPart, inSight, openPart, real, seededProject, type NightLaunch } from "./parts-helpers.ts";
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
@@ -81,6 +81,34 @@ test("the feature list shows what it has room for, says what is out of sight, an
   }
   await more("above").click();
   await expect(page.getByTestId("parts.features.list")).toHaveAttribute("data-more", /after/);
+});
+
+test("the rows are as high in every window, a tall one has the whole part, and pointing at the model moves no row and fills none", async ({ page }) => {
+  test.slow();
+  test.skip(!(await openPart(page, night.aux, "sled")), "the part's view needs a renderer");
+  const list = page.getByTestId("parts.features.list");
+  const rows = page.getByTestId("parts.feature");
+  for (const [width, height] of [[1536, 1024], [1440, 900], [1280, 800]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(async () => (await rows.first().boundingBox())!.height).toBe(28);
+    // It opens at the part's first feature.
+    await expect.poll(() => listed(page)).toMatchObject({ above: 0, seen: expect.arrayContaining(["Sketch 1"]) });
+  }
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await expect.poll(async () => (await listed(page)).seen.length).toBe(16);
+  expect(await listed(page)).toMatchObject({ above: 0, below: 0, barSeen: true });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const plain = await rows.first().evaluate((r) => getComputedStyle(r).backgroundColor);
+  await expect.poll(() => listed(page)).toMatchObject({ above: 0, seen: expect.not.arrayContaining(["Battery walls"]) });
+  const wall = await inSight(page, "face", real ? /^Battery walls · outer face/ : /^Battery walls/);
+  await page.mouse.move(wall.at.x, wall.at.y);
+  const over = page.locator('[data-testid="parts.feature"][data-over="true"]');
+  await expect(over).toHaveText("Battery walls");
+  expect(await over.evaluate((r) => getComputedStyle(r).backgroundColor)).toBe(plain);
+  expect(await list.evaluate((l) => l.scrollTop)).toBe(0);
+  // The way to it is marked instead.
+  await expect(page.getByTestId("parts.features.below")).toHaveAttribute("data-over", "true");
 });
 
 test("with a sketch open the feature under the rollback bar is in sight, so the bar is not last under the shade", async ({ page }) => {
