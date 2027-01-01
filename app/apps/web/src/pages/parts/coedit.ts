@@ -8,11 +8,11 @@
  * before (`noticed`). What neither tells stays unmarked; a feature is never
  * guessed to be the agent's.
  */
-import type { HistoryStep, PartStepRecord, PartWriting, Revision, schema, WithPartSteps } from "@rw/contracts";
+import type { HistoryStep, PartStepRecord, PartStepSize, PartStepValue, PartWriting, Revision, schema, WithPartSteps } from "@rw/contracts";
 import { restoreTarget } from "../../shell/undo.ts";
 import type { DeepReadonly, Units } from "../../state/index.ts";
 import type { PartDoc, PartFeature } from "./model.ts";
-import { lengthText, volumeText } from "./partUnits.ts";
+import { angleText, lengthText, volumeText } from "./partUnits.ts";
 
 export type Step = DeepReadonly<HistoryStep & WithPartSteps>;
 type History = { readonly steps: readonly Step[]; readonly revisions: readonly DeepReadonly<Revision>[] } | null | undefined;
@@ -183,8 +183,19 @@ export function sizesSince(was: Seen, doc: PartDoc, history: History): { step: n
 export interface PickedUp {
   step: Step;
   features: DeepReadonly<PartStepRecord>["features"];
-  /** The number that was changed, where it is one and the page saw it change. */
+  /** The parameters, where no feature was changed itself. */
+  params?: readonly string[];
+  /** The number that was changed, where it is one and is known. */
   size?: Resized;
+}
+
+/** The one size of a record, in the project's units; null for none, several, or an expression that came to nothing. */
+function saidSize(sizes: DeepReadonly<PartStepSize[]> | undefined, units: Units): Resized | null {
+  const [s, ...more] = sizes ?? [];
+  if (s === undefined || more.length > 0) return null;
+  const text = ({ value: v }: DeepReadonly<PartStepValue>): string | null => (v == null ? null : s.kind === "length" ? lengthText(v, units) : s.kind === "angle" ? angleText(v) : String(Number(v.toFixed(4))));
+  const [was, now] = [text(s.from), text(s.to)];
+  return was === null || now === null ? null : { was, now };
 }
 
 /**
@@ -192,29 +203,38 @@ export interface PickedUp {
  * nothing has since. What they only added counts where the agent had already
  * been at work: before that there was nothing of the agent's to change.
  */
-export function pickedUp(history: History, part: string, seen: SeenSteps, sizes: SeenSizes = {}): PickedUp | null {
+export function pickedUp(history: History, part: string, seen: SeenSteps, sizes: SeenSizes = {}, units: Units = "mm"): PickedUp | null {
   const steps = stepsOn(history, part);
   const at = steps.findLastIndex((s) => !byAgent(s));
   const step = steps[at];
   if (step?.origin !== "ui" || at === steps.length - 1 || restoreTarget(step, history?.revisions ?? []) !== null) return null;
-  const all = (recordOf(step, part, seen)?.features ?? []).filter((f) => f.change !== "rebuilt" && f.change !== "moved");
+  const record = recordOf(step, part, seen);
+  const all = (record?.features ?? []).filter((f) => f.change !== "rebuilt" && f.change !== "moved");
   const changed = all.filter((f) => f.change !== "added");
   const features = changed.length > 0 ? changed : steps.slice(0, at).some(byAgent) ? all : [];
-  const size = features.length === 1 ? sizes[stepKey(step.seq)]?.[features[0]!.id] : undefined;
-  return features.length === 0 ? null : { step, features, ...(size === undefined ? {} : { size }) };
+  const params = record?.params ?? [];
+  if (features.length === 0) {
+    if (params.length === 0) return null;
+    const size = saidSize(params, units);
+    return { step, features, params: params.map((p) => p.name), ...(size === null ? {} : { size }) };
+  }
+  // The session's word; of a step it says no sizes of, what the page saw.
+  const [only] = features;
+  const size = features.length > 1 ? null : only!.sizes === undefined ? sizes[stepKey(step.seq)]?.[only!.id] : saidSize(only!.sizes, units);
+  return { step, features, ...(size == null ? {} : { size }) };
 }
 
-/** "15 to 23 mm", and both units where they are not the same. */
+/** "from 15 to 23 mm", and both units where they are not the same. */
 export function sizeText({ was, now }: Resized): string {
-  const unit = (s: string): string => s.replace(/^-?[\d.]+ ?/, "");
-  return `${unit(was) === unit(now) ? was.slice(0, was.length - unit(was).length).trimEnd() : was} to ${now}`;
+  const unit = (s: string): string => s.replace(/^-?[\d.,]+ ?/, "");
+  return `from ${unit(was) === unit(now) ? was.slice(0, was.length - unit(was).length).trimEnd() : was} to ${now}`;
 }
 
-/** "You changed Wire hole position", and "… from 15 to 23 mm" where that is all it was. */
-export function pickedUpText({ features, size }: PickedUp): string {
-  const [first, ...rest] = features;
-  const verb = { added: "added", changed: "changed", deleted: "deleted" }[first!.change as string] ?? "changed";
-  return `You ${verb} ${first!.name}${rest.length === 0 ? "" : ` and ${rest.length} more`}${size === undefined ? "" : ` from ${sizeText(size)}`}`;
+/** "You changed Wire hole position", and "…, from 15 to 23 mm" where that is all it was. */
+export function pickedUpText({ features, params = [], size }: PickedUp): string {
+  const [first, ...rest] = [...features.map((f) => f.name), ...params];
+  const verb = { added: "added", changed: "changed", deleted: "deleted" }[features[0]?.change as string] ?? "changed";
+  return `You ${verb} ${first!}${rest.length === 0 ? "" : ` and ${rest.length} more`}${size === undefined ? "" : `, ${sizeText(size)}`}`;
 }
 
 type Problems = NonNullable<PartStepRecord["problems"]>;

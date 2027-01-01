@@ -95,8 +95,8 @@ describe("the person's change the agent went on from", () => {
     const steps = history(step(1, "ui"), step(2, "ui", mine), step(3, "mcp"));
     const seen = sizesSince({ doc, seq: 1 }, now({ distance: "6 mm" }), history(...steps.steps.slice(0, 2)))!;
     expect(seen).toEqual({ step: 2, sizes: { f4: { was: "4 mm", now: "6 mm" } } });
-    expect(pickedUpText(pickedUp(steps, "plate", {}, { "step:2": seen.sizes })!)).toBe("You changed Slab from 4 to 6 mm");
-    expect(pickedUpText(pickedUp(steps, "plate", {}, { "step:2": { f4: { was: "4 mm", now: "1 in" } } })!)).toBe("You changed Slab from 4 mm to 1 in");
+    expect(pickedUpText(pickedUp(steps, "plate", {}, { "step:2": seen.sizes })!)).toBe("You changed Slab, from 4 to 6 mm");
+    expect(pickedUpText(pickedUp(steps, "plate", {}, { "step:2": { f4: { was: "4 mm", now: "1 in" } } })!)).toBe("You changed Slab, from 4 mm to 1 in");
     // Two steps at once, two numbers, or one that is worked out: nobody can say "from … to …".
     expect(sizesSince({ doc, seq: 1 }, now({ distance: "6 mm" }), steps)).toBeNull();
     for (const set of [{ distance: "6 mm", draft: "2 deg" }, { distance: "t * 2" }, {}]) expect(sizesSince({ doc, seq: 2 }, now(set), steps)).toBeNull();
@@ -104,6 +104,36 @@ describe("the person's change the agent went on from", () => {
     const sketch = (value: string, x: number) => ({ id: "f2", name: "Hole position", kind: "sketch", status: "ok", fields: { entities: [{ id: "p", at: [x, 0] }], dimensions: [{ id: "d1", name: "From end", value }] } }) as never;
     expect(resized(sketch("15 mm", 15), sketch("23 mm", 23))).toEqual({ was: "15 mm", now: "23 mm" });
     expect(resized(sketch("15 mm", 15), sketch("15 mm", 23))).toBeNull();
+  });
+});
+
+describe("the sizes the session says a step changed", () => {
+  const size = (name: string, kind: string, from: number | null, to: number | null, item?: string) => ({ name, kind, ...(item === undefined ? {} : { item }), from: from === null ? { expression: "= params.gone" } : { value: from }, to: to === null ? { expression: "= params.gone" } : { value: to } });
+  const said = (record: Partial<PartStepRecord>, units: Parameters<typeof pickedUp>[4] = "mm", sizes = {}) => {
+    const p = pickedUp(history(step(1, "ui"), step(2, "ui", { parts: [{ part: "plate", features: [], ...record }] }), step(3, "mcp")), "plate", {}, sizes, units);
+    return p === null ? null : pickedUpText(p);
+  };
+  const hole = (...sizes: ReturnType<typeof size>[]) => ({ features: [{ id: "f4", name: "Wire hole position", change: "changed" as const, sizes }] });
+
+  it("are in the sentence, in the project's units and by what they measure", () => {
+    expect(said(hole(size("From end", "length", 15, 23, "d2")))).toBe("You changed Wire hole position, from 15 to 23 mm");
+    expect(said(hole(size("From end", "length", 25.4, 1270)), "in")).toBe("You changed Wire hole position, from 1 to 50 in");
+    expect(said(hole(size("From end", "length", 1200, 1300)))).toBe("You changed Wire hole position, from 1,200 to 1,300 mm");
+    expect(said(hole(size("draft", "angle", 2, 3.5)), "in")).toBe("You changed Wire hole position, from 2 to 3.5°");
+    expect(said(hole(size("count", "count", 3, 4)))).toBe("You changed Wire hole position, from 3 to 4");
+  });
+
+  it("go before what the page saw, and leave the sentence without numbers where there is no one pair", () => {
+    const saw = { "step:2": { f4: { was: "1 mm", now: "2 mm" } } };
+    expect(said(hole(size("From end", "length", 15, 23)), "mm", saw)).toContain("from 15 to 23 mm");
+    expect(said({ features: [{ id: "f4", name: "Slab", change: "changed" }] }, "mm", saw)).toContain("from 1 to 2 mm");
+    for (const many of [hole(), hole(size("a", "length", 1, 2), size("b", "length", 1, 2)), hole(size("a", "length", null, 2)), hole(size("a", "length", 1, null))]) expect(said(many, "mm", saw)).toBe("You changed Wire hole position");
+  });
+
+  it("are a parameter's own, which is no change of the features made with it", () => {
+    expect(said({ params: [size("carrier_length", "length", 280, 300)] })).toBe("You changed carrier_length, from 280 to 300 mm");
+    expect(said({ params: [size("a", "length", 1, 2), size("b", "length", 1, 2)] })).toBe("You changed a and 1 more");
+    expect(said({})).toBeNull();
   });
 });
 

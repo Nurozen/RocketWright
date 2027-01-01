@@ -77,7 +77,7 @@ test("the agent's features and steps are marked as its own, and a draft it outda
   expect(work.cards[0]).toMatchObject({ title: "Cut four flats", rows: { expected: real ? "1 body · about 42,400 mm³" : "1 body", measured: expect.stringMatching(/^1 body · [\d.,]+ mm³$/), problems: "None" } });
 
   // The agent went on from the person's change, which is marked.
-  await expect.poll(() => page.evaluate(readAgentWork), SLOW).toMatchObject({ picked: `You changed ${CHANGED} from 15 to 23 mm. The agent picked up your change.`, yours: real ? `${CHANGED} 15 to 23 mm · changed by you` : "" });
+  await expect.poll(() => page.evaluate(readAgentWork), SLOW).toMatchObject({ picked: `You changed ${CHANGED}, from 15 to 23 mm. The agent picked up your change.`, yours: real ? `${CHANGED}, from 15 to 23 mm · by you` : "" });
   // On the model it is ringed, not painted over; in the list its row says whose it is.
   await expect(page.getByTestId("parts.yours.ring")).toHaveCount(real ? 1 : 0);
   await expect(page.getByRole("option", { name: new RegExp(`^${CHANGED} .* changed by you$`) }).locator('[data-icon="hand"]')).toBeVisible();

@@ -152,10 +152,10 @@ describe("the agent's work", () => {
     await write("ui", "Thicken the slab", [{ op: "change_feature", feature: "f4", set: { distance: "6 mm" } }], { parts: [{ part: "plate", features: [{ id: "f4", name: "Slab", change: "changed" }] }] } as Partial<Step>);
     expect(q("parts.agent-picked")).toBeNull();
     await write("mcp", "Drill the wire hole", [HOLE], { tool: "part_edit" });
-    expect(q("parts.agent-picked")!.textContent).toBe("You changed Slab from 4 to 6 mm. The agent picked up your change.");
+    expect(q("parts.agent-picked")!.textContent).toBe("You changed Slab, from 4 to 6 mm. The agent picked up your change.");
     expect(q("parts.agent-picked")!.dataset["step"]).toBe("2");
     await settle(200);
-    expect(q("parts.yours")!.textContent).toBe("Slab 4 to 6 mm · changed by you");
+    expect(q("parts.yours")!.textContent).toBe("Slab, from 4 to 6 mm · by you");
     // Its row in the list says so too, and the agent's do not.
     expect(row("f4").getAttribute("aria-label")).toContain("changed by you");
     expect(qa("parts.feature").filter((r) => r.querySelector('[data-icon="hand"]') !== null).map((r) => r.dataset["feature"])).toEqual(["f4"]);

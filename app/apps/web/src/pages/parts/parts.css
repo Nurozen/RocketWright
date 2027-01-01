@@ -907,7 +907,7 @@ circle.rw-sketch-picks__reach {
 
 .rw-part-picking__yours {
   position: absolute;
-  max-width: 320px;
+  max-width: 420px;
   padding: 4px 10px;
   overflow: hidden;
   border: var(--rw-hairline) solid var(--rw-warning);

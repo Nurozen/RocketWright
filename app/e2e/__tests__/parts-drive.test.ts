@@ -87,6 +87,7 @@ describe("a Parts drive", () => {
     const work: AgentWork = { marked: ["Flats"], legend: "Made by agent", history: [{ title: "Import", agent: false }, ...steps], cards: [{ title: "Cut four flats", rows: { expected: "1 body", measured: "1 body", "new issues": "None" }, picture: { w: 640, h: 224, ground: "#171c20" } }], picked: "You changed Wire hole position. The agent picked up your change.", yours: "Wire hole position · changed by you" };
     const need = { marked: ["Flats"], steps, changed: "Wire hole position" };
     expect(() => requireAgentWork(work, need)).not.toThrow();
+    expect(() => requireAgentWork({ ...work, picked: "You changed Wire hole position, from 15 to 23 mm. The agent picked up your change." }, need)).not.toThrow();
     const wrong: [Partial<AgentWork>, string][] = [
       [{ history: steps.map((s) => ({ ...s, agent: false })) }, "the history ends with Move the wire hole, Cut four flats, not"],
       [{ marked: [] }, "marked as the agent's are none"],

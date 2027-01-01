@@ -71,7 +71,7 @@ export interface PartPickingProps {
   /** What the agent has made or changed since a person last changed the part. */
   agent: readonly string[];
   /** The features of the person's change that the agent went on from, and its name. */
-  yours: { name: string; ids: readonly string[] } | null;
+  yours: { name: string; size: string | null; ids: readonly string[] } | null;
   actions: MenuActions;
 }
 
@@ -82,11 +82,11 @@ function chipOf(host: HTMLElement | null): { right: number; bottom: number } {
 }
 
 /** Where a mark's words hang from: up and to the right of it, to the left near the edge, and past the view's name rather than over it. */
-export function tagAt(mark: { x: number; y: number }, width: number, chip: { right: number; bottom: number }): { x: number; y: number } {
+export function tagAt(mark: { x: number; y: number }, width: number, chip: { right: number; bottom: number }, words = 230): { x: number; y: number } {
   const HEIGHT = 28;
   const y = Math.max(HEIGHT + 4, mark.y - 38);
-  if (mark.x > width - 260) return { x: mark.x - 30, y };
-  return { x: y - HEIGHT < chip.bottom + 6 ? Math.max(mark.x + 30, chip.right + 20) : mark.x + 30, y };
+  const x = y - HEIGHT < chip.bottom + 6 ? Math.max(mark.x + 30, chip.right + 20) : mark.x + 30;
+  return { x: x + words > width && mark.x - 30 > words ? mark.x - 30 : x, y };
 }
 
 export function PartPicking({ store, ui, entry, doc, model, view, host, frame, agent, yours, actions }: PartPickingProps) {
@@ -400,7 +400,13 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     view.current?.invalidate();
   }, [model, mine, edged, view]);
   const width = host.current?.clientWidth ?? 0;
-  const tag = mark === null ? { x: 0, y: 0 } : tagAt(mark, width, chipOf(host.current));
+  const callout = useRef<HTMLSpanElement>(null);
+  const [words, setWords] = useState(230);
+  useLayoutEffect(() => {
+    const w = callout.current?.offsetWidth ?? 0;
+    if (w > 0) setWords(w);
+  });
+  const tag = mark === null ? { x: 0, y: 0 } : tagAt(mark, width, chipOf(host.current), words);
   /** The line to its words starts at the ring, where that is nearest to them. */
   const lead = mark === null ? tag : (mark.ring?.reduce((a, b) => (Math.hypot(b.x - tag.x, b.y - tag.y) < Math.hypot(a.x - tag.x, a.y - tag.y) ? b : a)) ?? { x: mark.x + Math.sign(tag.x - mark.x) * 5, y: mark.y - 6 });
   const height = host.current?.clientHeight ?? 0;
@@ -436,8 +442,8 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
               {mark.ring !== null && <path className="rw-part-picking__ring" data-testid="parts.yours.ring" data-behind={mark.behind ? "true" : undefined} d={`M${mark.ring.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join("L")}Z`} />}
               <line className="rw-part-picking__lead" x1={lead.x} y1={lead.y} x2={tag.x} y2={tag.y} />
             </svg>
-            <span className="rw-part-picking__yours" data-testid="parts.yours" data-flip-x={tag.x < mark.x ? "true" : undefined} style={{ left: tag.x, top: tag.y }}>
-              {yours.name} · changed by you
+            <span ref={callout} className="rw-part-picking__yours" data-testid="parts.yours" data-flip-x={tag.x < mark.x ? "true" : undefined} style={{ left: tag.x, top: tag.y }}>
+              {yours.size === null ? `${yours.name} · changed by you` : `${yours.name}, ${yours.size} · by you`}
             </span>
           </>
         )}

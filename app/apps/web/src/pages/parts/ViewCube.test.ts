@@ -63,6 +63,10 @@ describe("the words of a mark on the part", () => {
     expect(tagAt({ x: 300, y: 300 }, 900, chip)).toEqual({ x: 330, y: 262 });
     expect(tagAt({ x: 700, y: 300 }, 900, chip)).toEqual({ x: 670, y: 262 });
     expect(tagAt({ x: 100, y: 75 }, 640, chip)).toEqual({ x: 220, y: 37 });
+    // Longer words turn sooner, and not where the left has no room for them either.
+    expect(tagAt({ x: 560, y: 300 }, 900, chip)).toEqual({ x: 590, y: 262 });
+    expect(tagAt({ x: 560, y: 300 }, 900, chip, 330)).toEqual({ x: 530, y: 262 });
+    expect(tagAt({ x: 100, y: 75 }, 540, chip, 330)).toEqual({ x: 220, y: 37 });
     // It stays in the view.
     expect(tagAt({ x: 300, y: 10 }, 900, chip)).toEqual({ x: 330, y: 32 });
   });
