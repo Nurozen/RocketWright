@@ -201,8 +201,10 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   const before = useMemo((): Meshed | null => (part === null || dialog?.base == null ? null : { part, meshes: dialog.base.meshes }), [part, dialog?.base]);
   const cache = useRef<MeshCache>(new Map());
   const { remakeMeshes } = store.getState().parts;
-  const meshes = usePartMeshes(httpBase, projectId, showing, meshDeps, cache, remakeMeshes);
-  const under = usePartMeshes(httpBase, projectId, before, meshDeps, cache, remakeMeshes);
+  /** Another object whenever the parts were read again. */
+  const list = useAppState(store, (s) => s.parts.list);
+  const meshes = usePartMeshes(httpBase, projectId, showing, meshDeps, cache, remakeMeshes, list);
+  const under = usePartMeshes(httpBase, projectId, before, meshDeps, cache, remakeMeshes, list);
   const looks = useMemo(() => looksOf(doc?.appearances), [doc?.appearances]);
 
   useEffect(() => {
@@ -510,6 +512,12 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   const range = drawn === null ? null : sectionRange(drawn.box, section.axis);
   const cutAt = drawn === null ? 0 : sectionAt(drawn.box, section);
   const step = range === null ? 1 : sliderStep(range.max - range.min);
+  const buildButton = (
+    <button type="button" className="rw-button rw-button--small rw-part-view__build" data-testid="parts.view.build" disabled={making} onClick={() => void build()}>
+      {making && <Icon name="spinner" size={14} className="rw-spin" />}
+      {making ? "Building" : "Build it here"}
+    </button>
+  );
 
   return (
     <div className="rw-part-view" data-testid="parts.view" data-state={state} data-part={entry.id} data-backend={backend} data-showing={dialog !== null && !dialog.stale ? (!dialog.preview || (dialog.result ?? dialog.would) === null ? "before" : dialog.result !== null ? "preview" : "would") : sketch !== null ? (sketch.base === null ? "whole" : "before") : bar === null ? "whole" : rolled?.after === bar ? "rolled" : "rolling"} data-sketch={sketch === null ? undefined : drawing ? "drawing" : "placing"} data-section={section.on ? section.axis : "off"} data-section-at={section.on && drawn !== null ? cutAt.toFixed(3) : undefined} aria-busy={state === "loading" || state === "building"}>
@@ -574,6 +582,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
           <p className="rw-part-view__note" data-tone="danger" data-testid="parts.view.error" role="status">
             <Icon name="alert" size={18} />
             <span><DiagnosticText text={error} /></span>
+            {docError === null && target === own && buildButton}
           </p>
         )}
         <PartUpgradeNote store={store} entry={entry} doc={doc} />
@@ -581,10 +590,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
           <p className="rw-part-view__note" data-testid="parts.view.elsewhere" role="status">
             <Icon name="info" size={18} />
             <span>This part was built on another computer, so its numbers are known here and its shape is not.</span>
-            <button type="button" className="rw-button rw-button--small rw-part-view__build" data-testid="parts.view.build" disabled={making} onClick={() => void build()}>
-              {making && <Icon name="spinner" size={14} className="rw-spin" />}
-              {making ? "Building" : "Build it here"}
-            </button>
+            {buildButton}
           </p>
         )}
         {state === "disabled" && (

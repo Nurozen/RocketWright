@@ -48,19 +48,20 @@ interface World {
   bring?: (p: Record<string, unknown>) => unknown;
   doc: (id: string) => schema.PartGetOut;
   edit: (p: Record<string, unknown>) => unknown;
+  meshes?: KernelMeshDeps;
 }
 
 const docOf = (w: World, id: string, over: Partial<schema.PartGetOut> = {}) => plate({ part: id, name: w.parts.find((p) => p.id === id)?.name ?? id, meshes: MESHES, ...over });
 
 async function open(over: Partial<World> = {}): Promise<{ world: World; store: AppStore; ui: PartsUi; edits: () => Record<string, unknown>[] }> {
   const world: World = { parts: [entry("plate"), entry("sled")], doc: (id) => docOf(world, id), edit: () => took(), ...over };
-  const { client, edits } = fakeSession({ "part.list": () => ({ parts: world.parts, bodies: world.bodies }), "part.importBody": (p) => world.bring!(p), "part.measure": ({ part }) => ({ part, revision: "r1", numbers: { bodies: 1, volume_mm3: 10, area_mm2: 10, center_mm: [0, 0, 0] } }), "part.help": () => ({ summary: "", kinds: [], ops: [] }), "part.get": ({ part }) => world.doc(part as string), "part.edit": (p) => world.edit(p) });
+  const { client, edits } = fakeSession({ "part.list": () => ({ parts: [...world.parts], bodies: world.bodies }), "part.importBody": (p) => world.bring!(p), "part.measure": ({ part }) => ({ part, revision: "r1", numbers: { bodies: 1, volume_mm3: 10, area_mm2: 10, center_mm: [0, 0, 0] } }), "part.help": () => ({ summary: "", kinds: [], ops: [] }), "part.get": ({ part }) => world.doc(part as string), "part.edit": (p) => world.edit(p) });
   const store = await partsStore(client);
   const ui = createPartsUi();
   await renderInto(
     <>
       <PartsRail store={store} ui={ui} />
-      <PartsWorkspace store={store} ui={ui} httpBase="http://127.0.0.1:9" meshDeps={meshDeps} pickStep={async () => world.file ?? null} />
+      <PartsWorkspace store={store} ui={ui} httpBase="http://127.0.0.1:9" meshDeps={world.meshes ?? meshDeps} pickStep={async () => world.file ?? null} />
     </>,
   );
   await settle();
@@ -224,6 +225,29 @@ describe("the view", () => {
     await settle();
     expect(view().dataset["state"]).toBe("ready");
     expect(q("parts.view.build")).toBeNull();
+  });
+
+  it("shows a shape that could not be had once it is there again, though it has the same key", async () => {
+    let gone = true;
+    const meshes: KernelMeshDeps = { ...meshDeps, fetchMesh: async () => (gone ? null : wedge) };
+    const { store } = await open({ meshes });
+    expect(view().dataset["state"]).toBe("error");
+    await act(async () => store.getState().parts.refresh());
+    await settle();
+    expect(view().dataset["state"]).toBe("error");
+    gone = false;
+    await act(async () => store.getState().parts.refresh());
+    await settle();
+    expect(view().dataset["state"]).toBe("ready");
+    expect(q("parts.view.error")).toBeNull();
+    await unmountAll();
+    // Nobody has to wait for news: it can be built from there.
+    gone = true;
+    await open({ meshes });
+    gone = false;
+    await click(q("parts.view.build"));
+    await settle();
+    expect(view().dataset["state"]).toBe("ready");
   });
 
   it("goes to each standard view from the cube or its menu, and cuts on a plane that moves", async () => {
