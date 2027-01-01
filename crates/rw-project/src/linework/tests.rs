@@ -498,3 +498,37 @@ fn one_endless_curve_is_refused_at_once() {
     refused("a.dxf", &many, "more than");
     assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
 }
+
+#[test]
+fn entities_of_an_svg_are_read_or_passed_over() {
+    let with = |of: &str, inside: &str| {
+        format!(
+            r#"<?xml version="1.0"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
+<!ENTITY ns_extend "http://ns.adobe.com/Extensibility/1.0/">
+{of}]><svg xmlns:x="&ns_extend;" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">{inside}</svg>"#
+        )
+    };
+    let drawn = |text: &str| read("a.svg", text.as_bytes(), AS_IT_IS);
+    let line = r#"<path id="A &amp; B" d="M0 0L5 0"/>"#;
+    assert_eq!(kinds(&drawn(&with("", line)).unwrap()), ["line"]);
+    // One that nobody declared, where nothing is read.
+    let odd = r#"<path x:what="&lost;" d="M0 0L5 0"/>"#;
+    assert_eq!(kinds(&drawn(&with("", odd)).unwrap()), ["line"]);
+    // What is read has to be known.
+    let hidden = r#"<path style="&off;" d="M0 0L5 0"/><path d="&way;"/>"#;
+    let known = "<!ENTITY off 'display:none'>\n<!ENTITY way \"M0 0L5 0L5 5\">\n";
+    assert_eq!(
+        kinds(&drawn(&with(known, hidden)).unwrap()),
+        ["line", "line"]
+    );
+    refused("a.svg", &with("", r#"<path d="&way;"/>"#), "`&way;`");
+    // One made of others made of others is not followed.
+    let bomb: String = (0..40)
+        .map(|i| format!("<!ENTITY a{} \"{}\">", i + 1, format!("&a{i};").repeat(10)))
+        .collect();
+    let bomb = format!("<!ENTITY a0 \"M0 0L1 1\">{bomb}");
+    refused("a.svg", &with(&bomb, r#"<path d="&a40;"/>"#), "`&a40;`");
+    let long = format!("<!ENTITY a \"{}\">", "1".repeat(4000));
+    let times = format!(r#"<path d="{}"/>"#, "&a;".repeat(1_000_000));
+    refused("a.svg", &with(&long, &times), "is too long");
+}

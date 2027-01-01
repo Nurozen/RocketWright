@@ -335,7 +335,9 @@ caller has to know beyond the types.
     Exchange them in the document as well when the positions are written down.
 - **A DXF or an SVG** becomes ordinary entities, and nothing in the document says
   where they came from. `rw-project`'s `linework` reads both, from the published
-  DXF Reference and SVG 2. Lines, circles, arcs and ellipses stay what they are.
+  DXF Reference and SVG 2. An entity
+  that an SVG declares as plain text is read, as Illustrator writes them; one
+  that is not known matters only in an attribute that is read. Lines, circles, arcs and ellipses stay what they are.
   A Bézier within 5e-4 of its radius of an arc is an arc, because that is how
   other programs draw one. The error of theirs falls with the sixth power of the
   turn, so an arc of less than a quarter has to be that much nearer, down to what
