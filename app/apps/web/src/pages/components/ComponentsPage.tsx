@@ -83,7 +83,11 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** What the in-page preview has not (a library motor, a custom part's new solid), the session works out for each edit. */
 const PREVIEW_DEFERRED = "This rocket has a library motor, or a custom part that this edit builds again, so the balance follows each edit a moment later. Fit is from the last save until this edit is saved.";
 
-/** `history.compare` answers per project and step pair (steps never change once written). */
+/**
+ * `history.compare` answers, by project, the later step's own id and the pair
+ * (a step never changes once written). The id is there because a project opened
+ * after another was closed can have that one's name, and as many steps.
+ */
 const compareCache = new Map<string, Promise<CompareOut>>();
 
 function ViewChips({ ui }: { ui: ComponentsStore }) {
@@ -140,7 +144,7 @@ function ComponentsWorkspace({ store, client, glbDeps, ui }: { store: AppStore; 
   const byAgent = useMemo(() => agentSteps(steps, threadItems), [steps, threadItems]);
 
   // The proposal of the (single) selected part.
-  const key = `${primary ?? ""}|${committed?.model_hash ?? ""}|${draft.preview?.model_hash ?? ""}|${steps.length}|${engineReady}`;
+  const key = `${primary ?? ""}|${projectId ?? ""}|${steps.at(-1)?.id ?? ""}|${committed?.model_hash ?? ""}|${draft.preview?.model_hash ?? ""}|${steps.length}|${engineReady}`;
   useEffect(() => {
     if (primary === null || committed === null) {
       ui.setState({ proposal: { key, state: "ready", value: null } });
@@ -165,7 +169,7 @@ function ComponentsWorkspace({ store, client, glbDeps, ui }: { store: AppStore; 
           { id: primary, current: committed, steps: steps.map((st) => ({ seq: st.seq, title: stepTitle(st) })) },
           {
             compare: (a, b) => {
-              const k = `${projectId}|${a}|${b}`;
+              const k = `${projectId}|${steps.find((st) => `step:${st.seq}` === b)?.id ?? ""}|${a}|${b}`;
               let p = compareCache.get(k);
               if (p === undefined) {
                 p = client.call("history.compare", { projectId, a, b });
