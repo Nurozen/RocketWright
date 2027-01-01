@@ -558,6 +558,16 @@ fn ids_are_given_once() {
             .iter()
             .any(|i| is_item_id(i))
     );
+    // A number no count can go past is no id, and is no reason to stop.
+    for huge in ["f18446744073709551615", "f99999999999999999999999"] {
+        assert!(!is_item_id(huge));
+        let found = parse(
+            PATH,
+            &part(&TRIANGLE.replace("\"f1\"", &format!("\"{huge}\""))),
+        );
+        let found = found.expect_err("refused");
+        assert_eq!(found[0].code, "RW-E076", "{found:?}");
+    }
 
     let mut d = doc(&part(TRIANGLE));
     assert_eq!(d.next_id, 4, "above every id in use");

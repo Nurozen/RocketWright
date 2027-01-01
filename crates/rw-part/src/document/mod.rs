@@ -55,6 +55,10 @@ pub const FORMAT: u32 = 1;
 pub const DIR: &str = "parts/";
 pub const SUFFIX: &str = ".part.toml";
 
+/// No id has a greater number: every one below it is a number exactly in JSON
+/// too, and there is room to count on.
+const MAX_ID: u64 = 9_000_000_000_000_000;
+
 /// The path of the document `id`.
 #[must_use]
 pub fn path_of(id: &str) -> String {
@@ -83,7 +87,7 @@ fn id_number(id: &str) -> Option<u64> {
     if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    digits.parse().ok()
+    digits.parse().ok().filter(|n| *n <= MAX_ID)
 }
 
 /// A part document.

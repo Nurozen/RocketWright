@@ -476,9 +476,13 @@ fn document(cx: &mut Cx, tree: &Node) -> PartDoc {
     }
     t.finish(cx, nothing_more);
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )] // clamped
     {
-        doc.next_id = next.clamp(1.0, 9e15) as u64;
+        doc.next_id = next.clamp(1.0, super::MAX_ID as f64) as u64;
     }
     // A hand edit may have used a number without counting it.
     doc.count_ids();
