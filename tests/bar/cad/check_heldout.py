@@ -24,9 +24,11 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 EVALS = "tests/bar/cad/evals"
-# What an agent is told (docs, tool descriptions, the examples of part_help, the app's instructions), and what is
-# written beside the tasks and is not the tasks: the evals, the runner and the rocket they start from.
-PLACES = ["docs", "crates/rw-api/src", "app/apps/server/src/lecturn", "crates/rw-part/src", EVALS, "scripts/bar", "fixtures/night-launch"]
+# What an agent is told (docs, tool descriptions, the examples of part_help, the app's instructions, the skills of
+# this repository), and what is written beside the tasks and is not the tasks: the evals, the runner and the rocket
+# they start from.
+PLACES = ["docs", "crates/rw-api/src", "app/apps/server/src/lecturn", "crates/rw-part/src", EVALS, "scripts/bar", "fixtures/night-launch",
+          ".claude"]
 # Two solids of one box whose volumes are this near are one shape for this check.
 SAME_SHAPE_REL = 0.005
 PHRASE_WORDS = 8
@@ -167,6 +169,7 @@ def selftest(known, values):
         ("a rounded volume", "docs/a.md", "The part comes to 9,491.54 mm^3.\n", "T02"),
         ("an exact offset in an eval", EVALS + "/case.json", '{"offset": 22.3607}\n', "T10"),
         ("a prompt in the runner", "scripts/bar/cad.ts", "// a flat bar 100 by 20 mm, 4 mm thick, with\n// five 5 mm holes\n", "T08"),
+        ("a prompt in a skill", ".claude/skills/cad/SKILL.md", "Say it so: make the battery walls on the sled 24 mm tall.\n", "E01"),
     ]
     # An eval that makes a held-out solid, in words and numbers of its own.
     task, size, volume = next(s for s in held_out_solids() if s[0].startswith("T04"))
@@ -181,6 +184,7 @@ def selftest(known, values):
                     fh.write(harmless)
             with open(os.path.join(root, EVALS, "expected.json"), "w", encoding="utf-8") as fh:
                 fh.write('{"tasks": {"other": {"size_mm_sorted": [1, 2, 3], "volume_mm3": 6}}}')
+            os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
             with open(os.path.join(root, path), "w", encoding="utf-8") as fh:
                 fh.write(planted if path.endswith("expected.json") else harmless + planted)
             _, found = scan(root, known, values)
