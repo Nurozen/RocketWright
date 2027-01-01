@@ -131,7 +131,7 @@
       "name": "part_edit",
       "title": "Edit part",
       "input": "sha256:b42f29fd3df77b609a633986515bbe9eb6c43d61464c440a8e08667e4c651629",
-      "output": "sha256:2c67840a7a480da29ceded3b0e1f95df9dc975495c63d11eb181c028286e792a"
+      "output": "sha256:cc366689fbe1d72b7ce638b3481918f5eedb5ecd7014864cf4f997452625e00e"
     },
     {
       "name": "part_get",
