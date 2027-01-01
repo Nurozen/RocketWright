@@ -291,6 +291,34 @@ impl Table<'_> {
         (!waits).then_some(Ok(out))
     }
 
+    /// How deep two custom parts that share space are in one another, and where
+    /// if that is known: by how much one is too wide for the hole of the other it
+    /// is in, or else as far as their boxes are. `None` while it is asked for.
+    fn depth(&mut self, a: &Body<'_>, b: &Body<'_>) -> Option<(f64, Option<V3>)> {
+        let mut least = (sunk(a, b), None);
+        let mut waits = false;
+        for (rod, block) in [(a, b), (b, a)] {
+            let holes = match self.holes(rod, block) {
+                None => {
+                    waits = true;
+                    continue;
+                }
+                // That they overlap is known without it.
+                Some(holes) => holes.unwrap_or_default(),
+            };
+            for w in holes.iter().filter(|w| w.holds(rod)) {
+                match self.room(rod, w) {
+                    Told::Waits => waits = true,
+                    Told::Room(r) if r.clearance < 0.0 && -r.clearance < least.0 => {
+                        least = (-r.clearance, Some(r.at));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (!waits).then_some(least)
+    }
+
     /// How `a` fits where it is: in the bore of `tube`, and past everything else
     /// that is around it or in its way there. `met` has the meetings of `a`.
     pub(super) fn fit<'g>(
@@ -367,8 +395,16 @@ impl Table<'_> {
                 .map(|m| (m.how, m.volume, m.at));
             let how = found.map(|(how, ..)| how);
             let walls = match b.part {
-                // Nothing that it runs into is a hole it is in.
-                Some(_) if how == Some(SolidMeets::Overlap) => Vec::new(),
+                Some(_) if how == Some(SolidMeets::Overlap) => {
+                    match self.depth(a, b) {
+                        None => waits = true,
+                        Some((deep, at)) => {
+                            let met = found.and_then(|(.., at)| at).unwrap_or_default();
+                            nearer(-deep, at.unwrap_or(met.map(|v| v * 1000.0)), is);
+                        }
+                    }
+                    continue;
+                }
                 Some(_) => match self.holes(a, b) {
                     None => {
                         waits = true;

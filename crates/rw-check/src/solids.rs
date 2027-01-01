@@ -110,8 +110,9 @@ pub struct SolidFit {
     /// The least that is left between the part and any wall around it, over its
     /// whole length: the bore of `tube`, and every coupler, shoulder, ring and
     /// other custom part around the part there. `wall` says which. Below zero
-    /// the part does not fit: by how much too far out it reaches, or how deep it
-    /// is in something that has no bore around it. A wall that tapers, as
+    /// the part does not fit: by how much too far out it reaches, by how much it
+    /// or the other part is too wide for a hole of the two, or how deep it is in
+    /// something that has no bore around it. A wall that tapers, as
     /// inside a nose cone, is not counted. Absent when it was not checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-unit-dimension" = "length"))]

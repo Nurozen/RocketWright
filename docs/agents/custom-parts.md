@@ -502,8 +502,10 @@ put right or report what you find:
   shoulder, a ring or another custom part that is around it there. Quote both:
   "10 mm to the payload coupler". `tube_clearance` is the room in the tube alone.
   `RW-E159` says a part does not go in its tube and by how much. A part that is
-  out through the wall is that too, unless it is mounted on an outer wall. A `clearance`
-  below zero to anything else in the tube is an overlap, listed as one. For a rod
+  out through the wall is that too, unless it is mounted on an outer wall. A
+  `clearance` below zero to anything else in the tube is an overlap, listed as
+  one: by how much too wide the part is for the hole it is in, or how deep it is
+  in something without one. For a rod
   in a hole of a part it is mounted on, compare the two yourself with
   part_measure. Inside a nosecone or a transition, where the wall tapers, no room
   is given; an overlap there is still found.
