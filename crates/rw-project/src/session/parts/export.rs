@@ -145,7 +145,7 @@ impl Session {
             (looked.built).ok_or_else(|| bad_answer("a part was looked at and is not there"))?;
         let name = self.document(id)?.name.clone();
 
-        let flat = self.flat(i, &looked.request, &built)?;
+        let flat = self.flat(i, id, &looked.request, &built)?;
         let shape = if i.format == ExportFormat::Step {
             let format = PartFormat::Step {
                 product: name.clone(),
@@ -153,7 +153,7 @@ impl Session {
             let (said, bytes) = self.exported(looked.request, format)?;
             Shape::Step(said, bytes)
         } else if is_drawing(i.format) {
-            let plates = flat.clone().map_err(|why| not_flat(id, &why))?;
+            let plates = flat.clone().map_err(|why| not_flat(&why))?;
             let drawn = plates
                 .iter()
                 .map(|p| self.drawing(&looked.request, p, chord));
@@ -222,17 +222,18 @@ impl Session {
     fn flat(
         &mut self,
         i: &ExportFileIn,
+        id: &str,
         part: &BuildPart,
         built: &PartBuilt,
     ) -> Result<Result<Vec<Plate>, String>, ApiError> {
-        let unknown = || Ok(Err("whether it is flat was not looked at".to_owned()));
+        let unknown = || Ok(Err("whether this one is was not looked at".to_owned()));
         if is_drawing(i.format) {
-            return self.plates(part, built);
+            return self.plates(id, part, built);
         }
         if !i.dry_run || !matches!(self.parts.missing, Missing::Ask { meshes: true, .. }) {
             return unknown();
         }
-        let flat = self.plates(part, built);
+        let flat = self.plates(id, part, built);
         if let (Err(_), Some(t)) = (&flat, &mut self.parts.ticket) {
             t.spare = true;
         }
@@ -265,14 +266,12 @@ impl Session {
     }
 }
 
-pub(super) fn not_flat(id: &str, why: &str) -> ApiError {
+const NEEDS_FLAT: &str = "DXF and SVG need a flat part";
+
+pub(super) fn not_flat(why: &str) -> ApiError {
     with_hint(
-        err(
-            ApiErrorCode::InvalidInput,
-            format!("`{id}` has no flat outline to cut along: {why}"),
-        ),
-        "a plate has two flat sides and every edge square to them; export another shape as \
-         stl, 3mf or step",
+        err(ApiErrorCode::InvalidInput, format!("{NEEDS_FLAT}: {why}")),
+        "export it as stl, 3mf or step",
     )
 }
 
@@ -384,7 +383,8 @@ fn formats(round: Option<String>) -> Vec<ExportFormatAvailability> {
         ExportFormatAvailability {
             format,
             writable: reason.is_none(),
-            reason: reason.map(|why| format!("DXF and SVG need a flat part: {why}")),
+            reason: reason
+                .map(|why| format!("{NEEDS_FLAT}: {why}. Export it as STL, 3MF or STEP.")),
         }
     };
     FORMATS.into_iter().map(of).collect()

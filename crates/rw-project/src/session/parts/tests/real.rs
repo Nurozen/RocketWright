@@ -573,10 +573,19 @@ fn a_flat_part_is_drawn_as_its_sketch_is() {
         json!({ "format": "svg", "part": "light_strip", "dry_run": true }),
     );
     let e = e.unwrap_err();
-    println!("{}", e.message);
-    assert!(
-        e.message.starts_with("`light_strip` has no flat outline"),
-        "{e:?}"
+    assert_eq!(
+        e.message,
+        "DXF and SVG need a flat part: Light strip is not flat, because it has flat faces at 4 \
+         heights instead of two"
+    );
+    let e = exported(
+        &mut s,
+        json!({ "format": "dxf", "part": "carrier", "dry_run": true }),
+    );
+    assert_eq!(
+        e.unwrap_err().message,
+        "DXF and SVG need a flat part: Light carrier is not flat, because a round face of Bore is \
+         not square to its flat sides"
     );
     let back = rw_part::worker::Plate {
         thickness: 0.3,

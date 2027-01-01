@@ -1050,12 +1050,12 @@ fn a_flat_part_is_exported_as_a_drawing() {
     let out = export(&mut s, dry.clone()).unwrap();
     let can = [ExportFormat::Stl, ExportFormat::ThreeMf, ExportFormat::Step];
     assert_eq!(out.writable_formats, can);
-    assert!(
-        out.formats[3]
-            .reason
-            .as_ref()
-            .unwrap()
-            .contains("not square")
+    assert_eq!(
+        out.formats[3].reason.as_deref(),
+        Some(
+            "DXF and SVG need a flat part: Shroud is not flat, because a round face is not square \
+             to its flat sides. Export it as STL, 3MF or STEP."
+        )
     );
 
     let sharp = json!([{ "op": "suppress_feature", "feature": "Round" }]);
