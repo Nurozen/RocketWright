@@ -104,6 +104,8 @@ test("a feature's dialog has its last field in sight, with the feature and the b
   const list = await listed(page);
   expect(list).toMatchObject({ barInPlace: true, barSeen: true });
   expect(list.seen).toContain("Fillet edges");
+  // Nothing is under the bar, so nothing shades it.
+  await expect(page.getByTestId("parts.features.list")).toHaveAttribute("data-end", "true");
   expect(list.above).toBe(16 - list.seen.length);
 
   // With less room still, the dialog says that it goes on, and goes there.

@@ -286,7 +286,7 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
         </button>
       </div>
       {!folded && query !== null && <input className="rw-rail__search" type="search" placeholder="Filter features" aria-label="Filter features by name or kind" data-testid="parts.features.query" value={query} autoFocus onChange={(e) => setQuery(e.currentTarget.value)} />}
-      <ul ref={list} className="rw-list rw-parts-rail__list" role="listbox" aria-label="Features" data-testid="parts.features.list" data-dragging={drag !== null ? "true" : undefined}>
+      <ul ref={list} className="rw-list rw-parts-rail__list" role="listbox" aria-label="Features" data-testid="parts.features.list" data-end={hidden.below === 0 && hidden.bar !== "below" ? "true" : undefined} data-dragging={drag !== null ? "true" : undefined}>
         {above === 0 && draftRow}
         {above === 0 && barRow}
         {shown.flatMap((f, i) => {

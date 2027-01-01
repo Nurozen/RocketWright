@@ -84,7 +84,7 @@ describe("a Parts drive", () => {
       { title: "Move the wire hole", agent: false },
       { title: "Cut four flats", agent: true },
     ];
-    const work: AgentWork = { marked: ["Flats"], legend: "Made by agent", history: [{ title: "Import", agent: false }, ...steps], cards: [{ title: "Cut four flats", rows: { expected: "1 body", measured: "1 body" } }], picked: "You changed Wire hole position. The agent picked up your change.", yours: "Wire hole position · changed by you" };
+    const work: AgentWork = { marked: ["Flats"], legend: "Made by agent", history: [{ title: "Import", agent: false }, ...steps], cards: [{ title: "Cut four flats", rows: { expected: "1 body", measured: "1 body", "new issues": "None" }, picture: true }], picked: "You changed Wire hole position. The agent picked up your change.", yours: "Wire hole position · changed by you" };
     const need = { marked: ["Flats"], steps, changed: "Wire hole position" };
     expect(() => requireAgentWork(work, need)).not.toThrow();
     const wrong: [Partial<AgentWork>, string][] = [
@@ -93,6 +93,8 @@ describe("a Parts drive", () => {
       [{ marked: ["Flats", "Tube"] }, "marked as the agent's are Flats, Tube"],
       [{ cards: [] }, "the newest step card is missing"],
       [{ cards: [{ title: "Cut four flats", rows: { measured: "1 body" } }] }, "does not say what was expected"],
+      [{ cards: [{ ...work.cards[0]!, picture: false }] }, "has no picture of the step"],
+      [{ cards: [{ ...work.cards[0]!, rows: { expected: "1 body", measured: "1 body" } }] }, "whether the step brought new issues"],
       [{ picked: "" }, "not that Wire hole position was picked up"],
       [{ yours: "" }, "marked on the model as the person's change is nothing"],
     ];

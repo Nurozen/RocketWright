@@ -134,6 +134,16 @@ describe("surface arguments", () => {
     expect(surfaceDesktopArgs("s-welcome", "/o", "/d/s.ts", null)).not.toContain("--hidden-save-dir");
   });
 
+  it("opens a surface in a window of the size asked for", () => {
+    const { size } = parseArgs(["--surfaces", "s-parts-agent", "--size", "1280x800"]);
+    const args = surfaceDesktopArgs("s-parts-agent", "/o", "/d/s.ts", "/p/Night launch", null, size);
+    expect(args.slice(args.indexOf("--width"), args.indexOf("--width") + 4)).toEqual(["--width", "1280", "--height", "800"]);
+    expect(parseArgs(["--surfaces", "s-parts-agent"]).size).toBeNull();
+    expect(() => parseArgs(["--surfaces", "s-parts-agent", "--size", "small"])).toThrow(/--size/);
+    // A page's regions are measured at the size of its mockup.
+    expect(() => parseArgs(["--pages", "01", "--size", "1280x800"])).toThrow(/for surfaces only/);
+  });
+
   it("names a surface without a script as not built, never as captured", () => {
     expect(surfaceScript("s-welcome", SURFACE_CAPTURE_DIR)).not.toBeNull();
     const empty = temp();

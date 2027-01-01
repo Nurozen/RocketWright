@@ -546,7 +546,7 @@
 }
 
 .rw-parts-rail__list[data-more~="before"]::before,
-.rw-parts-rail__list[data-more~="after"]::after {
+.rw-parts-rail__list[data-more~="after"]:not([data-end])::after {
   opacity: 1;
 }
 
@@ -1706,7 +1706,6 @@ circle.rw-sketch-picks__reach {
 
 .rw-part-tool--small {
   min-width: 44px;
-  color: var(--rw-text-secondary);
 }
 
 /* ---- the list of shortcuts ---------------------------------------------------- */
@@ -1818,6 +1817,21 @@ circle.rw-sketch-picks__reach {
 /* The notice alone is a line over the conversation, not a block in front of it. */
 .rw-agent-extras[data-placement="embed"]:has(> .rw-agent-steps:only-child > .rw-agent-picked:only-child) {
   padding: 0 16px 8px;
+}
+
+/* A short window: the conversation under it has the newest step's card, whose title is at its top. */
+@media (max-height: 919.98px) {
+  .rw-agent-extras[data-placement="embed"]:has(> .rw-agent-steps:only-child > .rw-agent-picked:only-child) {
+    padding-bottom: 3px;
+  }
+
+  .rw-agent-extras[data-placement="embed"] > .rw-agent-steps:first-child {
+    margin-top: 3px;
+  }
+
+  .rw-agent-extras .rw-agent-picked {
+    padding-block: 3px;
+  }
 }
 
 .rw-agent-step {
