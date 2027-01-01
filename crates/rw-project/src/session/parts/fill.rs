@@ -112,7 +112,7 @@ type Step<'a> = dyn FnMut(&mut Session) -> Result<Option<Job>, ApiError> + 'a;
 /// Builds everything pending that can be built. `with` gives the session to a
 /// step; it is free in between, while the kernel works. `solids`: then has the
 /// meshes made and the solids checked too, for the people who look at them.
-fn fill(
+pub(super) fn fill(
     solids: bool,
     mut with: impl FnMut(&mut Step<'_>) -> Result<Option<Job>, ApiError>,
 ) -> Result<(), ApiError> {
@@ -124,7 +124,13 @@ fn fill(
         job.or_else(|| s.next_drawing())
             .or_else(|| s.next_solids().map(Job::Solids))
     };
-    let mut job = with(&mut |s| Ok(next(s, None)))?;
+    let mut keep = None;
+    // The questions about solids that were answered in this run.
+    let mut answered: BTreeSet<String> = BTreeSet::new();
+    let mut job = with(&mut |s| {
+        keep = Some(s.parts.cache.keep_all());
+        Ok(next(s, None))
+    })?;
     while let Some(now) = job {
         job = match now {
             Job::Fill { id, key, ticket } => {
@@ -156,7 +162,14 @@ fn fill(
                 with(&mut |s| Ok(if gone { None } else { next(s, None) }))?
             }
             Job::Solids(ticket) => {
-                let gone = ticket.build().is_err();
+                let (cache, names) = (ticket.cache.clone(), ticket.names());
+                // Asked again, it would be asked for ever.
+                let lost: Vec<&String> = names.iter().filter(|n| answered.contains(*n)).collect();
+                for name in &lost {
+                    cache.note_fault(name, "its answer could not be kept".to_owned());
+                }
+                let gone = lost.is_empty() && ticket.build().is_err();
+                answered.extend(names.into_iter().filter(|n| cache.fault(n).is_none()));
                 with(&mut |s| {
                     if s.look_again() {
                         s.emit(SessionEvent {

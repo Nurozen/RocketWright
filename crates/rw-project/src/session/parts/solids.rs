@@ -56,7 +56,7 @@ pub(super) enum Question {
 }
 
 impl Question {
-    fn name(&self) -> &str {
+    pub(super) fn name(&self) -> &str {
         match self {
             Question::Build(b) => &b.key,
             Question::Check(key, _) => key,
@@ -100,6 +100,8 @@ pub(in crate::session) struct Looked {
     pub report: SolidsReport,
     pub diagnostics: Vec<Diagnostic>,
     pub(super) missing: Vec<Question>,
+    /// The name of everything asked, answered or not.
+    asked: BTreeSet<String>,
     /// Of the openings asked about, those the part has no round hole for.
     pub unknown: Vec<String>,
 }
@@ -245,6 +247,8 @@ pub(super) struct Table<'a> {
     /// The model from the station of each part asked about, by its bits.
     from: BTreeMap<u64, EvaluatedModel>,
     missing: BTreeMap<String, Question>,
+    /// The name of everything asked, answered or not.
+    asked: BTreeSet<String>,
     unknown: BTreeSet<String>,
 }
 
@@ -324,6 +328,7 @@ impl Table<'_> {
             asks: vec![ask],
         };
         let key = asked(&call, self.kernel.pin);
+        self.asked.insert(key.clone());
         if let Some(why) = self.kernel.cache.fault(&key) {
             return Some(SolidAnswer::NotChecked(why));
         }
@@ -345,6 +350,7 @@ impl Table<'_> {
     /// What the kernel made of a part; `None` while that is not at hand.
     fn built(&mut self, of: usize) -> Option<Result<Arc<PartBuilt>, String>> {
         let request = &self.uses[of].request;
+        self.asked.insert(request.key.clone());
         if let Some(b) = self.kernel.cache.get(&request.key) {
             return Some(Ok(b));
         }
@@ -479,6 +485,7 @@ fn look(
         uses: Vec::new(),
         from: BTreeMap::new(),
         missing: BTreeMap::new(),
+        asked: BTreeSet::new(),
         unknown: BTreeSet::new(),
     };
     let mut parts: Vec<Body<'_>> = Vec::new();
@@ -584,6 +591,7 @@ fn look(
         diagnostics: failed,
         report: out,
         missing,
+        asked: table.asked,
         unknown: table.unknown.into_iter().collect(),
     }
 }
@@ -805,6 +813,7 @@ impl Session {
         let rocket = Rocket::new(self.library.eval_sources(store.sources()), model);
         let mut looked = look(store, &rocket, model, &self.at_hand(), &s.limits, openings);
         looked.diagnostics.extend(s.wrong);
+        (self.parts.cache).keep_for_report(std::mem::take(&mut looked.asked));
         Some(looked)
     }
 

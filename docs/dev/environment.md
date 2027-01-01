@@ -591,7 +591,9 @@ refuses to limit a process:
 
 A worker keeps the last 12 parts it built, and as many component solids and STEP
 files. What outlasts it is on disk: 1,000 answers in `.rw/parts/` and 2,000 mesh
-files in `.rw/cache/parts/`, the oldest swept first. Both can be deleted. A sweep
+files in `.rw/cache/parts/`, the oldest swept first. Answers a running command or
+the last check of the rocket works with are kept beside those 1,000. Both can be
+deleted. A sweep
 takes only files with a name the engine gives, and a folder that is a link is not
 used at all (`fsutil::own_dir`): a project from somebody else may have one that
 leads to the user's own files.

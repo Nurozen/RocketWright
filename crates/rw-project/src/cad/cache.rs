@@ -22,10 +22,10 @@ const ANSWER: &str = ".json";
 /// What ends the name of a note that nothing came of it
 /// ([`PartCache::keep_fault`]).
 const FAILED: &str = ".failed";
-/// The most results held in memory. More than the parts of one command, whose
-/// results have to be here when it is worked out again.
+/// The most results held in memory, and as many answers about solids, beside
+/// what is in use ([`PartCache::keep_all`]).
 const IN_MEMORY: usize = 512;
-/// The most files. A few kilobytes each.
+/// The most files, beside those in use. A few kilobytes each.
 const ON_DISK: usize = 1000;
 /// The most answers to other questions held. Enough for one call to find the
 /// ones it asked for; a STEP file among them can be large.
@@ -36,8 +36,8 @@ pub(crate) struct PartCache {
     root: PathBuf,
     /// What the parts are drawn from.
     pub(crate) meshes: MeshStore,
-    in_memory: usize,
-    on_disk: usize,
+    pub(crate) in_memory: usize,
+    pub(crate) on_disk: usize,
     inner: Mutex<Inner>,
     /// Whose build the worker of each role has ([`PartCache::turn`]).
     turns: Mutex<BTreeMap<&'static str, ThreadId>>,
@@ -46,9 +46,7 @@ pub(crate) struct PartCache {
 
 #[derive(Debug, Default)]
 struct Inner {
-    built: BTreeMap<String, Arc<PartBuilt>>,
-    /// The keys of `built`, oldest first.
-    order: VecDeque<String>,
+    built: Kept<PartBuilt>,
     /// Builds that ended in a fault, and how. Nobody asks for one again on
     /// their own: a part that hangs the kernel would do so for ever.
     faults: BTreeMap<String, String>,
@@ -56,7 +54,8 @@ struct Inner {
     confirmed: BTreeSet<String>,
     /// Answers that are kept as builds are, by a hash of what was asked and the
     /// pin: where a component's faces are, and how solids meet.
-    told: BTreeMap<String, Arc<Output>>,
+    told: Kept<Output>,
+    in_use: InUse,
     worker_gone: bool,
     /// The builds that are with a worker now.
     making: Vec<String>,
@@ -67,6 +66,70 @@ struct Inner {
     /// an older one. Two states may each have read the same file: it is there
     /// for as long as either is.
     files: BTreeMap<String, Vec<Weak<[u8]>>>,
+}
+
+/// What may not go to make room, in memory or on disk. A rocket of many parts
+/// needs more answers than the limits leave room for, and would otherwise ask for
+/// each again when the next has pushed it out.
+#[derive(Debug, Default)]
+struct InUse {
+    /// How many are in the middle of something ([`PartCache::keep_all`]).
+    runs: usize,
+    /// What was looked for or made since the first of them began.
+    touched: BTreeSet<String>,
+    /// What the last look at the solids of the rocket was made from.
+    report: BTreeSet<String>,
+}
+
+impl InUse {
+    fn touch(&mut self, key: &str) {
+        if self.runs > 0 && !self.touched.contains(key) {
+            self.touched.insert(key.to_owned());
+        }
+    }
+
+    fn has(&self, key: &str) -> bool {
+        self.touched.contains(key) || self.report.contains(key)
+    }
+}
+
+/// Results by key, and the keys, oldest first.
+#[derive(Debug)]
+struct Kept<T> {
+    by_key: BTreeMap<String, Arc<T>>,
+    order: VecDeque<String>,
+}
+
+impl<T> Default for Kept<T> {
+    fn default() -> Self {
+        Self {
+            by_key: BTreeMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+}
+
+impl<T> Kept<T> {
+    /// Keeps one, and lets the oldest go that are past the limit and not in use.
+    fn keep(&mut self, key: &str, what: Arc<T>, limit: usize, in_use: &InUse) {
+        if self.by_key.insert(key.to_owned(), what).is_none() {
+            self.order.push_back(key.to_owned());
+        }
+        if self.order.len() <= limit {
+            return;
+        }
+        let spare = self.order.iter().filter(|k| !in_use.has(k)).count();
+        let mut over = spare.saturating_sub(limit);
+        let by_key = &mut self.by_key;
+        self.order.retain(|k| {
+            let goes = over > 0 && !in_use.has(k);
+            if goes {
+                over -= 1;
+                by_key.remove(k);
+            }
+            !goes
+        });
+    }
 }
 
 impl PartCache {
@@ -131,9 +194,27 @@ impl PartCache {
         }
     }
 
+    /// Keeps everything that is looked for or made from now on, however much it
+    /// is, for as long as the answer lives: a command that is worked out again
+    /// has to find what the first round brought.
+    pub(crate) fn keep_all(self: &Arc<Self>) -> KeepAll {
+        self.inner().in_use.runs += 1;
+        KeepAll(self.clone())
+    }
+
+    /// Keeps what the report of the rocket is made from, and no longer what the
+    /// one before was.
+    pub(crate) fn keep_for_report(&self, keys: BTreeSet<String>) {
+        self.inner().in_use.report = keys;
+    }
+
     pub(crate) fn get(&self, key: &str) -> Option<Arc<PartBuilt>> {
-        if let Some(b) = self.inner().built.get(key) {
-            return Some(b.clone());
+        {
+            let mut inner = self.inner();
+            inner.in_use.touch(key);
+            if let Some(b) = inner.built.by_key.get(key) {
+                return Some(b.clone());
+            }
         }
         // One written by another version may not read: it is built again.
         let bytes = self.read(key, ANSWER)?;
@@ -145,6 +226,7 @@ impl PartCache {
 
     /// Keeps a result. A disk that refuses it costs a build later, no more.
     pub(crate) fn put(&self, key: &str, built: Arc<PartBuilt>) {
+        self.inner().in_use.touch(key);
         self.keep_json(key, &*built);
         // It is built after all.
         if let Some(dir) = self.dir(false) {
@@ -158,7 +240,17 @@ impl PartCache {
     /// Removes the oldest of the files kept in `dir` past the limit.
     fn sweep(&self, dir: &Path) {
         let files = fsutil::kept_files(dir, &[ANSWER, FAILED]);
-        for f in &files[..files.len().saturating_sub(self.on_disk)] {
+        if files.len() <= self.on_disk {
+            return;
+        }
+        let inner = self.inner();
+        let in_use = |f: &fsutil::Kept| {
+            let name = f.path.file_name().and_then(|n| n.to_str());
+            let key = name.and_then(|n| n.split_once('.'));
+            key.is_some_and(|(key, _)| inner.in_use.has(key))
+        };
+        let spare: Vec<_> = files.iter().filter(|f| !in_use(f)).collect();
+        for f in &spare[..spare.len().saturating_sub(self.on_disk)] {
             let _ = std::fs::remove_file(&f.path);
         }
     }
@@ -166,8 +258,12 @@ impl PartCache {
     /// An answer kept by [`PartCache::tell`]. It outlives the session, so that a
     /// command by itself does not check a whole rocket again.
     pub(crate) fn told(&self, key: &str) -> Option<Arc<Output>> {
-        if let Some(o) = self.inner().told.get(key) {
-            return Some(o.clone());
+        {
+            let mut inner = self.inner();
+            inner.in_use.touch(key);
+            if let Some(o) = inner.told.by_key.get(key) {
+                return Some(o.clone());
+            }
         }
         let bytes = self.read(key, ANSWER)?;
         let output: Arc<Output> = Arc::new(serde_json::from_slice(&bytes).ok()?);
@@ -176,10 +272,20 @@ impl PartCache {
     }
 
     pub(crate) fn tell(&self, key: &str, output: Arc<Output>) {
+        self.inner().in_use.touch(key);
         self.keep_json(key, &*output);
         let mut inner = self.inner();
         inner.faults.remove(key);
         inner.keep_told(key, output, self.in_memory);
+    }
+
+    /// Forgets every answer, as if somebody emptied the folder.
+    #[cfg(test)]
+    pub(crate) fn lose(&self) {
+        self.inner().told = Kept::default();
+        if let Some(dir) = self.dir(false) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     fn keep_json(&self, key: &str, what: &impl serde::Serialize) {
@@ -316,24 +422,27 @@ impl Drop for Making<'_> {
     }
 }
 
-impl Inner {
-    /// Past the limit all of them go: they are on disk.
-    fn keep_told(&mut self, key: &str, output: Arc<Output>, limit: usize) {
-        if self.told.len() >= limit {
-            self.told.clear();
+/// Until this is dropped nothing in use goes ([`PartCache::keep_all`]).
+#[derive(Debug)]
+pub(crate) struct KeepAll(Arc<PartCache>);
+
+impl Drop for KeepAll {
+    fn drop(&mut self) {
+        let in_use = &mut self.0.inner().in_use;
+        in_use.runs -= 1;
+        if in_use.runs == 0 {
+            in_use.touched.clear();
         }
-        self.told.insert(key.to_owned(), output);
+    }
+}
+
+impl Inner {
+    fn keep_told(&mut self, key: &str, output: Arc<Output>, limit: usize) {
+        self.told.keep(key, output, limit, &self.in_use);
     }
 
     fn keep(&mut self, key: &str, built: Arc<PartBuilt>, limit: usize) {
-        if self.built.insert(key.to_owned(), built).is_none() {
-            self.order.push_back(key.to_owned());
-        }
-        while self.order.len() > limit {
-            if let Some(old) = self.order.pop_front() {
-                self.built.remove(&old);
-            }
-        }
+        self.built.keep(key, built, limit, &self.in_use);
     }
 }
 
@@ -429,11 +538,48 @@ mod tests {
         for i in 0..8 {
             cache.put(&key(i), built(1.0));
         }
-        assert_eq!(cache.inner().built.len(), 2);
+        assert_eq!(cache.inner().built.by_key.len(), 2);
         assert_eq!(in_folder(&d.path().join(PART_CACHE)), 5);
         // Out of memory, still on disk.
         assert!(cache.get(&key(5)).is_some());
         assert_eq!(cache.get(&key(0)), None);
+    }
+
+    /// What a command works with stays, however much it is, and what the report
+    /// is made from stays after it.
+    #[test]
+    fn what_is_in_use_does_not_go_to_make_room() {
+        let d = TempDir::new("part-cache-in-use");
+        let mut cache = PartCache::new(d.path());
+        (cache.in_memory, cache.on_disk) = (2, 3);
+        let cache = Arc::new(cache);
+        let told = || Arc::new(Output::PartBuilt(Box::new((*built(1.0)).clone())));
+        cache.put(&key(0), built(1.0));
+        let runs = [cache.keep_all(), cache.keep_all()];
+        assert!(cache.get(&key(0)).is_some());
+        for i in 1..6 {
+            cache.put(&key(i), built(1.0));
+            cache.tell(&key(i + 10), told());
+        }
+        let [first, second] = runs;
+        drop(first);
+        cache.put(&key(6), built(1.0));
+        let folder = d.path().join(PART_CACHE);
+        assert_eq!(in_folder(&folder), 12);
+        {
+            let inner = cache.inner();
+            assert_eq!((inner.built.order.len(), inner.told.order.len()), (7, 5));
+            assert_eq!((inner.built.by_key.len(), inner.told.by_key.len()), (7, 5));
+        }
+        cache.keep_for_report((11..16).map(key).collect());
+        drop(second);
+        for i in 20..25 {
+            cache.put(&key(i), built(1.0));
+            cache.tell(&key(i + 10), told());
+        }
+        assert!((11..16).all(|i| cache.told(&key(i)).is_some()));
+        assert_eq!(in_folder(&folder), 5 + 3);
+        assert_eq!(cache.inner().built.by_key.len(), 2);
     }
 
     /// A name as every real one is.

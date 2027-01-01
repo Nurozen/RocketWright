@@ -232,7 +232,12 @@ that is being made (`making`), so that none is built twice.
 - `.rw/parts/<build key>.json` keeps every answer of the kernel (`cad/cache.rs`):
   the newest 1000, never needed, only faster. What it said of a component or of
   solids together is kept there too (`PartCache::tell`), under a hash of the
-  question. `.rw/cache/parts/<hash>.rwmesh`
+  question. Beside those 1000 stays what is in use, on disk and in memory: what a
+  running command or the filler has looked for (`PartCache::keep_all`), and what
+  the last look at the rocket's solids was made from. A rocket with many parts
+  needs more answers than the limit, and would otherwise ask for them in turns
+  for ever. A command that misses an answer it was given ends with an error, and
+  the filler notes it as one that cannot be kept. `.rw/cache/parts/<hash>.rwmesh`
   keeps the meshes that came with them (`cad/meshes.rs`), named by the hash of
   their bytes, up to a size, least recently used out first. A caller that draws
   the part asks for lost ones (`want_meshes`); that ticket is `spare`: when it

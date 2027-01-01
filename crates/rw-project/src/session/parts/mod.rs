@@ -218,6 +218,15 @@ impl std::fmt::Debug for BuildTicket {
 }
 
 impl BuildTicket {
+    /// The names of what is asked. Solids are asked about one by one, and the
+    /// set of what is missing is another one each time.
+    fn names(&self) -> Vec<String> {
+        match &self.task {
+            Task::Solids(questions) => questions.iter().map(|q| q.name().to_owned()).collect(),
+            _ => vec![self.what.clone()],
+        }
+    }
+
     /// Has everything on it answered into the cache. Blocks for as long as the
     /// kernel works.
     fn build(self) -> Result<(), Fault> {
@@ -354,12 +363,16 @@ fn drive<T>(
     let mut asked: BTreeSet<String> = BTreeSet::new();
     let mut moves = 0;
     let mut meshes = true;
+    let mut keep = None;
     loop {
         let ticket = match attempt(Missing::Ask { role, meshes }) {
             Attempt::Done(r) => return r,
             Attempt::Build(t) => t,
         };
-        let again = !asked.insert(ticket.what.clone());
+        let cache = ticket.cache.clone();
+        keep.get_or_insert_with(|| cache.keep_all());
+        let names = ticket.names();
+        let again = names.iter().any(|n| asked.contains(n));
         match planned.replace(ticket.revision.clone()) {
             None => {}
             // One command may need several things, one after another.
@@ -385,11 +398,14 @@ fn drive<T>(
             }
             Some(_) => {
                 moves += 1;
-                asked = BTreeSet::from([ticket.what.clone()]);
+                asked.clear();
             }
         }
         let spare = ticket.spare;
-        let Err(fault) = ticket.build() else { continue };
+        let built = ticket.build();
+        // One that ended in a fault may be tried again.
+        asked.extend(names.into_iter().filter(|n| cache.fault(n).is_none()));
+        let Err(fault) = built else { continue };
         if spare {
             meshes = false;
             continue;

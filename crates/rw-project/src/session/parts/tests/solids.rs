@@ -688,3 +688,86 @@ fn a_dry_run_has_the_words_of_what_stays() {
     assert_eq!(now.len(), 1);
     assert_ne!(now, was);
 }
+
+/// As many parts in a row, each touching the next: more answers than there is
+/// room for.
+fn row_of(n: usize) -> Value {
+    let mut ops = vec![material()];
+    for i in 0..n {
+        let at = format!("{} mm", 20.0 + edge(10.0) * 1000.0 * i as f64);
+        ops.push(add(&format!("p{i:02}"), "a", &at));
+    }
+    json!(ops)
+}
+
+fn leave_room_for(s: &mut Session, n: usize) {
+    let cache = Arc::get_mut(&mut s.parts.cache).unwrap();
+    (cache.in_memory, cache.on_disk) = (n, n);
+}
+
+/// A rocket that needs more answers than are kept is still checked, each asked
+/// for once, and looking at it again asks nothing.
+#[test]
+fn a_rocket_with_more_answers_than_there_is_room_for_is_checked() {
+    for on_disk in [true, false] {
+        let (d, cad, mut s) = project("so-many", &[("a", cube("10 mm", ""))]);
+        leave_room_for(&mut s, 4);
+        if !on_disk {
+            // Nothing can be written there.
+            std::fs::create_dir_all(d.path().join(".rw")).unwrap();
+            let _ = std::fs::remove_dir_all(d.path().join(".rw/parts"));
+            std::fs::write(d.path().join(".rw/parts"), "").unwrap();
+        }
+        patch(&mut s, row_of(6)).unwrap();
+        let asked = cad.questions();
+        let once: BTreeSet<String> = asked.iter().map(|c| format!("{c:?}")).collect();
+        assert!(once.len() > 10);
+        assert_eq!(asked.len(), once.len(), "each once");
+        for _ in 0..2 {
+            let r = usual(&mut s);
+            assert_eq!(r.solids.unwrap().state, SolidsState::Done);
+            assert_eq!(cad.questions(), []);
+        }
+        // The next edit asks only for what is new.
+        let away = json!([{ "op": "replace", "path": "/c/p05/attach/offset", "value": "80 mm" }]);
+        patch(&mut s, away).unwrap();
+        assert!(cad.questions().len() < 4);
+    }
+}
+
+/// The same for the filler, which takes a few at a time.
+#[test]
+fn the_filler_ends_on_a_rocket_with_more_answers_than_there_is_room_for() {
+    let (_d, cad, mut s) = project("so-many-fill", &[("a", cube("10 mm", ""))]);
+    leave_room_for(&mut s, 4);
+    let ui = CallCtx {
+        origin: Origin::Ui,
+        ..ctx()
+    };
+    patch_as(&mut s, row_of(12), &ui).unwrap();
+    assert_ne!(s.report.solids.as_ref().unwrap().state, SolidsState::Done);
+    super::super::fill::fill(true, |step| step(&mut s)).unwrap();
+    assert_eq!(s.report.solids.as_ref().unwrap().state, SolidsState::Done);
+    let asked = cad.questions();
+    let once: BTreeSet<String> = asked.iter().map(|c| format!("{c:?}")).collect();
+    assert_eq!(asked.len(), once.len(), "each once");
+}
+
+/// An answer that is gone as soon as it was given is not asked for for ever.
+#[test]
+fn an_answer_that_is_lost_ends_the_command_and_the_filler() {
+    let (_d, cad, mut s) = project("so-lost", &[("a", cube("10 mm", ""))]);
+    let cache = s.parts.cache.clone();
+    *cad.asking.lock().unwrap() = Some(Box::new(move || cache.lose()));
+    let e = patch(&mut s, row_of(3)).unwrap_err();
+    assert!(e.message.contains("its result was not kept"), "{e:?}");
+    let ui = CallCtx {
+        origin: Origin::Ui,
+        ..ctx()
+    };
+    patch_as(&mut s, row_of(3), &ui).unwrap();
+    super::super::fill::fill(true, |step| step(&mut s)).unwrap();
+    let r = s.report.clone();
+    let why = found(&r);
+    assert!(why.iter().any(|(c, _)| *c == "RW-W158"), "{why:?}");
+}
