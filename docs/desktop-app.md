@@ -89,9 +89,8 @@ find it again.
 ## Custom parts
 
 When no part type fits, make your own: a sled, a camera mount, a carrier for a
-row of lights. Tick **Show the Parts tab** in **Settings**, and **Design** gets a
-**Parts** tab where you build them from sketches and features, with the agent or
-by hand. A finished part gets a material and a place in the rocket, is checked
+row of lights. On the **Parts** tab of **Design** you build them from sketches
+and features, with the agent or by hand. A finished part gets a material and a place in the rocket, is checked
 for fit and overlap, and exports like any other.
 [Custom parts](custom-parts.md) has the whole of it.
 
