@@ -266,7 +266,16 @@ export async function openSketch({ page }: DriveContext, feature: string): Promi
   }, feature);
   if (!opened) throw new Error(`capture: no feature is called ${feature}`);
   await solved(page, feature);
-  await waitFor(page, `the part behind ${feature}`, () => document.querySelector<HTMLElement>('[data-testid="parts.view"]')?.dataset["state"] === "ready", null);
+  // Until the session has said how it was before the sketch, the part is on show as it is saved.
+  await waitFor(
+    page,
+    `the part as it was before ${feature}`,
+    () => {
+      const v = document.querySelector<HTMLElement>('[data-testid="parts.view"]');
+      return v?.dataset["showing"] === "before" && v.dataset["state"] === "ready";
+    },
+    null,
+  );
 }
 
 const solved = (page: DriveContext["page"], feature: string): Promise<unknown> =>

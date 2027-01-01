@@ -389,6 +389,13 @@ describe("a sketch", () => {
     expect(sheet().labels["d13"]![1]).toBeLessThan(low[1]);
   });
 
+  it("says of the part behind it that it is the one from before it, once that is known", async () => {
+    await open();
+    expect(q("parts.view")!.dataset["showing"]).toBe("whole");
+    await edit("f6");
+    expect(q("parts.view")!.dataset["showing"]).toBe("before");
+  });
+
   it("fits the view to what is drawn by now", async () => {
     await open();
     await edit("f6");
