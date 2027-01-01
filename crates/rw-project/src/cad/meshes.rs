@@ -2,7 +2,10 @@
 //! body, named by its bytes. A file never changes, so whoever holds a name may
 //! keep what it got. Every one can be made again; the folder can be deleted.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use std::time::SystemTime;
 
 use rw_part::worker::{BodyMesh, CadError, CadErrorCode};
 
@@ -20,6 +23,9 @@ const ON_DISK: usize = 2000;
 pub(crate) struct MeshStore {
     root: PathBuf,
     on_disk: usize,
+    /// The files whose bytes were found to be what their names say, by when they
+    /// were written and how long they are.
+    sound: Mutex<BTreeMap<String, (SystemTime, u64)>>,
 }
 
 impl MeshStore {
@@ -27,6 +33,7 @@ impl MeshStore {
         Self {
             root: root.to_path_buf(),
             on_disk: ON_DISK,
+            sound: Mutex::default(),
         }
     }
 
@@ -37,8 +44,12 @@ impl MeshStore {
         Some(dir.join(format!("{key}{MESH_SUFFIX}")))
     }
 
+    /// Whether the file named `key` is there and is what it was. Its bytes are
+    /// looked at once, and again after somebody wrote to it: one that was damaged
+    /// is removed, so that it is made again.
     pub(crate) fn has(&self, key: &str) -> bool {
-        self.file(key).is_some_and(|f| f.is_file())
+        let stamp = self.file(key).and_then(|f| stamp(&f));
+        stamp.is_some_and(|s| self.sound().get(key) == Some(&s)) || self.read(key).is_some()
     }
 
     pub(crate) fn has_all(&self, meshes: &[BodyMesh]) -> bool {
@@ -47,8 +58,20 @@ impl MeshStore {
 
     /// The file named `key`; `None` when it is gone or was damaged.
     pub(crate) fn read(&self, key: &str) -> Option<Vec<u8>> {
-        let bytes = std::fs::read(self.file(key)?).ok()?;
-        (blake3::hash(&bytes).to_hex().as_str() == key).then_some(bytes)
+        let file = self.file(key)?;
+        let stamp = stamp(&file)?;
+        let bytes = std::fs::read(&file).ok()?;
+        if blake3::hash(&bytes).to_hex().as_str() != key {
+            self.sound().remove(key);
+            let _ = std::fs::remove_file(&file);
+            return None;
+        }
+        self.sound().insert(key.to_owned(), stamp);
+        Some(bytes)
+    }
+
+    fn sound(&self) -> MutexGuard<'_, BTreeMap<String, (SystemTime, u64)>> {
+        self.sound.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Keeps the files a build came with, one after another in `payload`. A
@@ -98,6 +121,13 @@ impl MeshStore {
     }
 }
 
+/// When a file of the folder was written and how long it is. `None` for what is
+/// no file, a link included.
+fn stamp(file: &Path) -> Option<(SystemTime, u64)> {
+    let m = std::fs::symlink_metadata(file).ok()?;
+    m.is_file().then_some((m.modified().ok()?, m.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,9 +149,18 @@ mod tests {
         s.put(&both, b"onethree").unwrap();
         assert!(s.has_all(&both));
         assert_eq!(s.read(&both[1].key).as_deref(), Some(&b"three"[..]));
-        // One that was damaged is not given out.
-        std::fs::write(s.file(&both[0].key).unwrap(), "0ne").unwrap();
-        assert_eq!(s.read(&both[0].key), None);
+        // One that was damaged is not given out, is not there, and is made good
+        // by the next build, whoever looks at it first.
+        for (look, harm) in [(true, "0ne"), (false, "0ne"), (true, ""), (false, "")] {
+            let file = s.file(&both[0].key).unwrap();
+            std::fs::write(&file, harm).unwrap();
+            if look {
+                assert!(!s.has_all(&both), "{harm:?}");
+                assert!(!file.exists());
+            }
+            s.put(&both, b"onethree").unwrap();
+            assert_eq!(s.read(&both[0].key).as_deref(), Some(&b"one"[..]));
+        }
         for payload in [&b"onethre"[..], b"onethree!", b"twothree"] {
             let e = s.put(&both, payload).unwrap_err();
             assert_eq!(e.code, CadErrorCode::BadReply, "{e}");

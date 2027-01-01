@@ -159,17 +159,24 @@ impl Session {
     /// when it cannot be had.
     pub(super) fn shape(&mut self, used: &PartUse) -> Result<Option<Shape>, ApiError> {
         let doc = self.document(&used.document)?.clone();
-        let looked = self.look_at(used, &doc, GaveUp::IsAnAnswer, true)?;
-        let Some(built) = looked.built else {
-            return Ok(None);
-        };
-        let files: Option<Vec<MeshFile>> = (built.bodies.iter())
-            .map(|b| {
-                let m = built.meshes.iter().find(|m| m.body == b.name)?;
-                MeshFile::decode(&self.parts.cache.meshes.read(&m.key)?).ok()
-            })
-            .collect();
-        Ok(files.map(|f| (built, f)))
+        for _ in 0..2 {
+            let looked = self.look_at(used, &doc, GaveUp::IsAnAnswer, true)?;
+            let Some(built) = looked.built else {
+                return Ok(None);
+            };
+            let files: Option<Vec<MeshFile>> = (built.bodies.iter())
+                .map(|b| {
+                    let m = built.meshes.iter().find(|m| m.body == b.name)?;
+                    MeshFile::decode(&self.parts.cache.meshes.read(&m.key)?).ok()
+                })
+                .collect();
+            if let Some(f) = files {
+                return Ok(Some((built, f)));
+            }
+            // One was found damaged as it was read, and is gone: now it is asked
+            // for.
+        }
+        Ok(None)
     }
 
     /// Why [`Session::shape`] had nothing.
