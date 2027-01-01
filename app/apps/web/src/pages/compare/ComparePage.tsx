@@ -111,7 +111,11 @@ export function ComparePage({ store, client, glbDeps }: ComparePageProps) {
     setReverting(true);
     client
       .call("history.restore", { projectId, version: sel.old })
-      .then(close, (e: unknown) => setError(message(e)))
+      .then((out) => {
+        store.getState().draft.noteLanded(out);
+        close();
+      })
+      .catch((e: unknown) => setError(message(e)))
       .finally(() => setReverting(false));
   };
   const status = error !== null ? "error" : current === null ? "loading" : "ready";

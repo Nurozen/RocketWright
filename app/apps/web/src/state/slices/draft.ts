@@ -6,7 +6,7 @@
 import type { CheckReport, EvaluatedModel, MutationOut, PatchOp } from "@rw/contracts";
 import { createMutate, createRemoveComponent, mirrorHash, noteLanded } from "../mutate.ts";
 import { withPartNames } from "../partNames.ts";
-import type { DeepReadonly, DraftSlice, DraftSolids, SliceCtx } from "../types.ts";
+import type { DeepReadonly, DraftSlice, DraftSolids, Landed, SliceCtx } from "../types.ts";
 
 /**
  * A later `replace` supersedes an earlier `replace` or `add` on the same path
@@ -56,11 +56,11 @@ export function createDraftSlice(ctx: SliceCtx): DraftSlice {
   let queued: Promise<MutationOut> | null = null;
 
   /** Takes the written ops out of the draft; what was typed since stays open, based on the model it will now apply to. */
-  const landed = (sent: readonly PatchOp[], hash: string): void => {
+  const landed = (sent: readonly PatchOp[], out: MutationOut): void => {
     const now = ctx.get().draft;
-    noteLanded(ctx, hash);
+    noteLanded(ctx, out);
     if (now.ops === sent) ctx.patch("draft", { ...EMPTY_DRAFT, ops: [] });
-    else if (now.ops.length > 0) ctx.patch("draft", { ops: now.ops.filter((op) => !sent.includes(op)), baseHash: hash });
+    else if (now.ops.length > 0) ctx.patch("draft", { ops: now.ops.filter((op) => !sent.includes(op)), baseHash: out.model_hash });
   };
 
   const send = async (): Promise<MutationOut> => {
@@ -74,7 +74,7 @@ export function createDraftSlice(ctx: SliceCtx): DraftSlice {
       try {
         const params = d.label === null ? { projectId, ops: d.ops } : { projectId, ops: d.ops, label: d.label };
         const out = await client.call("model.patch", params);
-        landed(d.ops, out.model_hash);
+        landed(d.ops, out);
         return out;
       } catch (e) {
         if (my === gen) ctx.patch("draft", { pending: false, error: e instanceof Error ? e.message : String(e) });
@@ -142,8 +142,14 @@ export function createDraftSlice(ctx: SliceCtx): DraftSlice {
       return queued;
     },
 
-    noteLanded(hash: string): void {
-      noteLanded(ctx, hash);
+    noteLanded(out: Landed): void {
+      noteLanded(ctx, out);
+    },
+
+    stepDue(): number | null {
+      const due = ctx.landedStep;
+      const shown = ctx.get().project.snapshot?.history.steps ?? [];
+      return due !== null && !shown.some((s) => s.seq >= due) ? due : null;
     },
 
     async settled(): Promise<string | null> {

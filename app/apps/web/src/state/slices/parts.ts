@@ -126,7 +126,7 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
 
   /** A change of the page's own was written. */
   const wrote = (part: string, out: schema.PartEditOut): void => {
-    noteLanded(ctx, out.model_hash);
+    noteLanded(ctx, out);
     if (out.revision != null) written.set(part, out.revision);
     if (out.step == null) return;
     const features = (out.features ?? []).map(({ id, name, change }) => ({ id, name, change }));

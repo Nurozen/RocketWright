@@ -5,7 +5,7 @@
  * draft stale (`slices/project.ts`).
  */
 import type { MutationOut, PatchOp } from "@rw/contracts";
-import type { SliceCtx } from "./types.ts";
+import type { Landed, SliceCtx } from "./types.ts";
 
 export function mirrorHash(ctx: Pick<SliceCtx, "get">): string | null {
   const snap = ctx.get().project.snapshot;
@@ -17,7 +17,9 @@ export function mirrorHash(ctx: Pick<SliceCtx, "get">): string | null {
  * its history) is the model before this write, so anything that needs the
  * state after it waits for `to`.
  */
-export function noteLanded(ctx: Pick<SliceCtx, "get" | "landed">, hash: string): void {
+export function noteLanded(ctx: Pick<SliceCtx, "get" | "landed" | "landedStep">, { model_hash: hash, step }: Landed): void {
+  const seq = step == null ? NaN : Number(/\d+$/.exec(step)?.[0]);
+  if (seq > (ctx.landedStep ?? 0)) ctx.landedStep = seq;
   const from = mirrorHash(ctx);
   // Its push beat the answer: the mirror already shows this write, and no later push would clear the wait.
   if (from === hash) {
@@ -43,7 +45,7 @@ export function createMutate(ctx: SliceCtx) {
     const { client, projectId } = ctx.conn();
     await settleDraft(ctx);
     const out = await client.call("model.patch", label === undefined ? { projectId, ops: [...ops] } : { projectId, ops: [...ops], label });
-    noteLanded(ctx, out.model_hash);
+    noteLanded(ctx, out);
     return out;
   };
 }
@@ -58,7 +60,7 @@ export function createRemoveComponent(ctx: SliceCtx) {
     const { client, projectId } = ctx.conn();
     await settleDraft(ctx);
     const out = await client.call("component.remove", { projectId, id, recursive: true, label, ...(also.length > 0 ? { also: [...also] } : {}) });
-    noteLanded(ctx, out.model_hash);
+    noteLanded(ctx, out);
     return out;
   };
 }

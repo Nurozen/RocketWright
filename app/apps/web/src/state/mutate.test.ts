@@ -127,8 +127,8 @@ describe("draft.mutate", () => {
 
 describe("noteLanded", () => {
   it("leaves nothing to wait for when the push beat the answer", () => {
-    const ctx = { landed: { from: "a", to: "b", through: [] }, get: () => ({ project: { snapshot: { evaluated: { model_hash: "h" } } } }) } as unknown as Pick<SliceCtx, "get" | "landed">;
-    noteLanded(ctx, "h");
+    const ctx = { landed: { from: "a", to: "b", through: [] }, get: () => ({ project: { snapshot: { evaluated: { model_hash: "h" } } } }) } as unknown as Pick<SliceCtx, "get" | "landed" | "landedStep">;
+    noteLanded(ctx, { model_hash: "h" });
     expect(ctx.landed).toBeNull();
   });
 });

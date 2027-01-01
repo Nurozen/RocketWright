@@ -46,6 +46,9 @@ export interface ProjectSlice {
 }
 
 /** Unsaved UI edits previewed through rw-wasm (and sidecar dry runs). */
+/** What a write answers: where the model is now, and the step it recorded, if it did. */
+export type Landed = Pick<MutationOut, "model_hash" | "step">;
+
 export type DraftSolids =
   | { state: "checking" }
   /** `delta` has what the comparison found, as findings of the check. */
@@ -78,8 +81,10 @@ export interface DraftSlice {
   commit(): Promise<MutationOut>;
   /** Resolves when no commit is on its way, to the `model_hash` the mirror still has to show (a landed write whose push has not come), or null. */
   settled(): Promise<string | null>;
-  /** A direct write answered with this `model_hash`: `settled` reports it until the push that shows it arrives. */
-  noteLanded(hash: string): void;
+  /** A direct write answered with this: `settled` and `stepDue` report it until the push that shows it arrives. */
+  noteLanded(out: Landed): void;
+  /** The last step a write of ours recorded, while the mirror's history does not have it yet. Not every step changes `model_hash`: the name of a part's feature does not. */
+  stepDue(): number | null;
   /** Has the CAD worker compare the shapes as the draft has them, into `solids`. It takes seconds: ask once the draft has come to rest. One comparison runs at a time, and the answer for a draft that changed since is dropped. */
   compareSolids(): Promise<void>;
   /** What `ops` would do, written nowhere; leaves the open draft alone. */
@@ -612,4 +617,6 @@ export interface SliceCtx {
   draftWriting: boolean;
   /** The hash the last write produced, until the mirror reaches it. `from` is the mirror when it landed; `through` the writes before it whose pushes come first. */
   landed: { from: string | null; to: string; through: string[] } | null;
+  /** The last step a write answered with. */
+  landedStep: number | null;
 }

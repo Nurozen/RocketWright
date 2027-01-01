@@ -227,7 +227,8 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
           if (!go) return;
           const version = target();
           if (version === null) return;
-          await client.call("history.restore", { projectId, version });
+          // The next click can come before the push that shows this one.
+          store.getState().draft.noteLanded(await client.call("history.restore", { projectId, version }));
           store.getState().ui.setCompare(null);
         })
         .finally(() => setReverting(false)),
@@ -247,7 +248,7 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
             setLosing({ id, parts: losing });
             return;
           }
-          await client.call("snapshot.restore", { projectId, id });
+          store.getState().draft.noteLanded(await client.call("snapshot.restore", { projectId, id }));
           store.getState().ui.setCompare(null);
         })
         .finally(() => setReverting(false)),
