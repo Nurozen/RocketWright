@@ -7,8 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
-# Its tests are one program, tests/parts: each one that links the kernel takes
-# minutes of every processor to link.
+# What needs the kernel is tested in one program, tests/parts: each one that links
+# the kernel takes minutes of every processor to link. The tests beside the code
+# need none of it. `cargo test` leaves them out, and scripts/cad/test.sh asks for
+# them by name.
 [lib]
 test = false
 doctest = false

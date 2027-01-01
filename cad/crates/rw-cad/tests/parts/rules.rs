@@ -1,5 +1,4 @@
-//! The small rules that need no kernel. They are here and not beside the code
-//! because a test build of the crate itself would be one more program to link.
+//! The small rules that need no kernel, as the worker uses them.
 
 use rw_cad::kernel_versions;
 use rw_cad::names::{Copies, History, add_neighbour, faces_in, likeness};

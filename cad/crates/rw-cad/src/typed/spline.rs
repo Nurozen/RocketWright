@@ -183,12 +183,15 @@ impl Samples {
             .collect();
         (3..=DEGREE).take_while(|n| 2 * n <= t.len()).find_map(|n| {
             let bent = polynomial(&t, &rest, n);
-            let points: Vec<P> = (0..=n)
+            let mut points: Vec<P> = (0..=n)
                 .map(|j| {
                     let q = mix(first.1, last.1, j as f64 / n as f64);
                     [q[0] + bent[j][0], q[1] + bent[j][1]]
                 })
                 .collect();
+            // `bent` is nothing there but for the last digits of its sums, and
+            // the next piece of the outline starts at the last of these.
+            (points[0], points[n]) = (first.1, last.1);
             let near = |(t, p): (&f64, &(f64, P))| apart(control(&points, *t), p.1) <= within;
             t.iter().zip(&self.points).all(near).then_some(points)
         })
