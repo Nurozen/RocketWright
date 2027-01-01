@@ -8,10 +8,10 @@ import type { schema } from "@rw/contracts";
 import type { Ref } from "../../pages/parts/featureForm.ts";
 import { refusalText } from "../../pages/parts/featureText.ts";
 import type { PartDoc } from "../../pages/parts/model.ts";
-import { add, sub } from "../../pages/parts/sketch/geom.ts";
+import { add, dist, sub } from "../../pages/parts/sketch/geom.ts";
 import { fighting } from "../../pages/parts/sketch/fights.ts";
 import { Draft, emptySketch, isDrawn, pointsOf, rebased, settled, sketchFields, solves, startable, withItem, type P2, type SketchFields, type Solved } from "../../pages/parts/sketch/model.ts";
-import type { PartSketching, PartsSlice, SketchMode, SliceCtx } from "../types.ts";
+import type { DragFrame, PartSketching, PartsSlice, SketchMode, SliceCtx } from "../types.ts";
 import { barIndex, freeName, placeAtBar, type Broken, type ShapeAfter } from "./partFeatures.ts";
 
 export const EMPTY_SKETCHING = { sketch: null, sketches: {}, cancelled: null } as const;
@@ -21,6 +21,8 @@ export const isTouched = (s: SketchMode): boolean => s.fields !== null && (s.fea
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const NOTHING: Solved = { status: "full", freedom: 0, points: {} };
+/** The pointer rests when it has not moved for this long. */
+const REST_MS = 60;
 /** No sketch is this far out. */
 const FAR = 1e6;
 
@@ -121,10 +123,10 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
       }
       if (n !== asks) return;
       const good = solves(solved);
-      patch({ asking: false, solved, dragged: null, fields: good ? settled(fields, solved) : fields, ...(good ? { drawn: solved.drawn } : {}) });
+      patch({ asking: false, solved, fields: good ? settled(fields, solved) : fields, ...(good ? { drawn: solved.drawn } : {}) });
       if (solved.status === "conflict" && host(doc, s) !== null) await blame(doc, s, fields, solved, () => n === asks);
     } catch (e) {
-      if (n === asks) patch({ asking: false, dragged: null, error: { text: message(e), hint: null } });
+      if (n === asks) patch({ asking: false, error: { text: message(e), hint: null } });
     }
   };
 
@@ -167,7 +169,7 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
       picks: [],
       feature: s.feature,
       cancelled: null,
-      sketch: { part: doc.part, on: doc.revision, stale: false, solved: null, drawn: undefined, dragged: null, asking: false, working: false, error: null, notes: [], past: [], future: [], base: null, refused: null, ...s },
+      sketch: { part: doc.part, on: doc.revision, stale: false, solved: null, drawn: undefined, asking: false, working: false, error: null, notes: [], past: [], future: [], base: null, refused: null, ...s },
     });
     void readBase();
     void ask();
@@ -179,6 +181,7 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
   };
 
   const close = (): void => {
+    letGo();
     opened++;
     asks++;
     ctx.patch("parts", (p) => ({ sketch: null, picks: [], feature: p.sketch?.feature ?? null }));
@@ -204,13 +207,52 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
       else close();
     } else if (!s.stale) {
       asks++;
-      patch({ stale: true, asking: false, dragged: null });
+      letGo();
+      patch({ stale: true, asking: false });
     }
   };
 
   // ---- dragging ----------------------------------------------------------------------
 
-  let held: { base: SketchFields; of: string; from: P2; to: P2; last: Solved | null; asked: P2 | null; busy: Promise<void> | null } | null = null;
+  /** `base` is the drawing before the drag; the store keeps that one until the pointer lets go. */
+  interface Held {
+    readonly base: SketchFields;
+    readonly of: string;
+    readonly from: P2;
+    to: P2;
+    /** Where the last frame has things. */
+    last: DragFrame | null;
+    asked: P2 | null;
+    busy: Promise<void> | null;
+    /** Ends a wait for the pointer to rest. */
+    wake: (() => void) | null;
+    done: boolean;
+  }
+  let held: Held | null = null;
+  const watchers = new Set<(frame: DragFrame | null) => void>();
+  const show = (frame: DragFrame | null): void => watchers.forEach((fn) => fn(frame));
+  const letGo = (): void => {
+    if (held === null) return;
+    held = null;
+    show(null);
+  };
+  const moved = (h: Held, last: DragFrame): void => {
+    h.last = last;
+    if (held === h) show(last);
+  };
+  /** Until the pointer is elsewhere, is let go, or has been where it is for a moment. */
+  const rest = (h: Held): Promise<void> =>
+    h.done
+      ? Promise.resolve()
+      : new Promise((done) => {
+          const end = (): void => {
+            clearTimeout(timer);
+            h.wake = null;
+            done();
+          };
+          const timer = setTimeout(end, REST_MS);
+          h.wake = end;
+        });
 
   /** Without a solver at hand it moves as if nothing held it. */
   const carried = (fields: SketchFields, of: string, from: P2, to: P2): SketchFields => {
@@ -225,20 +267,26 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
   };
 
   /** One frame after another, each for where the pointer is by then. */
-  const frames = async (): Promise<void> => {
-    const h = held;
-    const { sketch: s, doc } = slice();
-    if (h === null || s === null || doc === null) return;
+  const frames = async (h: Held, doc: PartDoc, s: SketchMode): Promise<void> => {
+    const point = h.base.entities.find((e) => e.id === h.of)?.type === "point";
+    /** The place asked for last, and how far from it that left what is held. */
+    let was: { to: P2; away: number } | null = null;
     for (;;) {
       if (held !== h || h.asked === h.to) return;
       const to = h.to;
       h.asked = to;
       try {
-        const solved = await solve(doc, s, h.base, { of: h.of, ...(h.base.entities.find((e) => e.id === h.of)?.type === "point" ? {} : { from: [h.from[0], h.from[1]] }), to: [to[0], to[1]] });
-        h.last = solved;
-        if (held === h) patch({ dragged: solved });
-        // It had no time to get there: the same again goes on from where it is.
-        if (solved.drag?.more === true && h.to === to) h.asked = null;
+        const solved = await solve(doc, s, h.base, { of: h.of, ...(point ? {} : { from: [h.from[0], h.from[1]] }), to: [to[0], to[1]] });
+        moved(h, { fields: h.base, solved });
+        // It had no time to get there. The same again goes on from where it is and looks further, which takes
+        // longer than a frame may: only for a pointer that rests, and for as long as it gets nearer.
+        const away = solved.drag == null ? 0 : dist(solved.drag.at, to);
+        const nearer = was?.to !== to || away < was.away - 1e-3;
+        was = { to, away };
+        if (solved.drag?.more === true && nearer && h.to === to) {
+          await rest(h);
+          if (h.to === to) h.asked = null;
+        }
       } catch {
         // A frame that a newer one overtook.
       }
@@ -339,30 +387,39 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
         return false;
       }
     },
+    watchDrag(fn): () => void {
+      watchers.add(fn);
+      return () => void watchers.delete(fn);
+    },
     async drag(next): Promise<void> {
       const { sketch: s, doc } = slice();
-      if (s?.fields == null || doc === null || s.stale || s.working) return;
+      if (s?.fields == null || doc === null || s.stale || s.working) return letGo();
       if (next !== null) {
-        if (held === null) held = { base: s.fields, of: next.of, from: next.from, to: next.to, last: null, asked: null, busy: null };
-        held.to = next.to;
-        if (host(doc, s) === null) {
-          const moved = carried(held.base, held.of, held.from, held.to);
-          patch({ fields: moved });
-          return;
+        held ??= { base: s.fields, of: next.of, from: next.from, to: next.to, last: null, asked: null, busy: null, wake: null, done: false };
+        const h = held;
+        // The same place again is no move: the pointer rests.
+        if (dist(h.to, next.to) > 0) {
+          h.to = next.to;
+          h.wake?.();
         }
-        held.busy ??= frames().finally(() => {
-          if (held !== null) held.busy = null;
+        if (host(doc, s) === null) return moved(h, { fields: carried(h.base, h.of, h.from, h.to), solved: { points: {}, ...(s.drawn === undefined ? {} : { drawn: s.drawn }) } });
+        h.busy ??= frames(h, doc, s).finally(() => {
+          h.busy = null;
         });
-        return held.busy;
+        return h.busy;
       }
       const h = held;
       if (h === null) return;
+      h.done = true;
+      h.wake?.();
       await h.busy;
-      held = null;
-      const last = slice().sketch;
-      if (last?.fields == null) return;
-      const fields = h.last !== null && solves(h.last) ? settled(h.base, h.last) : host(doc, s) === null ? last.fields : h.base;
-      patch({ fields, dragged: null, past: [...last.past, h.base], future: [], error: null });
+      if (held !== h) return;
+      const at = h.last;
+      const fields = at === null ? h.base : host(doc, s) === null ? at.fields : solves(at.solved as Solved) ? settled(h.base, at.solved as Solved) : h.base;
+      letGo();
+      const now = slice().sketch;
+      if (now?.fields == null) return;
+      patch({ fields, past: [...now.past, h.base], future: [], error: null });
       await ask();
     },
     undoDraw: () => goTo("past"),
@@ -409,7 +466,7 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
       const s = slice().sketch;
       if (s === null) return;
       close();
-      if (isTouched(s)) ctx.patch("parts", { cancelled: { ...s, dragged: null, asking: false, working: false, error: null, refused: null } });
+      if (isTouched(s)) ctx.patch("parts", { cancelled: { ...s, asking: false, working: false, error: null, refused: null } });
     },
     restoreSketch(): void {
       const { cancelled: s } = slice();
@@ -445,7 +502,7 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
       const { sketch: s } = slice();
       if (s === null) return;
       close();
-      if (isTouched(s)) ctx.patch("parts", (p) => ({ sketches: { ...p.sketches, [s.part]: { ...s, base: null, dragged: null, asking: false, working: false, error: null } } }));
+      if (isTouched(s)) ctx.patch("parts", (p) => ({ sketches: { ...p.sketches, [s.part]: { ...s, base: null, asking: false, working: false, error: null } } }));
     },
   };
 }

@@ -485,6 +485,65 @@ describe("a sketch", () => {
     expect(at("p3")).toEqual([24, 20]);
   });
 
+  it("draws each frame into what is there, with no render of the page, and what was there again where the solver has it", async () => {
+    const { drawn, store, sheet: ui } = await open();
+    await edit("f6");
+    await click(q("sketch.marks"));
+    const d = (id: string) => curves().find((c) => c.dataset["id"] === id)!.querySelector("path")!.getAttribute("d");
+    const dot = (id: string) => ["cx", "cy"].map((k) => Number(qa("sketch.point").find((p) => p.dataset["id"] === id)!.getAttribute(k)));
+    const label = () => q("sketch.dimension")!.style.cssText;
+    const mark = () => qa("sketch.mark").find((m) => m.dataset["of"] === "l7")!.style.cssText;
+    const look = () => JSON.stringify([["l5", "l6", "l7", "l8"].map(d), ["p1", "p2", "p3", "p4"].map(dot), label(), mark()]).replace(/\d+\.\d+/g, (x) => Number(x).toFixed(1));
+    const before = { all: look(), l7: d("l7"), l5: d("l5"), mark: mark() };
+    const at = (name: string, p: P2) => act(async () => void view().dispatchEvent(new PointerEvent(name, { clientX: to(p).x, clientY: to(p).y, bubbles: true, cancelable: true, pointerId: 1 })));
+    await over([24, 20]);
+    await at("pointerdown", [24, 20]);
+    const [fields, state] = [drawn(), ui()];
+    let changes = 0;
+    const stop = store.subscribe(() => changes++);
+    for (const [i, p] of ([[22, 22], [20, 24], [18, 26]] as P2[]).entries()) {
+      // Before the browser gives out the move that is in step with its frames, it is known where the pointer is.
+      await at(i === 1 ? "pointerrawupdate" : "pointermove", p);
+      await settle(20);
+      const [x, y] = dot("p3");
+      expect([x, y]).toEqual([expect.closeTo(to(p).x, 3), expect.closeTo(to(p).y, 3)]);
+    }
+    expect(changes).toBe(0);
+    expect([drawn(), ui()]).toEqual([fields, state]);
+    expect(q("sketch")!.dataset["dragging"]).toBe("true");
+    expect(d("l7")).not.toBe(before.l7);
+    expect(d("l5"), "what does not move is left as it is").toBe(before.l5);
+    expect(mark()).not.toBe(before.mark);
+    // The camera moves, and React draws what it knows, which is where the drag began.
+    const now = look();
+    await act(async () => store.setState((s) => ({ ...s, ui: { ...s.ui, units: "cm" } })));
+    expect(look()).toBe(now);
+    await act(async () => store.setState((s) => ({ ...s, ui: { ...s.ui, units: "mm" } })));
+    expect(look()).toBe(now);
+    stop();
+    await at("pointerup", [18, 26]);
+    await settle();
+    expect(q("sketch")!.dataset["dragging"]).toBeUndefined();
+    await over([60, 60]);
+    expect(dot("p3")).toEqual([expect.closeTo(to([18, 26]).x, 3), expect.closeTo(to([18, 26]).y, 3)]);
+
+    // Dragged away and back to where it was: React has nothing to change, and it is drawn all the same.
+    await click(q("sketch.undo"));
+    await settle();
+    await over([60, 60]);
+    expect(look()).toBe(before.all);
+    await over([24, 20]);
+    await at("pointerdown", [24, 20]);
+    for (const p of [[18, 26], [24, 20]] as P2[]) {
+      await at("pointermove", p);
+      await settle(20);
+    }
+    await at("pointerup", [24, 20]);
+    await settle();
+    await over([60, 60]);
+    expect(look()).toBe(before.all);
+  });
+
   it("is drawn over the last one by a press beside everything: a box picks what it holds", async () => {
     const { sheet } = await open();
     await edit("f6");

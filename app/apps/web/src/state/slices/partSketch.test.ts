@@ -64,32 +64,96 @@ describe("the open sketch", () => {
     expect(parts().sketch!.solved!.status).toBe("full");
   });
 
-  it("sends one frame of a drag at a time, the last for where the pointer is by then, and asks again while it is not there yet", async () => {
-    const waiting: { to: P2; answer: (more?: boolean) => void }[] = [];
-    const solver = fakeSolver();
-    const { parts } = await open({ sketch: (p) => (p["drag"] === undefined ? solver.answer(p) : new Promise((r) => waiting.push({ to: (p["drag"] as { to: P2 }).to, answer: (more = false) => r({ solved: { ...solver.answer(p).solved, drag: { at: [0, 0], reached: !more, more } } }) }))) });
-    parts().editSketch("f1");
-    const d = new Draft(emptySketch({ plane: "xy" }));
-    const p = d.point([0, 0]);
-    await parts().draw(d.fields);
-    void parts().drag({ of: p, from: [0, 0], to: [1, 0] });
-    void parts().drag({ of: p, from: [0, 0], to: [2, 0] });
-    void parts().drag({ of: p, from: [0, 0], to: [3, 0] });
-    await settled();
-    expect(waiting.map((w) => w.to)).toEqual([[1, 0]]);
-    waiting[0]!.answer();
-    await settled();
-    expect(waiting.map((w) => w.to)).toEqual([[1, 0], [3, 0]]);
-    waiting[1]!.answer(true);
-    await settled();
-    expect(waiting.map((w) => w.to)).toEqual([[1, 0], [3, 0], [3, 0]]);
-    const done = parts().drag(null);
-    waiting[2]!.answer();
-    await done;
-    expect(parts().sketch!.fields!.entities[0]!.at).toEqual([3, 0]);
-    expect(parts().sketch!.dragged).toBeNull();
-    parts().undoDraw();
-    expect(parts().sketch!.fields!.entities[0]!.at).toEqual([0, 0]);
+  describe("while something is dragged", () => {
+    async function dragging() {
+      const waiting: { to: P2; answer: (more?: boolean, at?: P2) => void }[] = [];
+      const solver = fakeSolver();
+      const all = await open({
+        sketch: (p) => {
+          const drag = p["drag"] as { to: P2 } | undefined;
+          return drag === undefined ? solver.answer(p) : new Promise((r) => waiting.push({ to: drag.to, answer: (more = false, at = drag.to) => r({ solved: { ...solver.answer(p).solved, drag: { at, reached: !more, more } } }) }));
+        },
+      });
+      all.parts().editSketch("f1");
+      const d = new Draft(emptySketch({ plane: "xy" }));
+      const p = d.point([0, 0]);
+      await all.parts().draw(d.fields);
+      const to = (x: number) => all.parts().drag({ of: p, from: [0, 0], to: [x, 0] });
+      return { ...all, waiting, to, asked: () => waiting.map((w) => w.to[0]), now: () => all.parts().sketch!.fields!.entities[0]!.at };
+    }
+
+    it("sends one frame at a time, the last for where the pointer is by then, and tells who watches and not the state", async () => {
+      const { parts, store, waiting, to, asked, now } = await dragging();
+      const seen: (P2 | null)[] = [];
+      parts().watchDrag((f) => seen.push(f === null ? null : (Object.values(f.solved.points)[0] as P2)));
+      let changes = 0;
+      const stop = store.subscribe(() => changes++);
+      for (const x of [1, 2, 3]) void to(x);
+      await settled();
+      expect(asked()).toEqual([1]);
+      waiting[0]!.answer();
+      await settled();
+      expect(asked()).toEqual([1, 3]);
+      waiting[1]!.answer();
+      await settled();
+      expect(seen).toEqual([[1, 0], [3, 0]]);
+      expect([changes, now()]).toEqual([0, [0, 0]]);
+      stop();
+      await parts().drag(null);
+      expect(seen.at(-1)).toBeNull();
+      expect(now()).toEqual([3, 0]);
+      parts().undoDraw();
+      expect(now()).toEqual([0, 0]);
+    });
+
+    it("sends a frame that did not get there again once the pointer rests or lets go, and only for as long as that helps", async () => {
+      const { parts, waiting, to, asked } = await dragging();
+      void to(9);
+      await settled();
+      waiting[0]!.answer(true, [1, 0]);
+      await settled();
+      // It may only be between two moves.
+      expect(asked()).toEqual([9]);
+      void to(10);
+      await settled();
+      expect(asked()).toEqual([9, 10]);
+      waiting[1]!.answer(true, [2, 0]);
+      await settled(150);
+      expect(asked()).toEqual([9, 10, 10]);
+      waiting[2]!.answer(true, [5, 0]);
+      await settled();
+      // The same place once more is no move.
+      void to(10);
+      await settled();
+      expect(asked()).toHaveLength(3);
+      const done = parts().drag(null);
+      await settled();
+      expect(asked()).toEqual([9, 10, 10, 10]);
+      waiting[3]!.answer(true, [5, 0]);
+      await done;
+      expect(asked()).toHaveLength(4);
+    });
+
+    it("lets go of it when the sketch is closed or is out of date, so the next drag is another", async () => {
+      const { parts, waiting, to, asked, now } = await dragging();
+      const seen: unknown[] = [];
+      parts().watchDrag((f) => seen.push(f));
+      void to(1);
+      await settled();
+      parts().cancelSketch();
+      expect(seen).toEqual([null]);
+      waiting[0]!.answer();
+      await settled();
+      expect(seen).toEqual([null]);
+      parts().restoreSketch();
+      await settled();
+      void to(5);
+      await settled();
+      expect(asked()).toEqual([1, 5]);
+      waiting[1]!.answer();
+      await parts().drag(null);
+      expect(now()).toEqual([5, 0]);
+    });
   });
 
   it("does the first sketch of a part with a tool that is only tried, and gives the answer the drawing's own ids", async () => {

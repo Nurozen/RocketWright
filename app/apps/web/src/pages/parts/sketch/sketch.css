@@ -938,3 +938,8 @@ button.rw-sketch__pill[aria-pressed="true"] {
   opacity: 0;
   pointer-events: none;
 }
+
+/* Where an outline is open is known again when what is dragged is let go. */
+.rw-sketch[data-dragging="true"] .rw-sketch__fault {
+  visibility: hidden;
+}

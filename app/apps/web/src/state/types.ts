@@ -344,8 +344,6 @@ export interface SketchMode {
   solved: Solved | null;
   /** The outlines of texts, splines and projected edges in the last drawing that solved. */
   drawn: Solved["drawn"];
-  /** Where a drag has things now. */
-  dragged: Solved | null;
   asking: boolean;
   /** A tool of the worker's is at it. */
   working: boolean;
@@ -360,6 +358,12 @@ export interface SketchMode {
   base: PartShape | null;
   /** It was confirmed and not written: the later features it breaks, each with its reason. */
   refused: { would: readonly string[]; force: boolean } | null;
+}
+
+/** Where a drag has things. */
+export interface DragFrame {
+  fields: SketchFields;
+  solved: Pick<Solved, "points" | "radii" | "drawn" | "turned" | "driven">;
 }
 
 /** Sketch mode (`slices/partSketch.ts`). */
@@ -388,8 +392,10 @@ export interface PartSketching {
   outlineOf(from: Ref): Promise<Solved | { why: string }>;
   /** A tool of the worker's (`part.help sketch_tool`): false, with the reason in `error`, when it cannot be done. */
   applyTool(tool: Readonly<Record<string, unknown>>): Promise<boolean>;
-  /** Moves what the pointer holds. Null lets go of it where it is. */
+  /** Moves what the pointer holds. Null lets go of it where it is, and only then is the drawing another. */
   drag(held: { of: string; from: P2; to: P2 } | null): Promise<void>;
+  /** Hears each frame of a drag as it arrives, and null when it is over. None of them goes through the state: a render of the page for each is more than a frame has time for. */
+  watchDrag(fn: (frame: DragFrame | null) => void): () => void;
   /** One change of the drawing back, or forward; false when there is none. */
   undoDraw(): boolean;
   redoDraw(): boolean;

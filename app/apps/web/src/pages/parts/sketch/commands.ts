@@ -21,11 +21,10 @@ export const drawing = (d: Deck): SketchFields | null => parts(d).sketch?.fields
 const units = (d: Deck): Units => d.store.getState().ui.units;
 const params = (d: Deck): string[] => (parts(d).doc?.params ?? []).map((p) => p.name);
 
-/** Where everything is now: as it was last solved, or as a drag has it. */
+/** Where everything is, as it was last solved. What is being dragged is where the drag began until it is let go. */
 export function geometryNow(d: Deck): Geometry {
   const s = parts(d).sketch;
   if (s?.fields == null) return geometryOf({ on: {}, entities: [], constraints: [], dimensions: [], shapes: [] }, null);
-  if (s.dragged !== null) return geometryOf(s.fields, s.dragged);
   // The fields have the solved places; the solver's answer has the outlines of what its points do not say.
   const points = s.solved !== null && solves(s.solved) ? s.solved.points : {};
   return geometryOf(s.fields, { points: Object.fromEntries(Object.entries(points).filter(([id]) => id.includes("."))), ...(s.drawn === undefined ? {} : { drawn: s.drawn }) });

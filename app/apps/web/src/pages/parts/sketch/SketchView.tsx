@@ -4,23 +4,24 @@
  * draw. Everything is worked out on the sketch's plane (`Sheet`); only the
  * reach of the pointer is in pixels.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Icon } from "../../../shell/Icon.tsx";
 import { useAppState, type AppStore } from "../../../state/store.ts";
-import type { SketchMode, Units } from "../../../state/types.ts";
+import type { DragFrame, SketchMode, Units } from "../../../state/types.ts";
 import { overlayOpen } from "../../assembly/partOps.ts";
 import type { PreviewView } from "../../fabricate/previewView.ts";
 import { pageKey } from "../PartPicking.tsx";
 import { applyForm, constrain, construction, drawing as fieldsNow, drawOptions, geometryNow, plainWhy, projectIn, remove, takeTool, type Deck } from "./commands.ts";
-import { constraintWords, fitting, kindOfConstraint, marksOf, spread, thingWords } from "./constrain.ts";
-import { dimensionOf, kindOf, linesOf, measure, middleOf, placed, takesMore, type DimensionLines } from "./dims.ts";
+import { constraintWords, fitting, kindOfConstraint, thingWords } from "./constrain.ts";
+import { dimensionOf, kindOf, linesOf, measure, middleOf, takesMore, type DimensionLines } from "./dims.ts";
 import { aimed, begin, clicked, ended, sketched, stepOf, type Drawing, type Finished } from "./draw.ts";
 import { DimensionField, PlacedSizes } from "./fields.tsx";
 import { sheetOf, SHEET, type Sheet, type SketchFrame } from "./frame.ts";
-import { add, boxed, extent, hits, mid, nearestOn, runsOf, sub, type Geo, type Geometry } from "./geom.ts";
+import { add, boxed, extent, geometryOf, hits, nearestOn, runsOf, sub, type Geo, type Geometry } from "./geom.ts";
 import { plain, type Snap } from "./infer.ts";
 import { standing, type Dimension, type P2, type SketchFields } from "./model.ts";
 import { refTo, traceOf, underOf, type Base } from "./onBase.ts";
+import { dimensionPaths, drawOver, labelAt, labelText, layOut, pathOf, type Plan } from "./paint.ts";
 import { ImportPanel, ProjectPanel, TextPanel, WordingPanel } from "./panels.tsx";
 import { SketchStatus } from "./SketchStatus.tsx";
 import { useSketchUi, type SketchUi } from "./sketchUi.ts";
@@ -70,7 +71,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
   const [near, setNear] = useState<string | null>(null);
   const camera = view.current?.pickCamera() ?? null;
   const sheet = camera === null ? null : sheetOf(at ?? SHEET, camera);
-  const all = useMemo(() => geometryNow(deck), [deck, sketch.fields, sketch.dragged, sketch.solved, sketch.drawn]);
+  const all = useMemo(() => geometryNow(deck), [deck, sketch.fields, sketch.solved, sketch.drawn]);
   const stand = useMemo(() => standing(sketch.fields, sketch.solved), [sketch.fields, sketch.solved]);
 
   const place = useCallback((p: Pointer): P2 | null => {
@@ -216,6 +217,10 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
       if (press.of === null) setBox({ from: press.from, to });
       else void store.getState().parts.drag({ of: press.of, from: press.at, to: q });
     };
+    // The browser holds a move back until the page's next frame. What is dragged is asked for before that, or it is a frame late.
+    const raw = (e: Event): void => {
+      if (press?.of != null && press.moved) move(e as PointerEvent);
+    };
     const up = (e: PointerEvent): void => {
       const was = press;
       press = null;
@@ -241,6 +246,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
     const quiet = (e: Event): void => e.preventDefault();
     el.addEventListener("pointerdown", down, true);
     el.addEventListener("pointermove", move);
+    el.addEventListener("pointerrawupdate", raw);
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", cancel);
     el.addEventListener("pointerleave", leave);
@@ -249,6 +255,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
       cancel();
       el.removeEventListener("pointerdown", down, true);
       el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerrawupdate", raw);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", cancel);
       el.removeEventListener("pointerleave", leave);
@@ -332,27 +339,43 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
     };
   });
 
-  const bounds = useMemo(() => extent(all), [all]);
-  const middle = bounds === null ? ([0, 0] as P2) : mid(bounds.min, bounds.max);
-  if (sheet === null) return null;
-  const gap = 1 / sheet.scale;
-  const free = placed(sketch.fields.dimensions, all, bounds, gap);
-  const offsetOf = (id: string): P2 => state.labels[id] ?? free.get(id) ?? [0, 0];
   const picked = new Set(state.form === null ? state.picks : [...state.form.picks.of, ...state.form.picks.by]);
+  const plan: Plan | null = sheet === null ? null : { fields: sketch.fields, sheet, units, labels: state.labels, field: state.field, shown: sketch.fields.constraints.filter((c) => state.marks || picked.has(c.id) || c.of.some((id) => id === near || picked.has(id))) };
+  const laid = plan === null ? null : layOut(plan, all);
+
+  // A frame of a drag is drawn into what is drawn already, as soon as it comes. React has the drawing from before
+  // the drag until it is over, so what it draws then, or meanwhile, is drawn over again.
+  const dragged = useRef<{ frame: DragFrame | null }>({ frame: null });
+  const repaint = useRef(false);
+  const whole = useRef<HTMLDivElement>(null);
+  const plans = useRef(plan);
+  plans.current = plan;
+  const paint = useCallback((): void => {
+    const { frame: f } = dragged.current;
+    if (whole.current === null || plans.current === null || f === null) return;
+    repaint.current = true;
+    drawOver(whole.current, plans.current, geometryOf(f.fields, f.solved), f.solved.driven);
+  }, []);
+  useEffect(
+    () =>
+      store.getState().parts.watchDrag((f) => {
+        dragged.current.frame = f;
+        paint();
+      }),
+    [store, paint],
+  );
+  useLayoutEffect(() => {
+    if (dragged.current.frame !== null) return paint();
+    if (!repaint.current || whole.current === null || plan === null) return;
+    repaint.current = false;
+    drawOver(whole.current, plan, all, sketch.solved?.driven);
+    delete whole.current.dataset["dragging"];
+  });
+
+  if (sheet === null || laid === null) return null;
+  const { gap, marks, spots, offsetOf } = laid;
   const lit = new Set(sketch.fields.constraints.filter((c) => picked.has(c.id)).flatMap((c) => c.of).concat(sketch.fields.dimensions.filter((x) => picked.has(x.id)).flatMap((x) => x.of)));
   const target = snap === null ? null : [snap.on?.of, snap.way?.of].filter((x) => x !== undefined);
-  const shownMarks = sketch.fields.constraints.filter((c) => state.marks || picked.has(c.id) || c.of.some((id) => id === near || picked.has(id)));
-  const marks = marksOf(shownMarks, all, middle).flatMap((m) => {
-    const [from, to] = [sheet.to(m.at), sheet.to(add(m.at, m.off, gap))];
-    if (from === null || to === null) return [];
-    return [{ ...m, words: constraintWords(sketch.fields, shownMarks.find((c) => c.id === m.id)!), from, out: { x: to.x - from.x, y: to.y - from.y } }];
-  });
-  const numbers = sketch.fields.dimensions.flatMap((x) => {
-    const at = x.id === state.field?.id ? null : labelAt(sheet, linesOf(x, all, offsetOf(x.id), gap));
-    return at === null ? [] : [{ ...at, w: 46 }];
-  });
-  const typed = state.field === null ? null : labelAt(sheet, linesOf(state.field.dimension, all, state.field.offset, gap));
-  const spots = spread(marks.map((m) => ({ at: m.from, out: m.out })), typed === null ? numbers : [...numbers, { ...typed, w: 86 }]);
   const live = d === null || snap === null ? null : sketched(d, snap, { sides: Math.min(64, Math.max(3, Math.round(Number(state.wording.sides)) || 3)) });
   // Where a new dimension goes: with the pointer until it is put down.
   const pending = state.tool === "dimension" && state.field === null && p !== null ? pendingOf(all, state.picks, p) : null;
@@ -368,10 +391,14 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
     "data-picked": picked.has(g.id) ? "true" : lit.has(g.id) ? "lit" : undefined,
     "data-construction": g.construction ? "true" : undefined,
   });
+  const said = (id: string): { "aria-label": string; title: string } => {
+    const w = constraintWords(sketch.fields, sketch.fields.constraints.find((c) => c.id === id)!);
+    return { "aria-label": w, title: `${w}. Delete removes it.` };
+  };
   const words = snap?.way?.type ?? snap?.on?.type ?? null;
 
   return (
-    <div className="rw-sketch" data-testid="sketch" data-tool={state.tool} data-status={sketch.solved?.status ?? "none"} data-asking={sketch.asking || sketch.working ? "true" : undefined} data-stale={sketch.stale ? "true" : undefined}>
+    <div ref={whole} className="rw-sketch" data-testid="sketch" data-tool={state.tool} data-status={sketch.solved?.status ?? "none"} data-asking={sketch.asking || sketch.working ? "true" : undefined} data-stale={sketch.stale ? "true" : undefined}>
       <svg className="rw-sketch__sheet" width="100%" height="100%" aria-hidden>
         <Grid sheet={sheet} units={units} />
         {trace !== null && ("d" in trace ? <path className="rw-sketch__under" data-testid="sketch.under" data-filled={trace.filled ? "true" : undefined} data-nameless={under!.name === "" ? "true" : undefined} d={trace.d} /> : <circle className="rw-sketch__under" data-testid="sketch.under" cx={trace.x} cy={trace.y} r={6} />)}
@@ -391,7 +418,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
           const s = sheet.to(q);
           return s === null ? null : <circle key={key} className="rw-sketch__fault" data-testid="sketch.fault" cx={s.x} cy={s.y} r={8} />;
         })}
-        {sketch.fields.dimensions.map((x) => (state.field?.id === x.id ? null : <DimensionShape key={x.id} sheet={sheet} lines={linesOf(x, all, offsetOf(x.id), gap)} driven={x.driven === true} conflict={stand.conflicts.includes(x.id)} picked={picked.has(x.id)} />))}
+        {sketch.fields.dimensions.map((x) => (state.field?.id === x.id ? null : <DimensionShape key={x.id} id={x.id} sheet={sheet} lines={linesOf(x, all, offsetOf(x.id), gap)} driven={x.driven === true} conflict={stand.conflicts.includes(x.id)} picked={picked.has(x.id)} />))}
         {state.field !== null && <DimensionShape sheet={sheet} lines={linesOf(state.field.dimension, all, state.field.offset, gap)} driven={false} conflict={false} picked />}
         {pending !== null && <DimensionShape sheet={sheet} lines={linesOf(pending.dimension, all, pending.offset, gap)} driven={false} conflict={false} picked />}
         {state.ghost !== null && <path className="rw-sketch__live" data-testid="sketch.ghost" d={state.ghost.map((r) => pathOf(sheet, r)).join("")} />}
@@ -419,8 +446,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
             data-of={m.of}
             data-conflict={stand.conflicts.includes(m.id) ? "true" : undefined}
             aria-pressed={state.picks.includes(m.id)}
-            aria-label={m.words}
-            title={`${m.words}. Delete removes it.`}
+            {...said(m.id)}
             style={{ left: spots[i]!.x, top: spots[i]!.y }}
             onClick={() => ui.set({ picks: state.picks.includes(m.id) ? [] : [m.id] })}
           >
@@ -564,11 +590,6 @@ function hintOf(d: Drawing | null, tool: SketchTool, picks: number, over: string
 
 // ---- what is drawn --------------------------------------------------------------------
 
-const pathOf = (sheet: Sheet, run: readonly P2[]): string => run.flatMap((q, i) => {
-  const s = sheet.to(q);
-  return s === null ? [] : [`${i === 0 ? "M" : "L"}${s.x.toFixed(2)} ${s.y.toFixed(2)}`];
-}).join("");
-
 function edges(sheet: Sheet): { min: P2; max: P2 } | null {
   const c = [sheet.from(0, 0), sheet.from(sheet.w, 0), sheet.from(sheet.w, sheet.h), sheet.from(0, sheet.h)];
   if (c.some((x) => x === null)) return null;
@@ -611,26 +632,17 @@ function SnapMark({ sheet, snap }: { sheet: Sheet; snap: Snap }) {
   return s === null ? null : <rect className="rw-sketch__snap" x={s.x - 6} y={s.y - 6} width={12} height={12} rx={2} transform={snap.on!.type === "midpoint" ? `rotate(45 ${s.x} ${s.y})` : undefined} />;
 }
 
-function DimensionShape({ sheet, lines, driven, conflict, picked }: { sheet: Sheet; lines: DimensionLines | null; driven: boolean; conflict: boolean; picked: boolean }) {
+function DimensionShape({ id, sheet, lines, driven, conflict, picked }: { id?: string; sheet: Sheet; lines: DimensionLines | null; driven: boolean; conflict: boolean; picked: boolean }) {
   if (lines === null) return null;
-  /** Its tip is at one place, and it points to the other. */
-  const arrow = ({ at, to }: { at: P2; to: P2 }): string => {
-    const [a, b] = [sheet.to(at), sheet.to(to)];
-    if (a === null || b === null) return "";
-    const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-    const [ux, uy] = [(a.x - b.x) / l, (a.y - b.y) / l];
-    return `M${a.x} ${a.y}L${a.x + ux * 9 - uy * 3} ${a.y + uy * 9 + ux * 3}L${a.x + ux * 9 + uy * 3} ${a.y + uy * 9 - ux * 3}Z`;
-  };
+  const d = dimensionPaths(sheet, lines);
   return (
-    <g className="rw-sketch__dimension" data-driven={driven ? "true" : undefined} data-conflict={conflict ? "true" : undefined} data-picked={picked ? "true" : undefined}>
-      <path className="rw-sketch__witness" d={lines.witness.map((w) => pathOf(sheet, w)).join("")} />
-      <path d={pathOf(sheet, lines.line)} />
-      <path className="rw-sketch__arrow" d={lines.arrows.map(({ at, to }) => arrow({ at, to })).join("")} />
+    <g className="rw-sketch__dimension" data-id={id} data-driven={driven ? "true" : undefined} data-conflict={conflict ? "true" : undefined} data-picked={picked ? "true" : undefined}>
+      <path className="rw-sketch__witness" d={d.witness} />
+      <path d={d.line} />
+      <path className="rw-sketch__arrow" d={d.arrows} />
     </g>
   );
 }
-
-const labelAt = (sheet: Sheet, lines: DimensionLines | null): { x: number; y: number } | null => (lines === null ? null : sheet.to(lines.label));
 
 /** Under what was drawn, or over it where there is no room. */
 function placeOfSizes(sheet: Sheet, all: Geometry, made: readonly string[]): { x: number; y: number } | null {
@@ -640,14 +652,6 @@ function placeOfSizes(sheet: Sheet, all: Geometry, made: readonly string[]): { x
   const [top, bottom] = [Math.min(a.y, b.y), Math.max(a.y, b.y)];
   return { x: Math.max(150, Math.min(sheet.w - 150, (a.x + b.x) / 2)), y: Math.max(60, bottom + 34 < sheet.h - 110 ? bottom + 34 : top - 34) };
 }
-
-/** What stands before the number. */
-const PREFIX: Readonly<Record<string, string>> = { diameter: "⌀ ", radius: "R " };
-
-export const labelText = (x: Pick<Dimension, "type" | "driven">, size: number, units: Units): string => {
-  const t = `${PREFIX[x.type] ?? ""}${sizeLabel(size, kindOf(x), units)}`;
-  return x.driven === true ? `(${t})` : t;
-};
 
 function PendingLabel({ sheet, lines, text }: { sheet: Sheet; lines: DimensionLines | null; text: string }) {
   const at = labelAt(sheet, lines);

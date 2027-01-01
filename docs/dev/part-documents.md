@@ -547,6 +547,15 @@ one step of the history.
   through any sketch the part has. A part's first sketch has none to ask
   through: a dry run with a tool that says nothing of the drawing stands in, so
   that sketch answers in a second or two and is not solved while it is dragged.
+- **A drag** sends one frame at a time, each for where the pointer is by then,
+  and draws the answer at once. Frames do not go through the store and are no
+  render of React's: `sketch/paint.ts` moves the elements React drew
+  (`drawOver`), by the same layout React draws by, and React catches up when the
+  pointer lets go. Whatever a sketch shows that moves with its curves has to be
+  moved there too. A frame that answers `more` is sent again only once the
+  pointer has rested, because that search takes longer than a frame. What the
+  session adds to a frame is most of its time in a build without optimisation:
+  do not judge a drag by one.
 - **What an answer does not say.** The solver names the constraints it could not
   meet, often only the last. `fights.ts` finds what they stand against, by
   leaving others out for as long as it still does not solve. Lines that lie
