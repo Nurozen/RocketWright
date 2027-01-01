@@ -23,7 +23,7 @@ import { MenuButton, type MenuEntry } from "../../ui/Menu.tsx";
 import { Banner } from "../../ui/Banner.tsx";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { Phrases } from "../../ui/Phrases.tsx";
-import { exportBasis, leftOutLine, ownValues, partNames, partSubject } from "./customPart.ts";
+import { exportBasis, leftOutLine, ownValues, partNames, partSubject, unsavedLine } from "./customPart.ts";
 import { useFabricateDryRun, useFabricateRequestKey } from "./fabricateDryRun.ts";
 import {
   approvedOut,
@@ -329,6 +329,7 @@ function Summary({ store, client, refusal }: { store: AppStore; client: RpcLike 
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const modelThumbs = useAppState(store, (s) => s.thumbs.urls);
   const conflict = useAppState(store, (s) => s.fabricate.conflict);
+  const unsaved = useAppState(store, (s) => unsavedLine(s, s.fabricate.part));
   // The same `export.preview` call the Files rows' pictures come from: no second request.
   const solidThumbs = useRowThumbs(store, client);
   const index = componentIndex(evaluated);
@@ -427,6 +428,11 @@ function Summary({ store, client, refusal }: { store: AppStore; client: RpcLike 
       {conflict !== null && (
         <Banner tone="warning" className="rw-fab-conflict" testId="fabricate.conflict">
           {conflict}
+        </Banner>
+      )}
+      {unsaved !== null && (
+        <Banner tone="warning" className="rw-fab-conflict" testId="fabricate.unsaved">
+          {unsaved}
         </Banner>
       )}
       {body}

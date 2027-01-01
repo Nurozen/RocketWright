@@ -289,6 +289,34 @@ describe("a custom part in Fabricate", () => {
   });
 });
 
+describe("a part with something open on the Parts page", () => {
+  /** As an extrusion that was filled in and left, and one on another part. */
+  const begun = (store: AppStore): void => {
+    const left = (part: string, name: string) => ({ [part]: { dialog: { part, name }, bar: null } });
+    store.setState((s) => ({ ...s, parts: { ...s.parts, drafts: { ...left("carrier", "Hole 3"), ...left("sled", "Fillet 1") } as never } }));
+  };
+
+  it("is exported as it was saved, and Fabricate and Quick export say what the file is without", async () => {
+    const store = storeOf();
+    const { client, calls } = fake();
+    store.getState().fabricate.setPart("carrier");
+    await mount(store, client);
+    await act(async () => calls.at(-1)!.resolve(partDry("carrier")));
+    expect(q("fabricate.unsaved")).toBeNull();
+    await act(async () => begun(store));
+    expect(text("fabricate.unsaved")).toBe("Hole 3 is open on the Parts page and not saved, so it is not in the file.");
+    await act(async () => store.getState().fabricate.setPart("spare"));
+    expect(q("fabricate.unsaved")).toBeNull();
+    await unmountAll();
+    await renderInto(
+      <QuickExportContext.Provider value={{ client, writeParts: async () => null }}>
+        <QuickExport store={store} id="lights" />
+      </QuickExportContext.Provider>,
+    );
+    expect(text("quick-export.unsaved")).toContain("Hole 3 is open on the Parts page");
+  });
+});
+
 describe("ways in", () => {
   it("from the Parts page it is the part on screen, or the one its menu was opened on", async () => {
     const store = storeOf();

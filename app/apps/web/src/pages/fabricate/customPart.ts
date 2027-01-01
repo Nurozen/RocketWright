@@ -4,6 +4,7 @@
  * among them, and one that no component places can be chosen too.
  */
 import type { schema } from "@rw/contracts";
+import { unsavedParts } from "../../state/slices/partFeatures.ts";
 import type { AppState, DeepReadonly } from "../../state/types.ts";
 import type { PartNames } from "./model.ts";
 import { listWords } from "./warningCopy.ts";
@@ -43,6 +44,14 @@ export function choiceOf(ids: readonly string[], components: readonly EvalCompon
 export function leftOutLine(names: readonly string[], part: boolean): string | null {
   if (names.length === 0) return null;
   return `${listWords(names)} ${names.length === 1 ? "is" : "are"} left out: ${part ? "custom parts are exported one at a time" : "a custom part is exported by itself"}.`;
+}
+
+/** What is open on the Parts page for this part and not saved, which a file of the part is without; null when nothing is. */
+export function unsavedLine(s: DeepReadonly<Pick<AppState, "parts" | "ui">>, part: string | null): string | null {
+  const names = part === null ? [] : unsavedParts(s.parts, s.ui.units).flatMap((d) => (d.part === part ? [d.name] : []));
+  if (names.length === 0) return null;
+  const [is, it] = names.length === 1 ? ["is", "it is"] : ["are", "they are"];
+  return `${listWords(names)} ${is} open on the Parts page and not saved, so ${it} not in the file.`;
 }
 
 /** The custom parts' names by id, and those of the components that place one: a file with a component's values is named after it. */

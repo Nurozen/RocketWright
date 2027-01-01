@@ -22,7 +22,7 @@ import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { useMenuClose } from "../../ui/Menu.tsx";
 import { Phrases } from "../../ui/Phrases.tsx";
 import { latestWins, type LatestWins } from "../fabricate/dryRun.ts";
-import { documentOf, exportBasis, ownValues, partNames } from "../fabricate/customPart.ts";
+import { documentOf, exportBasis, ownValues, partNames, unsavedLine } from "../fabricate/customPart.ts";
 import { approvedOut, bedFit, componentIndex, dryRunParams, EXPORT_CONFLICT, exportFileRequest, fileNamesOf, fitsParts, formatCards, formatReasons, primaryAction, requestKey, warningsOf, type DryState, type ExportOut, type ExportRefusal } from "../fabricate/model.ts";
 import { ExportWarning } from "../fabricate/ExportWarning.tsx";
 import { fetchPreview } from "../fabricate/previewFetch.ts";
@@ -211,6 +211,7 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
   const hash = useAppState(store, (s) => exportBasis(s, part));
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const list = useAppState(store, (s) => s.parts.list);
+  const unsaved = useAppState(store, (s) => unsavedLine(s, part));
   // It is this component that is exported: the part as the rocket has it here.
   const own = part !== null && ownValues(part, evaluated).some((c) => c.id === id);
   const thumb = useAppState(store, (s) => s.thumbs.urls[thumbKey(id, "card")] ?? s.thumbs.urls[thumbKey(id)]);
@@ -303,6 +304,11 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
         {dry.status === "error" && (
           <Banner tone="danger" className="rw-qx__banner" testId="quick-export.error">
             <DiagnosticText text={dry.error ?? "This export cannot be written."} />
+          </Banner>
+        )}
+        {unsaved !== null && (
+          <Banner tone="warning" className="rw-qx__banner" testId="quick-export.unsaved">
+            {unsaved}
           </Banner>
         )}
         {warnings.map((w, i) => (
