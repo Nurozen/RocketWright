@@ -405,21 +405,25 @@ fn a_thread_that_does_not_fit_is_refused() {
             ))
         };
         let says = |b: Built, code: Code, what: &str| refused(&b, "f9", code, what);
-        says(of(rod(4.0, 6.0), "size = \"M6\""), Code::Input, "6.000 mm");
+        says(
+            of(rod(4.0, 6.0), "size = \"M6\""),
+            Code::Input,
+            "an M6 thread goes in a rod 6 mm across, and this one is 8 mm",
+        );
         says(of(rod(3.0, 6.0), "size = \"M6.3q\""), Code::Input, "M6.3q");
         for other in ["M16xPh3P1.5", "1/8-27 NPT"] {
             let b = of(rod(3.0, 6.0), &format!("size = \"{other}\""));
             says(b, Code::Unsupported, "one start");
         }
         says(
-            of(rod(3.0, 31.0), "size = \"M6\""),
+            of(rod(3.0, 61.0), "size = \"M6\""),
             Code::Unsupported,
-            "31.0 turns",
+            "it would have 61 turns, and more than 60 take",
         );
-        let long = of(rod(3.0, 31.0), "size = \"M6\"");
+        let long = of(rod(3.0, 61.0), "size = \"M6\"");
         let hint = failure(&long, "f9").hint.clone().unwrap();
         assert!(
-            hint.contains("`cosmetic`") && hint.contains("31.0 mm"),
+            hint.contains("`cosmetic`") && hint.contains("61 mm"),
             "{hint}"
         );
         assert!(long.threads.is_empty());
@@ -427,7 +431,7 @@ fn a_thread_that_does_not_fit_is_refused() {
         says(
             of(rod(4.0, 6.0), "size = \"M6\"\nstyle = \"cosmetic\""),
             Code::Input,
-            "6.000 mm",
+            "a rod 6 mm across",
         );
         says(of(block(), "size = \"M6\""), Code::ReferenceLost, "");
     });
@@ -693,7 +697,7 @@ fn a_helix_cuts_a_groove() {
 #[ignore = "a measurement"]
 fn the_time_a_thread_takes() {
     deep(|| {
-        for turns in [10, 20, 30] {
+        for turns in [10, 30, 60] {
             for (name, base, face) in [
                 ("rod", rod(3.0, f64::from(turns)), "f2:side:c1"),
                 ("hole", bored(2.5, f64::from(turns)), "f4:side:c1"),

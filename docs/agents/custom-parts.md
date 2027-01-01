@@ -122,7 +122,7 @@ mirror there are these. Read part_help for the one you use.
 - `thicken`: a wall from the curves of a sketch, or a layer on faces of a body.
 - `offset_face`: moves faces out or in, for a clearance on a part that is drawn.
 - `thread`: cuts a metric or an inch thread on a rod or in a hole. It is in the solid,
-  so it prints and exports. It has 30 turns at most and is slow to build: for a
+  so it prints and exports. It has 60 turns at most and is slow to build: for a
   tapped hole, a die or a long rod set `style` to `cosmetic`. Then the solid stays
   smooth, and part_get and the reply of an export say size, pitch and length. Tell
   the person that such a thread is still to be cut.

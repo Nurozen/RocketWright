@@ -251,15 +251,17 @@ goes.
 
 ## Not upstream's
 
-Three limits of ours that look like the kernel's and are not. v0.77.0 does all of
-this in its own program; each is ours to lift.
+Two limits of ours that look like the kernel's and are not. v0.79.0 does both in
+its own program; each is ours to lift. How long a thread may be was the third, and
+is now mostly the kernel's.
 
-- **A modelled thread has 30 turns at most because we are slow.** The kernel cuts
-  M6 over 30 mm in 1.6 s and over 40 mm in 2.2 s, in step with the length. An
-  edit that makes the first takes 16 s here, and one of 10 mm takes 4 s. Nearly
-  all of it is our mesher: `Net::nearest` (`cad/crates/rw-cad/src/facet/net.rs`)
-  goes through every point it has of a face for each point on the face's edges,
-  and a longer thread has more of both.
+- **A modelled thread has 60 turns at most** (`MAX_THREAD_TURNS`), for a rebuild
+  has 30 s. An edit that makes M6 over 30 mm takes 5 s at a load of 6, over 60 mm
+  13 s (22 s at a load of 20) and over 100 mm 35 s: about nine tenths of it the
+  kernel's, half the sweep and half the cut. The kernel's own program does 30 mm in 1.6 s and looks at
+  less of it. Ours was the mesher, which went through every point of a face for
+  each point on the face's edges; it now looks the nearest up
+  (`cad/crates/rw-cad/src/facet/near.rs`).
 - **A helix that runs into its own next turn is refused**, and need not be. The
   kernel gives the union of the turns: a wire of 2 mm on a 20 mm coil with a pitch
   of 1.9 mm, three turns, is 586.9177 mm³, which is the union by hand, and a

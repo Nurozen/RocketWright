@@ -4,6 +4,8 @@ use rw_part::document::Reference;
 pub use rw_part::worker::LostReference;
 use solidcraft_kernel::{BlendFit, named_blend_fit};
 
+use crate::label::plain;
+
 /// What kind of thing went wrong, for a program to act on. The words are for
 /// people.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -77,7 +79,7 @@ impl Fault {
 
     /// The kernel's own words.
     pub fn kernel(message: impl std::fmt::Display) -> Fault {
-        let message = message.to_string();
+        let message = plain(&message.to_string());
         // The kernel says a size only when it built the round or cut at it.
         let hint = match named_blend_fit(&message) {
             Some(BlendFit::Radius(r)) => Some(format!("it builds with a radius of {r} mm")),

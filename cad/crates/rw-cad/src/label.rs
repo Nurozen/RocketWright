@@ -118,6 +118,36 @@ pub fn tidy(x: f64) -> String {
     }
 }
 
+/// The kernel's words with no zeros at the end of a number that say nothing. What
+/// is in backticks is somebody's name and stays.
+pub fn plain(text: &str) -> String {
+    let mut quoted = false;
+    let words = text.split(' ').map(|word| {
+        let was = quoted;
+        quoted ^= word.matches('`').count() % 2 == 1;
+        let bare = word.trim_start_matches(['[', '(']);
+        let digits = bare.trim_end_matches([',', ';', ':', ']', ')', '.']);
+        let own = digits.trim_start_matches('-');
+        let number = own.contains('.') && own.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+        if was || word.contains('`') || !number || digits.parse::<f64>().is_err() {
+            return word.to_owned();
+        }
+        let short = digits.trim_end_matches('0').trim_end_matches('.');
+        let open = &word[..word.len() - bare.len()];
+        format!("{open}{short}{}", &bare[digits.len()..])
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+#[test]
+fn numbers_have_no_zeros_that_say_nothing() {
+    assert_eq!(
+        plain("at the edge at (10.000, -0.500, 0.000): 2.50 mm, not `v1.0` or 1.0.0"),
+        "at the edge at (10, -0.5, 0): 2.5 mm, not `v1.0` or 1.0.0"
+    );
+}
+
 /// The words for the face, edge or corner at `spot`.
 pub fn spot(
     state: &ModelState,

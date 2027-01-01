@@ -69,7 +69,7 @@ Some rules a row cannot say; the adapter checks them and refuses the feature:
 - A **thicken** takes curves of one sketch, or faces of one body. Its sides are
   named by the first curve as it was drawn, or by the material.
 - A **thread**'s face is within half a pitch of the thread's own size, and it has
-  30 turns at most when it is modelled. The kernel would move a face of any size to
+  60 turns at most when it is modelled. The kernel would move a face of any size to
   it. A cosmetic one has the same rules but for the turns.
 - An **emboss**'s sketch lies on its face, or touches it when it is round, and
   every outline is wholly on it.
