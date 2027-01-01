@@ -15,7 +15,7 @@ use rw_api::{
     PartEditIn, PartEditOut, PartExpect, PartFeatureChange, PartFeatureChangeKind as Kind,
     PartFeatureStatus, PartOp, PartRefusal, PartRefusalReason, PartStepRecord,
 };
-use rw_model::diag::{Diagnostic, Severity};
+use rw_model::diag::{Diagnostic, E_EXPR_UNKNOWN_REF, Severity};
 use rw_model::patch::valid_id;
 use rw_part::document::{Feature, PartDoc, path_of};
 use rw_part::looks;
@@ -377,6 +377,13 @@ impl<'a> State<'a> {
             problems.extend(looks::problems(doc, &looks::land(doc, &b.bodies, &b.named)));
         }
         for d in &mut problems {
+            if let Some(name) = missing_param(d) {
+                d.hint = Some(format!(
+                    "add it in the same call with {{\"op\": \"set_param\", \"name\": \"{name}\", \
+                     \"value\": \"20 mm\"}} and the value it is to have; a parameter of the rocket \
+                     is `rocket.params.<name>`"
+                ));
+            }
             if let Some(p) = &mut d.path {
                 *p = by_id(doc, p);
             }
@@ -542,6 +549,15 @@ fn as_json(hint: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// The parameter `d` says the part does not have, when it has none that could be
+/// meant. Its hint is for who writes the file.
+fn missing_param(d: &Diagnostic) -> Option<&str> {
+    let hint = d.hint.as_deref()?;
+    (d.code == E_EXPR_UNKNOWN_REF && hint.contains("[params"))
+        .then(|| d.message.split('`').nth(1))
+        .flatten()
 }
 
 /// Why the result is not to be written, if it is not.

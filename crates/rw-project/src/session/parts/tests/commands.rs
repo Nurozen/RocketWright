@@ -1824,3 +1824,39 @@ fn a_new_feature_never_gets_the_name_of_another_as_its_id() {
     assert!(of(&later).is_none());
     assert!(of("C").is_some_and(|f| f.status == Status::Ok));
 }
+
+/// A part is changed through ops alone, so what mends an edit is told as one, and
+/// the example in the help is an edit that goes through.
+#[test]
+fn a_parameter_that_is_missing_is_told_as_the_op_that_adds_it() {
+    let (_d, _, mut s) = project("pc-no-param", &[]);
+    let sketch = shroud()[2].clone();
+    done(
+        &mut s,
+        "shroud",
+        json!([{ "op": "create_part", "name": "Shroud" }, sketch]),
+    );
+    let topic = PartHelpIn {
+        topic: Some("add_feature".into()),
+        ..PartHelpIn::default()
+    };
+    let mut ops = part_help(&topic).unwrap().example.unwrap();
+    ops["feature"]["profiles"]["sketch"] = json!("Outline");
+    let whole = edit(&mut s, "shroud", json!([ops.clone()]));
+    assert!(whole.applied, "{}", whole.summary);
+
+    ops["name"] = json!("Second");
+    ops["feature"]["distance"] = json!("= params.depth");
+    let out = edit(&mut s, "shroud", json!([ops]));
+    let refused = out.refused.unwrap();
+    let hint = refused.hint.unwrap();
+    let op = r#"{"op": "set_param", "name": "depth""#;
+    assert!(hint.contains(op) && !hint.contains("[params]"), "{hint}");
+    assert!(
+        out.problems
+            .iter()
+            .all(|d| d.hint.as_deref().is_none_or(|h| !h.contains("[params]"))),
+        "{:?}",
+        out.problems
+    );
+}

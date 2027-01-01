@@ -1019,7 +1019,7 @@ fn op_example(name: &str) -> Value {
             "feature": {
                 "kind": "extrude",
                 "profiles": { "sketch": "Sketch", "pick": "material" },
-                "distance": "= params.height"
+                "distance": "20 mm"
             }
         }),
         "change_feature" => json!({ "feature": "Shell", "set": { "distance": "24 mm" } }),
