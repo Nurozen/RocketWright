@@ -385,30 +385,36 @@ pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
     eval_with_parts(sources, &PartLock::default(), opts)
 }
 
+/// The model value of a project with the variant and the `--set` values of
+/// `opts`, and the rocket in it; without them when they make no rocket.
+pub(crate) fn overridden(
+    base: serde_json::Value,
+    opts: &EvalOptions,
+    diags: &mut Vec<Diagnostic>,
+) -> (serde_json::Value, RocketDoc) {
+    let mut value = base.clone();
+    apply_overrides(&mut value, opts.variant.as_deref(), &opts.set, diags);
+    match serde_json::from_value(value.clone()) {
+        Ok(r) => return (value, r),
+        Err(e) if value != base => diags.push(
+            Diagnostic::new(
+                diag::E_SET,
+                None,
+                format!("the overrides make the model invalid: {e}"),
+            )
+            .with_hint("check the values given with --set or in the variant"),
+        ),
+        Err(_) => {}
+    }
+    let rocket = serde_json::from_value(base.clone()).unwrap_or_default();
+    (base, rocket)
+}
+
 /// [`eval`] with what is known of the project's custom parts: the rows of its
 /// part lock, which hold what an evaluator cannot build.
 pub fn eval_with_parts(sources: &SourceSet, lock: &PartLock, opts: &EvalOptions) -> EvaluatedModel {
     let (mv, origins, mut diags) = merge(sources);
-    let base_value = mv.0;
-    let mut value = base_value.clone();
-    apply_overrides(&mut value, opts.variant.as_deref(), &opts.set, &mut diags);
-    let rocket: RocketDoc = match serde_json::from_value(value.clone()) {
-        Ok(r) => r,
-        Err(e) => {
-            if value != base_value {
-                diags.push(
-                    Diagnostic::new(
-                        diag::E_SET,
-                        None,
-                        format!("the overrides make the model invalid: {e}"),
-                    )
-                    .with_hint("check the values given with --set or in the variant"),
-                );
-                value = base_value.clone();
-            }
-            serde_json::from_value(value.clone()).unwrap_or_default()
-        }
-    };
+    let (value, rocket) = overridden(mv.0, opts, &mut diags);
     let manifest: Option<ProjectManifest> = value
         .get("project")
         .and_then(|p| serde_json::from_value(p.clone()).ok());

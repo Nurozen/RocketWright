@@ -673,10 +673,27 @@ impl Session {
     }
 
     fn check(&self, model: &EvaluatedModel, known: &BTreeMap<String, String>) -> CheckReport {
+        let solids = self.solids(model, known, &AskedOpenings::default());
+        self.check_with(model, known, solids)
+    }
+
+    /// [`Session::check`] of a rocket that is not the one in the files.
+    fn check_what_if(&self, what: &parts::WhatIf) -> CheckReport {
+        let solids = self.solids_of(what, &AskedOpenings::default());
+        let mut report = self.check_with(&what.model, &self.known, solids);
+        self.say_what_was_not_built(what, &mut report);
+        report
+    }
+
+    fn check_with(
+        &self,
+        model: &EvaluatedModel,
+        known: &BTreeMap<String, String>,
+        solids: Option<parts::Looked>,
+    ) -> CheckReport {
         let resolve = self.motor_resolver(model);
         let mut extra = self.external_diags();
         extra.append(&mut self.wrong_cad_settings(known));
-        let solids = self.solids(model, known, &AskedOpenings::default());
         let solids = solids.map(|mut l| {
             extra.append(&mut l.diagnostics);
             l.report
@@ -937,16 +954,15 @@ impl Session {
 
     fn design_check(&mut self, i: &DesignCheckIn) -> Result<CheckReport, ApiError> {
         let openings = self.asked_openings(i.part.as_deref(), &i.openings)?;
-        let (opts, asked) = (check_options(i), !i.openings.is_empty());
-        let model = if opts == EvalOptions::default() {
-            self.model.clone()
-        } else {
-            self.evaluate(&self.store, &opts)
+        let asked = !i.openings.is_empty();
+        let what = self.what_if(&check_options(i))?;
+        let look = |s: &Session| match &what {
+            Some(w) => s.solids_of(w, &openings),
+            None => s.solids(&s.model, &s.known, &openings),
         };
-        let known = self.known.clone();
-        self.wait_for_solids(&model, &known, &openings)?;
-        let mut report = self.design_check_sim(i)?;
-        if asked && let Some(looked) = self.solids(&model, &known, &openings) {
+        self.wait_for_solids(look)?;
+        let mut report = self.design_check_sim(i, what.as_ref())?;
+        if asked && let Some(looked) = look(self) {
             if let ([first, ..], Some(part)) = (&looked.unknown[..], &i.part) {
                 return Err(with_hint(
                     err(
@@ -960,7 +976,7 @@ impl Session {
             report.solids = Some(looked.report);
         }
         match &i.part {
-            Some(part) => self.check_of_part(report, part),
+            Some(part) => self.check_of_part(report, part, &i.set),
             None => Ok(report),
         }
     }
@@ -1420,7 +1436,7 @@ impl Session {
         let solids = solids && dry_run;
         let waits = solids || Self::waits_for_solids(ctx.origin, tool);
         if rules == parts::PartRules::Edit && waits {
-            self.wait_for_solids(&model, &next_known, &AskedOpenings::default())?;
+            self.wait_for_solids(|s| s.solids(&model, &next_known, &AskedOpenings::default()))?;
         }
         if dry_run || (writes.is_empty() && !same) {
             let report = self.check(&model, &next_known);

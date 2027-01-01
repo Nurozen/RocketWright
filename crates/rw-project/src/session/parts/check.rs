@@ -1,23 +1,26 @@
 //! The design check asked about one custom part: a part in work is checked
 //! again and again, and most of a rocket's report says nothing of it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rw_api::{ApiError, PartBuildState, PartFeatureStatus, PartGetIn};
 use rw_check::{CheckReport, CheckStatus, CheckedPart};
 use rw_model::Severity;
-use rw_model::diag::Diagnostic;
+use rw_model::diag::{Diagnostic, E_SET, E_VARIANT};
+use rw_model::params::set_pointer;
 use rw_part::document::path_of;
 
 use super::Session;
 
 impl Session {
     /// `report` with only what involves the part `id`: what is wrong with its
-    /// document, and every check of the components that place it.
+    /// document, every check of the components that place it, and what is wrong
+    /// with the values `set` the caller gave: without them it is another rocket.
     pub(in crate::session) fn check_of_part(
         &self,
         mut report: CheckReport,
         id: &str,
+        set: &BTreeMap<String, String>,
     ) -> Result<CheckReport, ApiError> {
         let asked = PartGetIn {
             part: id.to_owned(),
@@ -44,11 +47,17 @@ impl Session {
         let placed: BTreeSet<&str> = placed_by.iter().map(String::as_str).collect();
         let is = |c: &str| placed.contains(c);
         let file = path_of(id);
+        let given: Vec<String> = set.keys().map(|p| set_pointer(p)).collect();
+        let of_the_call = |d: &Diagnostic| {
+            matches!(&*d.code, E_SET | E_VARIANT)
+                || (d.path.as_ref()).is_some_and(|p| given.iter().any(|g| p.starts_with(&**g)))
+        };
         let ours = |d: &Diagnostic| {
             let component = (d.path.as_deref())
                 .and_then(|p| p.strip_prefix("/c/"))
                 .and_then(|p| p.split('/').next());
-            d.file.as_deref() == Some(&*file)
+            of_the_call(d)
+                || d.file.as_deref() == Some(&*file)
                 || component.is_some_and(is)
                 // What two components do to one another is told at one of them.
                 || placed.iter().any(|c| d.message.contains(&format!("`{c}`")))

@@ -25,8 +25,8 @@ use rw_model::diag::Diagnostic;
 use rw_model::parts::{PartUse, Rocket};
 use rw_model::source::parse_source_with_warnings;
 use rw_model::{
-    CadSettings, EvalComponent, EvalShape, EvaluatedModel, MountStatus, PartStatus, PlacedPart,
-    SourceDoc, SourceSet,
+    CadSettings, EvalComponent, EvalOptions, EvalShape, EvaluatedModel, MountStatus, PartStatus,
+    PlacedPart, SourceDoc, SourceSet,
 };
 use rw_part::document::{FeatureKind, FieldValue, PartDoc, RefKind};
 use rw_part::looks::faces_of;
@@ -39,7 +39,7 @@ use rw_units::{Qty, UnitDim};
 
 use super::settle::{Kernel, asked, request};
 use super::shapes::{self, Taken};
-use super::{BuildTicket, Missing, Session, Task, err, room, with_hint};
+use super::{BuildTicket, Missing, Session, Task, WhatIf, err, room, with_hint};
 use crate::cad::{CadError, CadRole};
 use crate::export_parts::six;
 use crate::layout::MANIFEST;
@@ -831,7 +831,6 @@ impl Session {
         known: &BTreeMap<String, String>,
         openings: &AskedOpenings,
     ) -> Option<Looked> {
-        super::placed(model).next()?;
         let read;
         let store = if *known == *self.known {
             &self.store
@@ -839,8 +838,29 @@ impl Session {
             read = TomlStore::load(known.clone()).ok()?;
             &read
         };
+        self.solids_in(store, &EvalOptions::default(), model, openings)
+    }
+
+    /// [`Session::solids`] of a rocket that is not the one in the files.
+    pub(in crate::session) fn solids_of(
+        &self,
+        what: &WhatIf,
+        openings: &AskedOpenings,
+    ) -> Option<Looked> {
+        self.solids_in(&what.store, &what.options, &what.model, openings)
+    }
+
+    fn solids_in(
+        &self,
+        store: &TomlStore,
+        options: &EvalOptions,
+        model: &EvaluatedModel,
+        openings: &AskedOpenings,
+    ) -> Option<Looked> {
+        super::placed(model).next()?;
         let s = settings(store.sources());
-        let rocket = Rocket::new(self.library.eval_sources(store.sources()), model);
+        let sources = self.library.eval_sources(store.sources());
+        let rocket = Rocket::with_options(sources, options.clone(), model);
         let mut looked = look(store, &rocket, model, &self.at_hand(), &s.limits, openings);
         (self.parts.cache).keep_for_report(std::mem::take(&mut looked.asked));
         Some(looked)
@@ -903,8 +923,10 @@ impl Session {
         if let Some(i) = i
             && let Ok(openings) = self.asked_openings(i.part.as_deref(), &i.openings)
         {
-            let model = self.evaluate(&self.store, &check_options(i));
-            let _ = self.solids(&model, &self.known, &openings);
+            let _ = match self.what_if(&check_options(i)) {
+                Ok(Some(w)) => self.solids_of(&w, &openings),
+                _ => self.solids(&self.model, &self.known, &openings),
+            };
             self.parts.cache.forget_looked_at(limits);
         }
         if again {
@@ -924,13 +946,11 @@ impl Session {
     }
 
     /// Fails and leaves a ticket when a command that may wait does without an
-    /// answer about solids: about `model`, and about the project as it is, which
-    /// the result is compared with.
+    /// answer about solids: about the rocket `look` looks at, and about the
+    /// project as it is, which the result is compared with.
     pub(in crate::session) fn wait_for_solids(
         &mut self,
-        model: &EvaluatedModel,
-        known: &BTreeMap<String, String>,
-        openings: &AskedOpenings,
+        look: impl FnOnce(&Session) -> Option<Looked>,
     ) -> Result<(), ApiError> {
         let role = match self.parts.missing {
             Missing::Ask { role, .. } if !self.unfinished => role,
@@ -947,8 +967,7 @@ impl Session {
             let all = before.into_iter().flat_map(|l| l.missing);
             missing.extend(all.map(|q| (q.name().to_owned(), q)));
         }
-        let after = self.solids(model, known, openings);
-        let all = after.into_iter().flat_map(|l| l.missing);
+        let all = look(self).into_iter().flat_map(|l| l.missing);
         missing.extend(all.map(|q| (q.name().to_owned(), q)));
         if missing.is_empty() {
             self.look_and_tell();

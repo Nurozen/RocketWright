@@ -453,6 +453,14 @@ The findings are ordinary diagnostics, and the numbers behind them are
   how a part fits before it is placed. That is not for each move of a drag: a new
   place of a part in the lit rocket took 4 to 7 s, and 14 to 20 s for one that
   carries four others (real worker, session in a debug build, loaded machine).
+- **A check of a rocket that is not in the files** (`set`, a variant or a
+  configuration; `what_if.rs`) has the parts it changes built first, as a dry run
+  of the edit would, and the report, the questions about solids and the quick
+  flight all use those rows. They stay in the cache and never reach the lock. A
+  part the kernel gives up on does not stop the check: it is `RW-W151`, with the
+  reason as its hint, since nothing will build it later. `Rocket::with_options`
+  carries the overrides, so a part's values and its key are of one rocket. With
+  `part`, what is wrong with the override itself is always in the report.
 - **A delta compares like with like.** While either of two reports still waits,
   `comparable` leaves the findings about solids out of the difference, so an
   edit does not seem to have solved what was only not looked at yet.

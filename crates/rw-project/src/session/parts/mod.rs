@@ -54,6 +54,7 @@ mod step_picture;
 #[cfg(test)]
 mod tests;
 mod upgrade;
+mod what_if;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -83,9 +84,10 @@ pub use preview::part_preview_shared;
 pub use rocket::{RocketLook, RocketPicture, rocket_look_shared};
 use settle::{Fault, Kernel, Wanted, no_such_face, settle};
 pub use sketch::part_sketch_shared;
-pub(super) use solids::{AskedOpenings, comparable, wrong_settings};
+pub(super) use solids::{AskedOpenings, Looked, comparable, wrong_settings};
 pub(super) use step::steps;
 pub use upgrade::Rebuilt;
+pub(super) use what_if::WhatIf;
 
 /// How often a command is worked out again because the project changed while
 /// its parts were built.
