@@ -2,7 +2,12 @@
 //! M1.54c) so `project_create` needs no files beside the binary.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
+#[path = "../../cad/identity.rs"]
+mod identity;
+
 use std::path::{Path, PathBuf};
+
+use identity::Identity;
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -52,32 +57,27 @@ fn step_link_args() {
     }
 }
 
-/// The CAD kernel pin (`third_party/solidcraft/PIN`) as `<tag>@<commit>`, for
-/// the handshake with the worker: a worker built from other source is refused.
-fn cad_pin(manifest: &Path) {
-    let pin = manifest.join("../../third_party/solidcraft/PIN");
-    println!("cargo:rerun-if-changed={}", pin.display());
-    let text = std::fs::read_to_string(&pin).unwrap_or_default();
-    let value = |key: &str| {
-        text.lines()
-            .find_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
+/// What a CAD worker must be built from (`cad/identity.rs`), for the handshake
+/// with it and for the name a built part is kept under.
+fn cad_pin(root: &Path) {
+    // Built away from the repository there is no kernel to name.
+    let by = if root.join("third_party/solidcraft/PIN").exists() {
+        Some(Identity::read(root).unwrap_or_else(|e| panic!("{e}")))
+    } else {
+        None
     };
-    let id = match (value("tag"), value("commit")) {
-        (Some(tag), Some(commit)) => format!("{tag}@{commit}"),
-        _ => "unpinned".to_string(),
-    };
-    println!("cargo:rustc-env=RW_CAD_PIN={id}");
+    for path in by.iter().flat_map(|by| &by.from) {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    let name = by.map_or_else(|| "unpinned".to_owned(), |by| by.name());
+    println!("cargo:rustc-env=RW_CAD_PIN={name}");
 }
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     step_link_args();
-    cad_pin(Path::new(
-        &std::env::var("CARGO_MANIFEST_DIR").expect("manifest dir"),
-    ));
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
+    cad_pin(&manifest.join("../.."));
     let dir = manifest.join("../../templates");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut src = String::from(

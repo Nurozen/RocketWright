@@ -351,7 +351,9 @@ that is being made (`making`), so that none is built twice.
   solid under the name its own export would give it. The bodies the worker says
   it wrote are compared with the evaluated project (names, boxes, and the volume
   of custom parts) before anything is written.
-- **Another kernel.** A row built with another pin stays current. When nothing
+- **Another kernel**, or another release of ours around the same one: the pin has
+  our patches and our own revision in it ([part-documents.md](part-documents.md)).
+  A row built with another pin stays current. When nothing
   is pending the filler builds such a part again and compares (`upgrade.rs`,
   `differences`): body count, volume, centre, box, names, and the mate frames, by
   which a mounted part sits. Within the tolerance nothing is said but `agrees`.

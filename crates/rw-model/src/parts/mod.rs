@@ -61,7 +61,9 @@ pub fn body_used(entry: &str) -> Option<(&str, &str)> {
 /// Significant digits of a number in a key.
 pub const KEY_DIGITS: usize = 12;
 
-/// Names what one kernel makes of one set of inputs: the row key and the pin.
+/// Names what one kernel makes of one set of inputs: the row key and the pin. The
+/// pin has in it all that the inputs do not say, our patches to the kernel and our
+/// own code around it included (`cad/identity.rs`).
 #[must_use]
 pub fn build_key(row_key: &str, pin: &str) -> String {
     digest("rw-part-build", [row_key, pin])

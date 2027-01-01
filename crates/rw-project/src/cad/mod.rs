@@ -31,8 +31,10 @@ pub const WORKER_ENV: &str = "RW_CAD_WORKER";
 /// The worker's file name, next to the running executable.
 pub const WORKER_NAME: &str = "rw-cad-worker";
 
-/// The kernel source this build expects its worker to be made from:
-/// `<tag>@<commit>` from `third_party/solidcraft/PIN`, read by the build script.
+/// What this build expects its worker to be made from, and keeps a built part
+/// under: `<tag>@<commit>` of the kernel, then `+<patches>.<revision>` for our
+/// patches to it and our own code around it (`cad/identity.rs`, read by the build
+/// script).
 pub const KERNEL_PIN: &str = env!("RW_CAD_PIN");
 
 /// What a worker process is for. Each role has one process, so an agent's long

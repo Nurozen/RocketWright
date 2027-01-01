@@ -95,7 +95,7 @@ project's socket has to go to another place, the gate does not find it, and
 
 | Line | Passes when | When it fails |
 | --- | --- | --- |
-| `programs` | the CLI and the worker were built for the commit in `PIN` | Build them again. Nothing below means anything until this passes. |
+| `programs` | the CLI and the worker were built from the `PIN`, the patches and the `cad/RESULT_REVISION` of this checkout (`cargo xtask cad-identity`) | Build them again. Nothing below means anything until this passes. It also lists the commits to our own code since the revision was raised: see below. |
 | `rust` | both `rust-toolchain.toml` files are at least the kernel's `rust-version`, and `cad/`'s is the one upstream builds with (known once the range is fetched) | Set the version the message names. |
 | `licence` | `cargo xtask audit` finds nothing on licences, kernel names outside `cad/`, banned packages or `NOTICE.md`, and no file that upstream lists under `LICENSE-BRAND` is in `src/` | A new package: read its licence. A brand file: a `drop=` line in `PIN`, and a patch if something names it. |
 | `size` | the worker is at most 10 % bigger | Look at what the closure gained (`cad/Cargo.lock`). |
@@ -125,6 +125,14 @@ then in `commits.txt`, and confirm it in the diff. Then one of:
 
 Never change a gold file, a test, a tolerance or an old evidence file to get
 through. A gold number that looks wrong is a stop as well: say so and leave it.
+
+When the cause is ours, in `cad/crates/`, and the new number is the right one, raise
+`result_revision` in `cad/RESULT_REVISION` in the same commit, with a line that says
+what changed. A moved pin and a changed patch are seen by themselves; our own code is
+not, and a project would go on with what an older build made of its parts. The five
+fixture parts do not show every change, so the line `programs` lists the commits to
+our code since the last raise. Go through them: a name, a refusal or a mesh that comes
+out as another is a change as well.
 
 Names decide what a user's fillet or mount holds on to after an edit. A lost or
 renamed one is as bad as a wrong volume, although the part looks the same.

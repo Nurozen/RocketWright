@@ -618,6 +618,13 @@ function run(rw: string, args: readonly string[]): string {
 
 export type Worker = "none" | "stand-in" | "kernel";
 
+/**
+ * The kernel's source in the name of what built a part. What follows a `+` there
+ * is ours: our patches to the kernel and our own code (cad/identity.rs). The
+ * evidence is of a kernel, and is held against whatever of ours is around it now.
+ */
+export const sourceOf = (pin: string): string => pin.split("+")[0]!;
+
 /** What builds parts here, by a ten millimetre cube through the product. The stand-in worker of the tests answers, with numbers it makes up. */
 export function workerHere(rw: string, project: string): Worker {
   const ops = [

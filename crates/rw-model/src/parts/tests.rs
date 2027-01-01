@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rw_units::DimKind;
 
@@ -381,6 +381,10 @@ fn the_build_key_adds_the_pin() {
     assert_eq!(k.len(), 64);
     assert_ne!(k, build_key("row", "v2@abc"));
     assert_ne!(k, build_key("ro", "wv1@abc"));
+    // The same kernel with other patches, or with other code of ours around it.
+    let ours = ["v1@abc", "v1@abc+0a.1", "v1@abc+0b.1", "v1@abc+0a.2"];
+    let keys = ours.map(|pin| build_key("row", pin));
+    assert_eq!(keys.iter().collect::<BTreeSet<_>>().len(), ours.len());
 }
 
 #[test]

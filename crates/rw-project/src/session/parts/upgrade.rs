@@ -165,15 +165,16 @@ fn some<'n>(names: impl Iterator<Item = &'n String>) -> Option<String> {
     }
 }
 
-/// `v0.77.0@9f5429a5`: enough of a pin to tell two apart.
+/// `v0.77.0@9f5429a5+0f3a91c2d4e5.1`: enough of a pin to tell two apart. What is
+/// ours of it stays whole: it alone may be the difference. A row from before it
+/// was in the pin has none.
 fn short(pin: &str) -> String {
-    match pin.split_once('@') {
-        Some((version, commit)) => {
-            let commit: String = commit.chars().take(8).collect();
-            format!("{version}@{commit}")
-        }
-        None => pin.to_owned(),
-    }
+    let Some((version, commit)) = pin.split_once('@') else {
+        return pin.to_owned();
+    };
+    let (commit, ours) = commit.split_at(commit.find('+').unwrap_or(commit.len()));
+    let commit: String = commit.chars().take(8).collect();
+    format!("{version}@{commit}{ours}")
 }
 
 /// The rows of one part as this kernel finds them, each with the component that
@@ -357,6 +358,14 @@ mod tests {
             "v2",
         );
         assert_eq!(waits.unwrap().result, PartUpgradeResult::Waiting);
+    }
+
+    #[test]
+    fn a_short_pin_still_tells_two_apart() {
+        assert_eq!(short("v1@0123456789"), "v1@01234567");
+        assert_eq!(short("v1@0123456789+0f3a.2"), "v1@01234567+0f3a.2");
+        assert_eq!(short("v1@012"), "v1@012");
+        assert_eq!(short("unpinned"), "unpinned");
     }
 
     #[test]

@@ -49,13 +49,17 @@ pub struct KernelVersions {
     pub pin_tag: &'static str,
     /// The commit in `third_party/solidcraft/PIN`.
     pub pin_commit: &'static str,
+    /// What builds a part, all of it: the two before, our patches to them and the
+    /// revision of this crate (`cad/identity.rs`).
+    pub identity: &'static str,
 }
 
 impl KernelVersions {
-    /// `<tag>@<commit>`, the form both sides of the worker's pipe compare.
+    /// `<tag>@<commit>+<patches>.<revision>`, which both sides of the worker's
+    /// pipe compare and a built part is kept under.
     #[must_use]
     pub fn pin(&self) -> String {
-        format!("{}@{}", self.pin_tag, self.pin_commit)
+        self.identity.to_owned()
     }
 }
 
@@ -67,6 +71,7 @@ pub fn kernel_versions() -> KernelVersions {
         solidcore: env!("RW_CAD_SOLIDCORE"),
         pin_tag: env!("RW_CAD_PIN_TAG"),
         pin_commit: env!("RW_CAD_PIN_COMMIT"),
+        identity: env!("RW_CAD_IDENTITY"),
     }
 }
 

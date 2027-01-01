@@ -194,3 +194,67 @@ fn the_same_numbers_with_one_other_name_are_reported() {
     assert_eq!(of(&s, "shroud").upgrade.unwrap().changes.len(), 1);
     assert_eq!(disk(&d), was);
 }
+
+/// A release of ours that changes only its patches to the kernel, or its own code
+/// around it, goes the way of another kernel: its parts are not those of the one
+/// before. And so does one whose rows are from before any of that was in the pin.
+#[test]
+fn a_build_that_differs_only_in_what_is_ours_is_compared() {
+    let names = [
+        "v1.0.0@0123456789",
+        "v1.0.0@0123456789+aaaaaaaaaaaa.1",
+        "v1.0.0@0123456789+bbbbbbbbbbbb.1",
+        "v1.0.0@0123456789+bbbbbbbbbbbb.2",
+    ];
+    let (d, _, s) = project("pu-ours", &[("a", plain("10 mm"))]);
+    // As a release from before it wrote them.
+    let lock = disk(&d)[PART_LOCK].replace("\"pin-1\"", &format!("\"{}\"", names[0]));
+    write(&d, PART_LOCK, &lock);
+    assert!(disk(&d)[PART_LOCK].contains(&format!("pin = \"{}\"", names[0])));
+    drop(s);
+    let (mut was, mut scale) = (disk(&d), 1.0);
+    for pair in names.windows(2) {
+        // The same numbers: kept as they are, name and all.
+        let same = Fake::of(pair[1], scale);
+        let mut s = open_with(&d, &same);
+        assert_eq!(of(&s, "a").state, State::Current, "not refused");
+        let up = of(&s, "a").upgrade.unwrap();
+        assert_eq!(
+            (up.built_with.as_str(), up.now.as_str()),
+            (pair[0], pair[1])
+        );
+        assert_eq!(up.result, Result_::Waiting, "not trusted");
+        s.fill_parts().unwrap();
+        s.fill_parts().unwrap();
+        assert_eq!(same.asked(), ["a"], "built once: the key is another");
+        assert_eq!(of(&s, "a").upgrade.unwrap().result, Result_::Agrees);
+        assert_eq!(disk(&d), was, "nothing is written over");
+        drop(s);
+        // The next session asks for nothing more.
+        let mut s = open_with(&d, &same);
+        s.fill_parts().unwrap();
+        assert!(same.asked().is_empty());
+        drop(s);
+        std::fs::remove_dir_all(d.path().join(".rw/parts")).unwrap();
+
+        // Other numbers: told, and taken when somebody says so.
+        scale += 0.01;
+        let mut s = open_with(&d, &Fake::of(pair[1], scale));
+        s.fill_parts().unwrap();
+        let a = of(&s, "a");
+        assert_eq!(a.state, State::Differs);
+        let said = a.state_message.unwrap();
+        for pin in pair {
+            let short = pin.replace("0123456789", "01234567");
+            assert!(
+                said.contains(&format!("{short}.")) || said.contains(&format!("{short} ")),
+                "{said}"
+            );
+        }
+        assert_eq!(disk(&d), was);
+        done(&mut s, "a", json!([{ "op": "accept_rebuilt" }]));
+        assert_eq!(of(&s, "a").upgrade, None);
+        was = disk(&d);
+        assert!(was[PART_LOCK].contains(&format!("pin = \"{}\"", pair[1])));
+    }
+}

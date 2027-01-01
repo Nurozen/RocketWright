@@ -126,11 +126,24 @@ Three identities, one job each:
 
 | | Made from | Says |
 |---|---|---|
-| build key (`build_key`) | the row key and the kernel's pin | which cached result this is |
+| build key (`build_key`) | the row key and the pin of what built it | which cached result this is |
 | project revision (`project_revision`) | every source text, every library file a part uses | whether a planned change is out of date |
 | part revision (`part_revision`) | the document, its records, its current row | whether this one part has changed |
 
-The row does not depend on the pin, so an updated kernel leaves a project's
+The pin is `<tag>@<commit>+<patches>.<revision>`, as
+`v0.79.0@5aa5a232...+579d1e6c2bee.1`: the kernel's source, 12 hex digits of a hash
+of our patches to it (`third_party/solidcraft/patches/`), and the number in
+`cad/RESULT_REVISION`, which says what our own code makes of a part. `cad/identity.rs`
+reads the three, for the worker and for the CLI, so the two also refuse each other
+when one of the three differs. `cargo xtask cad-identity` prints it. **Raise
+`cad/RESULT_REVISION` in every commit to `cad/crates/` after which some part, its
+names, its features or its mesh comes out as anything else**; without that, a
+project goes on with what an older build made of its parts. Nothing can check
+that no part changed, so `make cad-sync-gate` lists the commits since the last time.
+A row from before the last two were in the pin has `<tag>@<commit>` alone. It is
+taken for another kernel's, like any other pin that is not this one.
+
+The row key does not depend on the pin, so an updated kernel leaves a project's
 numbers alone until somebody accepts new ones. Each row another pin made is built
 again and compared ([project-session.md](project-session.md)); what differs is told
 and nothing is written.

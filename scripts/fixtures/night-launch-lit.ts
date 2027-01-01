@@ -41,6 +41,7 @@ import {
   report,
   ROCKET_DIR,
   shapeProblems,
+  sourceOf,
   structureProblems,
   workerHere,
   type Expected,
@@ -230,6 +231,14 @@ function toml(file: string): Tables {
   return parse(readFileSync(file, "utf8"));
 }
 
+/**
+ * A part lock, its rows by the kernel's source alone. The committed ones are from
+ * before a pin had our own part in it (after a `+`, cad/identity.rs), and that part
+ * moves with every patch: it is the numbers that have to be made again.
+ */
+const rowsOf = (file: string): Tables =>
+  JSON.parse(JSON.stringify(toml(file)), (key, v: unknown) => (key === "pin" && typeof v === "string" ? sourceOf(v) : v)) as Tables;
+
 /** `v` with its keys in order. */
 const canonical = (v: unknown): string => JSON.stringify(v, (_, o: unknown) => (typeof o === "object" && o !== null && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1))) : o));
 
@@ -395,7 +404,7 @@ export function check(rw: string | undefined, judge = false): { problems: string
       if (kernel) {
         const [had, has] = [filesOf(project), filesOf(again)];
         bad([...new Set([...had, ...has])].filter((p) => p !== LOCK && (!had.includes(p) || !has.includes(p) || readFileSync(join(project, p), "utf8") !== readFileSync(join(again, p), "utf8"))).map((p) => `${p} is not what the script writes`));
-        bad(differences(toml(join(project, LOCK)), toml(join(again, LOCK))).map((d) => `the lock: ${d}`));
+        bad(differences(rowsOf(join(project, LOCK)), rowsOf(join(again, LOCK))).map((d) => `the lock: ${d}`));
         // After the comparisons: this writes its exports into the project.
         bad(assembled(rw, project, judge));
       }

@@ -12,7 +12,14 @@ fn the_pin_names_the_version_that_was_built() {
     assert_eq!(v.pin_tag.strip_prefix('v'), Some(v.solidcraft));
     assert_eq!(v.pin_commit.len(), 40);
     assert!(!v.solidcore.is_empty());
-    assert_eq!(v.pin(), format!("{}@{}", v.pin_tag, v.pin_commit));
+    // `v0.79.0@5aa5a232...+0f3a91c2d4e5.1`: our patches and our own code are in
+    // it too. What moves each of them is tested in `cargo xtask`, which reads the
+    // same file.
+    let pin = v.pin();
+    let ours = pin.strip_prefix(&format!("{}@{}+", v.pin_tag, v.pin_commit));
+    let (patches, revision) = ours.unwrap().split_once('.').unwrap();
+    assert!(patches.len() == 12 && patches.chars().all(|c| c.is_ascii_hexdigit()));
+    assert!(revision.parse::<u32>().unwrap() > 0);
 }
 
 fn face(h: &History, kernel: &str) -> Option<String> {

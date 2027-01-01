@@ -1296,7 +1296,7 @@ fn parts_of_an_older_kernel_are_compared_and_kept() {
         let up = p.upgrade.unwrap();
         assert_eq!(
             (up.built_with.as_str(), up.now.as_str()),
-            (old, pin.as_str())
+            (old, crate::cad::KERNEL_PIN)
         );
         println!("{}: {:?} {:?}", p.id, up.result, up.changes);
         let want = match p.id.as_str() {

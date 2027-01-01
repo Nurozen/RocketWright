@@ -42,7 +42,7 @@ const json = (change: (o: Numbers) => void) => (text: string): string => {
 };
 
 const FAULTS: Record<LineId, Fault> = {
-  programs: { what: "a PIN with another commit", file: "third_party/solidcraft/PIN", plant: (t) => t.replace(/^commit=.{8}/m, "commit=00000000"), expect: /and PIN has v[\d.]+@00000000/ },
+  programs: { what: "a PIN with another commit", file: "third_party/solidcraft/PIN", plant: (t) => t.replace(/^commit=.{8}/m, "commit=00000000"), expect: /and this checkout is v[\d.]+@00000000/ },
   rust: { what: "an older Rust", file: "cad/rust-toolchain.toml", plant: (t) => t.replace(/channel = "[^"]+"/, 'channel = "1.80.0"'), expect: /^cad\/rust-toolchain\.toml has 1\.80\.0/ },
   licence: { what: "upstream's mark among the sources", file: "third_party/solidcraft/src/crates/viewport/src/app_icon.rs", plant: () => "// the mark\n", expect: /app_icon\.rs is under upstream's LICENSE-BRAND/ },
   size: { what: "a worker a fifth smaller before", file: PIN_FILE, plant: json((e) => (e.worker.bytes = Math.round(e.worker.bytes / 1.2))), expect: /^the worker is 20\.0 % bigger/ },

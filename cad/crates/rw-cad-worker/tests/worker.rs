@@ -3,6 +3,9 @@
 //! `crates/rw-project/tests/cad_worker.rs`.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
+#[path = "../../../identity.rs"]
+mod identity;
+
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -91,20 +94,13 @@ impl Drop for Worker {
     }
 }
 
-/// `<tag>@<commit>` from the PIN file, as `rw-project`'s build script reads it.
+/// What `rw-project`'s build script makes of the same files: the worker has to
+/// say the same of itself, or no session takes it.
 fn pin() -> String {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../third_party/solidcraft/PIN"
-    );
-    let text = std::fs::read_to_string(path).unwrap();
-    let value = |key: &str| {
-        text.lines()
-            .find_map(|l| l.strip_prefix(key))
-            .unwrap()
-            .trim()
-    };
-    format!("{}@{}", value("tag="), value("commit="))
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
+    identity::Identity::read(std::path::Path::new(root))
+        .unwrap()
+        .name()
 }
 
 #[test]

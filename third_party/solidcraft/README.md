@@ -47,6 +47,11 @@ may not be in this repository, use a `drop=` line in `PIN` instead.
 
 Upstream's tests are not fetched, so test a patch in `cad/`.
 
+The patches are in the name a built part is kept under (`cad/identity.rs`), so with
+another one every part is built again and compared once where it is opened. For a
+change to our own code in `cad/` nothing does that by itself: see
+`cad/RESULT_REVISION`.
+
 ## Moving the pin
 
 First record what the old pin makes and fetch the reasons for what changed:

@@ -82,6 +82,36 @@ The `cad` job runs `scripts/cad/bench.py --only size,memory,bytes` on both
 systems and puts the answers in its summary, which is where the Linux numbers on
 this page are from.
 
+## Whose parts they are
+
+What builds a part has one name, `<tag>@<commit>+<patches>.<revision>`
+([part-documents.md](part-documents.md), `cad/identity.rs`): the kernel's source, our
+patches to it, and the number in `cad/RESULT_REVISION` for our own code. The CLI and
+the worker must have the same one, a built part is kept under it, and a new row of a
+part lock says it. Each of the three that changes makes every part come out of a new
+build, once.
+
+The rows under `fixtures/` were written before our own two were in the name, and say
+`v0.79.0@5aa5a232...` alone. They are left so. What a fixture then does:
+
+- **Opened with the worker**, each of its rows is taken for another kernel's: built
+  again, compared, and found to agree. `part.list` says `waiting` and then `agrees`,
+  the part is `current` all along, and nothing is written: the lock keeps its bytes.
+  It cost 0.9 s for the four parts of `night-launch-lit` and 0.4 s for the sled of
+  `night-launch-with-sled`, on the M4. The builds are kept in `.rw/parts`, so the
+  next session compares without the kernel. The builds are not extra work either: a
+  clone has no meshes, and they give it those.
+- **Opened without a worker**, the numbers of the rows are used as before, and the
+  parts are `waiting`.
+- **Opened with the stand-in of the tests**, whose numbers are made up, every one of
+  these parts `differs`. Before, the stand-in was believed to be the kernel that had
+  built them. A test that wants them `current` needs the real worker, or none.
+
+`make cad-sync-gate` and the fixture's own check compare rows by the kernel's source,
+without what is ours. Written anew by `scripts/fixtures/night-launch-lit.ts`, the rows
+get the whole name, and then the evidence file has to be made anew as well, because it
+has a copy of them.
+
 ## STEP without OpenCascade
 
 A component that is not a custom part goes into a STEP file through OpenCascade
