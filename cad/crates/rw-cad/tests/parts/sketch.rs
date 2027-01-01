@@ -261,6 +261,114 @@ fn every_dimension_sets_its_size() {
     });
 }
 
+/// A line whose ends are one point has no direction: what would be measured from
+/// it is left out, and every number that is sent is one.
+#[test]
+fn what_cannot_be_measured_is_left_out() {
+    let things = points(&[
+        ("p1", [0.0, 0.0]),
+        ("p2", [0.0, 0.0]),
+        ("p3", [3.0, 4.0]),
+        ("p4", [30.0, 5.0]),
+        ("p5", [20.0, 0.0]),
+    ]) + &line("l1", "p1", "p2")
+        + &line("l2", "p3", "p4")
+        + &line("l3", "p1", "p5")
+        + "{ id = \"e1\", type = \"ellipse\", center = \"p1\", major = \"p2\", minor_radius = 2.0 },\n";
+    let asked = [
+        ("d1", "distance", "\"p3\", \"l1\""),
+        ("d2", "distance", "\"p1\", \"l1\""),
+        ("d3", "distance", "\"l2\", \"l1\""),
+        ("d4", "angle", "\"l1\", \"l2\""),
+        ("d5", "angle", "\"l2\", \"l1\""),
+        // These can be: nothing is a length too, and the other lines are lines.
+        ("d6", "length", "\"l1\""),
+        ("d7", "distance", "\"l1\", \"l3\""),
+        ("d8", "distance", "\"p3\", \"l3\""),
+    ];
+    let one = |(id, kind, of): (&str, &str, &str)| {
+        format!("{{ id = \"{id}\", type = \"{kind}\", of = [{of}], driven = true }},\n")
+    };
+    let driven: String = asked.into_iter().map(one).collect();
+    let driven = format!("dimensions = [\n{driven}]");
+    let held = "constraints = [{ id = \"k1\", type = \"fix\", of = [\"l3\"] },
+  { id = \"k2\", type = \"coincident\", of = [\"p1\", \"p2\"] }]\n";
+    let reads = |s: &SketchSolved| {
+        let sent = serde_json::to_string(s).unwrap();
+        assert_eq!(&serde_json::from_str::<SketchSolved>(&sent).unwrap(), s);
+        let keys: Vec<&str> = s.state.driven.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["d6", "d7", "d8"], "{:?}", s.state.driven);
+        near(s.state.driven["d6"], 0.0);
+        near(s.state.driven["d8"], s.state.points["p3"][1]);
+    };
+    deep(|| {
+        for held in ["", held] {
+            let mut s = open(
+                &sketch(&things, &format!("{held}{driven}")),
+                "f1",
+                &Outside::default(),
+            );
+            reads(&s.at_rest());
+            for end in [[9.0, 9.0], [0.0, 0.0]] {
+                reads(&s.drag(&to("p3", [3.0, 4.0], end)).unwrap());
+            }
+        }
+    });
+}
+
+/// The sides of an angle are where they are drawn, so its number is at most half
+/// a turn; a larger one was solved as another angle, on the other side each time.
+#[test]
+fn an_angle_is_half_a_turn_at_most() {
+    let things = points(&[("p1", [0.0, 0.0]), ("p2", [20.0, 0.0]), ("p3", [18.0, 7.0])])
+        + &line("l1", "p1", "p2")
+        + &line("l2", "p1", "p3");
+    let rule = |value: &str, more: &str| {
+        format!(
+            "constraints = [{{ id = \"k1\", type = \"fix\", of = [\"l1\"] }}]
+dimensions = [
+  {{ id = \"d1\", name = \"Lean\", type = \"angle\", of = [\"l1\", \"l2\"], value = \"{value}\"{more} }},
+  {{ id = \"d2\", type = \"angle\", of = [\"l1\", \"l2\"], driven = true }},
+]"
+        )
+    };
+    let solve = |value: &str, more: &str| {
+        let doc = sketch(&things, &rule(value, more));
+        let v: f64 = value.split(' ').next().unwrap().parse().unwrap();
+        // As the worker is asked, whatever the document's own check says.
+        let value = |at: &str| Ok(if at == "dimensions/0/value" { v } else { 0.0 });
+        Sketcher::new(
+            doc.features[0].sketch.as_ref().unwrap(),
+            &Outside::default(),
+            &value,
+        )
+        .map(|mut s| s.at_rest().state)
+    };
+    deep(|| {
+        for (value, more, is) in [
+            ("0 deg", "", 0.0),
+            ("160 deg", "", 160.0),
+            ("180 deg", "", 180.0),
+            ("180 deg", ", supplement = true", 0.0),
+            ("20 deg", ", supplement = true", 160.0),
+        ] {
+            near(solve(value, more).unwrap().driven["d2"], is);
+        }
+        for (value, more) in [
+            ("180.001 deg", ""),
+            ("200 deg", ""),
+            ("200 deg", ", supplement = true"),
+            ("380 deg", ""),
+            ("540 deg", ", supplement = true"),
+        ] {
+            let e = solve(value, more).unwrap_err();
+            assert_eq!(e.code, Code::Value, "{value}{more}");
+            assert!(e.message.starts_with("dimension \"Lean\": "), "{e:?}");
+            assert!(e.message.contains("0 to 180 deg"), "{e:?}");
+        }
+    });
+}
+
 /// The sled's cradle, whole and with two of its dimensions taken out.
 #[test]
 fn a_sketch_says_what_is_left_open() {

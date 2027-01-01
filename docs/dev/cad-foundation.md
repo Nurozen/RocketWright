@@ -103,9 +103,10 @@ The rows under `fixtures/` were written before our own two were in the name, and
   clone has no meshes, and they give it those.
 - **Opened without a worker**, the numbers of the rows are used as before, and the
   parts are `waiting`.
-- **Opened with the stand-in of the tests**, whose numbers are made up, every one of
-  these parts `differs`. Before, the stand-in was believed to be the kernel that had
-  built them. A test that wants them `current` needs the real worker, or none.
+- **Opened with the stand-in of the tests**, the parts are `current` and stay
+  `waiting`. The stand-in says in each answer that it built nothing
+  (`PartBuilt::is_made_up`), and an answer like that is held against no row: the
+  numbers are the kernel's, the shapes are the stand-in's blocks.
 
 `make cad-sync-gate` and the fixture's own check compare rows by the kernel's source,
 without what is ours. Written anew by `scripts/fixtures/night-launch-lit.ts`, the rows

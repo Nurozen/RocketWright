@@ -2,7 +2,7 @@ use std::io::{Read, Write};
 
 use serde_json::Value;
 
-use super::frame::{FrameError, FrameLimits, read_frame, write_frame};
+use super::frame::{FrameError, FrameLimits, encode_header, read_frame, reads_back, write_frame};
 use super::{
     CadError, CadErrorCode, Call, DeadlineClass, Hello, HelloReply, Output, Reply, ReplyBody,
     Request,
@@ -65,15 +65,28 @@ pub fn serve(
             Ok((output, payload)) => (ReplyBody::Result(output), payload),
             Err(e) => (ReplyBody::Error(e), Vec::new()),
         };
-        match write_frame(output, &Reply { id, body }, &payload, limits) {
-            Err(e @ FrameError::Oversize { .. }) => {
-                let body = ReplyBody::Error(CadError::new(
-                    CadErrorCode::TooLarge,
-                    format!("the result is too large to send: {e}"),
-                ));
-                write_frame(output, &Reply { id, body }, &[], limits)?;
-            }
-            r => r?,
+        let refused = match encode_header(&Reply { id, body }, payload.len(), limits) {
+            Ok(header) => match reads_back::<Reply>(&header) {
+                Ok(()) => {
+                    output.write_all(&header)?;
+                    output.write_all(&payload)?;
+                    output.flush()?;
+                    None
+                }
+                Err(e) => Some(CadError::new(
+                    CadErrorCode::BadReply,
+                    format!("the result has a number in it that is not finite ({e})"),
+                )),
+            },
+            Err(e @ FrameError::Oversize { .. }) => Some(CadError::new(
+                CadErrorCode::TooLarge,
+                format!("the result is too large to send: {e}"),
+            )),
+            Err(e) => return Err(e),
+        };
+        if let Some(e) = refused {
+            let body = ReplyBody::Error(e);
+            write_frame(output, &Reply { id, body }, &[], limits)?;
         }
         if last {
             break;

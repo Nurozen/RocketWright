@@ -79,6 +79,17 @@ pub fn encode_header<M: Serialize>(
     sized(out, limits)
 }
 
+/// Whether the other end can read what [`encode_header`] wrote. JSON has no word
+/// for a number that is not finite: `null` is written in its place, and a message
+/// that needs a number there does not read.
+pub(super) fn reads_back<M: DeserializeOwned>(frame: &[u8]) -> Result<(), serde_json::Error> {
+    let header = &frame[4..];
+    if !header.windows(4).any(|w| w == b"null") {
+        return Ok(());
+    }
+    serde_json::from_slice::<HeaderIn<M>>(header).map(|_| ())
+}
+
 /// [`encode_header`] for a message that is JSON already, in pieces: one that is
 /// sent over and over need not be written out again each time.
 pub fn encode_text(

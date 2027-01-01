@@ -258,3 +258,48 @@ fn a_build_that_differs_only_in_what_is_ours_is_compared() {
         assert!(was[PART_LOCK].contains(&format!("pin = \"{}\"", pair[1])));
     }
 }
+
+/// The tests' stand-in has the pin of the program that starts it, and builds no
+/// part. The rows a kernel made before are as good with it as they were without.
+#[test]
+fn what_a_stand_in_makes_up_is_held_against_no_row() {
+    let (d, was) = made("pu-stand-in");
+    let made_up = || {
+        let cad = Fake::of("pin-2", 3.0);
+        *cad.rework.lock().unwrap() = Some(Box::new(|_, built, _| {
+            built.warnings.push(rw_part::worker::PartWarning {
+                feature: None,
+                message: PartBuilt::MADE_UP.into(),
+            });
+        }));
+        cad
+    };
+    let as_it_was = |s: &Session| {
+        for id in ["a", "b", "c"] {
+            let p = of(s, id);
+            assert_eq!((p.state, p.state_message), (State::Current, None));
+            // And no kernel has said that it makes the same.
+            assert_eq!(p.upgrade.unwrap().result, Result_::Waiting);
+        }
+        assert_eq!(volume(s, "a"), 21e-9);
+    };
+    let cad = made_up();
+    let mut s = open_with(&d, &cad);
+    as_it_was(&s);
+    s.fill_parts().unwrap();
+    s.fill_parts().unwrap();
+    as_it_was(&s);
+    assert_eq!(cad.asked().len(), 3, "each once");
+    // There is nothing in it to take.
+    let no = edit(&mut s, "a", json!([{ "op": "accept_rebuilt" }])).refused;
+    assert!(no.is_some());
+    drop(s);
+    // The next session finds the answers on the disk.
+    let cad = made_up();
+    let mut s = open_with(&d, &cad);
+    as_it_was(&s);
+    s.fill_parts().unwrap();
+    as_it_was(&s);
+    assert!(cad.asked().is_empty());
+    assert_eq!(disk(&d), was);
+}

@@ -5,6 +5,9 @@
 //! `double: crash`, `double: slow 500` (milliseconds), `double: fail f18` (that
 //! feature fails, which is an ordinary answer).
 //!
+//! `double: kernel` has it play a kernel: its answer does not say that it is made
+//! up ([`PartBuilt::is_made_up`]), so it is compared with what another one made.
+//!
 //! Two things fail on their own, so that a test can cause them by an edit: a
 //! fillet of more than [`MOST_MM`], which says so, and a reference to a face,
 //! edge or corner written as `<feature>/...` that no feature before it made.
@@ -191,10 +194,13 @@ fn answer(request: &BuildPart, doc: &PartDoc, asked: &[&str]) -> PartBuilt {
             .map(|f| (f.id.clone(), record(&f.id)))
             .collect(),
         meshes: meshes.collect(),
-        warnings: vec![PartWarning {
-            feature: None,
-            message: "this part was not built: a stand-in made its numbers up".into(),
-        }],
+        warnings: (!asked.contains(&"kernel"))
+            .then(|| PartWarning {
+                feature: None,
+                message: PartBuilt::MADE_UP.into(),
+            })
+            .into_iter()
+            .collect(),
         bodies,
         named,
     }
