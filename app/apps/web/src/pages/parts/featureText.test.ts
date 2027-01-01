@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explain, lostText, refusalText, sentence, tightText, useText } from "./featureText.ts";
+import { explain, lostText, refusalText, sentence, tightText, offerText } from "./featureText.ts";
 import { plate } from "./fixtures.ts";
 
 const TOO_LARGE = {
@@ -25,8 +25,8 @@ describe("why a feature failed", () => {
 
   it("says of an offered size that it builds, also where the face beside it is as wide", () => {
     const fix = { field: "radius", value: "1 mm" };
-    expect(useText(fix, "Too large: “Wall tops, inside” leaves 1 mm of the top face.")).toBe("Use 1 mm, which builds");
-    expect(useText(fix, "Radius 1.5 mm is too large for the faces beside its edges. It builds at 1 mm.")).toBe("Use 1 mm");
+    expect(offerText(fix, "Too large: “Wall tops, inside” leaves 1 mm of the top face.")).toBe("Use 1 mm, which builds");
+    expect(offerText(fix, "Radius 1.5 mm is too large for the faces beside its edges. It builds at 1 mm.")).toBe("Use 1 mm");
   });
 
   it("reads the two sizes of a round that changes, and that it may roll past the edge beside it", () => {
