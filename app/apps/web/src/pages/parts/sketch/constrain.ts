@@ -1,7 +1,7 @@
 /** The constraints: their names, what each can be put on, and where their marks stand. */
 import type { IconName } from "../../../shell/Icon.tsx";
-import { add, angleAt, mid, onCircle, sub, sweep, unit, type Geo, type Geometry } from "./geom.ts";
-import { pointsOf, type Constraint, type Entity, type P2, type SketchFields } from "./model.ts";
+import type { Geo, Geometry } from "./geom.ts";
+import { pointsOf, type Constraint, type Entity, type SketchFields } from "./model.ts";
 
 type Takes = "point" | "line" | "round" | "ellipse" | "curve";
 
@@ -113,66 +113,11 @@ export interface Mark {
   id: string;
   of: string;
   type: string;
-  /** On the sheet, and which way it stands off (a unit vector). */
-  at: P2;
-  off: P2;
 }
 
 /** One mark is enough where the thing alone, or the place, says the rest. */
 const ONCE = new Set(["coincident", "midpoint", "concentric", "fix", "horizontal", "vertical", "pierce", "tangent"]);
 
-export function marksOf(constraints: readonly Constraint[], all: Geometry, centre: P2): Mark[] {
-  return constraints.flatMap((c) =>
-    (ONCE.has(c.type) ? c.of.slice(0, 1) : c.type === "symmetric" ? c.of.slice(-1) : c.of).flatMap((id): Mark[] => {
-      const g = all.get(id);
-      if (g === undefined) return [];
-      return [{ id: c.id, of: id, type: c.type, ...stand(g, centre) }];
-    }),
-  );
-}
-
-interface XY {
-  x: number;
-  y: number;
-}
-/** A mark is this wide, and this far from what it is beside (px). */
-const MARK = 26;
-const OFF = 19;
-
-/** Where the marks go on the canvas so that none lies over another or over a number: beside its thing, then along it, then further off. */
-export function spread(marks: readonly { at: XY; out: XY }[], taken: readonly (XY & { w: number })[]): XY[] {
-  const put: XY[] = [];
-  const free = (p: XY): boolean => !put.some((q) => Math.abs(q.x - p.x) < MARK - 1 && Math.abs(q.y - p.y) < MARK - 1) && !taken.some((t) => Math.abs(t.x - p.x) < (t.w + MARK) / 2 && Math.abs(t.y - p.y) < MARK - 1);
-  for (const { at, out } of marks) {
-    const spot = (row: number, k: number): XY => ({ x: at.x + out.x * (OFF + row * MARK) - out.y * k * MARK, y: at.y + out.y * (OFF + row * MARK) + out.x * k * MARK });
-    const spots = [0, 1, 2, 3].flatMap((row) => [0, 1, -1, 2, -2].map((k) => spot(row, k)));
-    put.push(spots.find(free) ?? spots[0]!);
-  }
-  return put;
-}
-
-function stand(g: Geo, centre: P2): { at: P2; off: P2 } {
-  switch (g.kind) {
-    case "point":
-      return { at: g.at, off: unit([1, 1]) };
-    case "line": {
-      const u = unit(sub(g.b, g.a));
-      const n: P2 = [-u[1], u[0]];
-      const at = g.builtIn === true ? centreOn(g, centre) : mid(g.a, g.b);
-      // Into the drawing: the dimensions stand outside it.
-      const k = (at[0] - centre[0]) * n[0] + (at[1] - centre[1]) * n[1] > 0 ? -1 : 1;
-      return { at, off: [k * n[0], k * n[1]] };
-    }
-    case "circle":
-      return { at: onCircle(g.center, g.radius, Math.PI / 4), off: unit([1, 1]) };
-    case "arc": {
-      const from = angleAt(g.center, g.a);
-      const angle = from + sweep(from, angleAt(g.center, g.b)) / 2;
-      return { at: onCircle(g.center, g.radius, angle), off: [Math.cos(angle), Math.sin(angle)] };
-    }
-    case "path":
-      return { at: g.runs[0]?.[0] ?? [0, 0], off: unit([1, 1]) };
-  }
-}
-
-const centreOn = (g: Geo & { kind: "line" }, centre: P2): P2 => (g.a[1] === g.b[1] ? add([0, 0], [centre[0], 0]) : [0, centre[1]]);
+/** `near` is what the pointer is on: what holds it has its mark there. */
+export const marksOf = (constraints: readonly Constraint[], all: Geometry, near: string | null = null): Mark[] =>
+  constraints.flatMap((c) => (ONCE.has(c.type) ? [near !== null && c.of.includes(near) ? near : c.of[0]!] : c.type === "symmetric" ? c.of.slice(-1) : c.of).flatMap((of): Mark[] => (all.has(of) ? [{ id: c.id, of, type: c.type }] : [])));

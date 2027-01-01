@@ -23,12 +23,16 @@ const BAR = "bar";
 
 const rowStarts = (list: HTMLElement): number[] => [...list.querySelectorAll<HTMLElement>(".rw-feature-row")].map((r) => r.offsetTop);
 
-/** Scrolls the list to show `row` whole, with a whole row first. The bar comes along with a row it is beside, where both fit. */
+/**
+ * Scrolls the list to show `row` whole, with a whole row first. The bar comes
+ * along with a row it is beside, and the feature under the bar with that, where
+ * they fit: last in sight, under the shade, the bar looked switched off.
+ */
 function bring(list: HTMLElement | null, row: HTMLElement | null | undefined): void {
   if (list === null || row == null) return;
   const bar = [row.previousElementSibling, row.nextElementSibling].find((e) => e?.classList.contains("rw-rollback")) as HTMLElement | undefined;
-  for (const el of [bar, row]) {
-    if (el === undefined) continue;
+  for (const el of [bar?.nextElementSibling as HTMLElement | null | undefined, bar, row]) {
+    if (el == null) continue;
     const to = restingScroll({ at: list.scrollTop, room: list.clientHeight, starts: rowStarts(list), top: el.offsetTop, bottom: el.offsetTop + el.offsetHeight });
     if (to !== list.scrollTop) list.scrollTop = to;
   }

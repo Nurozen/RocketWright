@@ -4,10 +4,11 @@
  * whole sketch takes more of a frame than there is to spare.
  */
 import type { Units } from "../../../state/types.ts";
-import { marksOf, spread, type Mark } from "./constrain.ts";
-import { kindOf, linesOf, measure, placed, type DimensionLines } from "./dims.ts";
+import { arrange, CHIP_H, type Box, type Chip, type Typed } from "./arrange.ts";
+import { marksOf, type Mark } from "./constrain.ts";
+import { kindOf, linesOf, measure, type DimensionLines } from "./dims.ts";
 import type { Sheet } from "./frame.ts";
-import { add, extent, mid, runsOf, type Geometry } from "./geom.ts";
+import { dist, extent, mid, nearestOn, runsOf, type Geo, type Geometry } from "./geom.ts";
 import type { Constraint, Dimension, P2, SketchFields, Solved } from "./model.ts";
 import type { OpenField } from "./sketchUi.ts";
 import { sizeLabel } from "./values.ts";
@@ -22,6 +23,10 @@ export interface Plan {
   readonly field: OpenField | null;
   /** The constraints that have their marks out. */
   readonly shown: readonly Constraint[];
+  /** What is under the pointer, or was just now. */
+  readonly near: string | null;
+  /** What else stands over the sheet (canvas pixels). */
+  readonly covered: readonly (XY & { w: number; h: number })[];
 }
 
 interface XY {
@@ -33,31 +38,62 @@ export interface Layout {
   /** A pixel, in mm. */
   readonly gap: number;
   readonly offsetOf: (id: string) => P2;
+  /** What a dimension is drawn with, its number where it stands. */
+  readonly linesFor: (d: Dimension) => DimensionLines | null;
   readonly marks: readonly Mark[];
   /** Where each of `marks` goes. */
   readonly spots: readonly XY[];
+  /** From each of `marks` to its thing, where it could not stand against it; else nothing. */
+  readonly ties: readonly string[];
+  /** The middle of the open field. */
+  readonly typed: XY | null;
+  /** Where each thing stands among its own places. */
+  readonly kept: ReadonlyMap<string, string>;
 }
 
-export function layOut({ fields, sheet, labels, field, shown }: Plan, all: Geometry): Layout {
+/** About as wide as a number's chip is (px): its text, its margins, and the sign that an expression sets it. */
+const chipWidth = (text: string, by: boolean): number => Math.max(24, Math.ceil(text.length * 8.6 + 12 + (by ? 13 : 0)));
+
+export const chipsOf = (fields: SketchFields, all: Geometry, units: Units, labels: Plan["labels"]): Chip[] => fields.dimensions.map((d) => ({ d, w: chipWidth(labelText(d, measure(d, all) ?? 0, units), d.value?.trimStart().startsWith("=") === true), ...(labels[d.id] === undefined ? {} : { put: labels[d.id]! }) }));
+
+/** The open field as it is drawn (px): what is typed can be longer, and it does not move for that. */
+function fieldSize({ id, dimension, twice }: OpenField, fields: SketchFields): { w: number; h: number } {
+  if (twice) return { w: 274, h: 110 };
+  const value = id === null ? "" : (fields.dimensions.find((d) => d.id === id)?.value ?? (dimension as Dimension).value ?? "");
+  // One that is there has the button beside it that says whether it sets the size.
+  return { w: Math.max(86, Math.min(30, value.length + 1) * 8.6 + 24) + (id === null ? 0 : 70), h: 32 };
+}
+
+/** `held` is where things stood in the frame before, for a drag not to have them jump about. */
+export function layOut({ fields, sheet, units, labels, field, shown, near, covered }: Plan, all: Geometry, held?: ReadonlyMap<string, string>): Layout {
   const gap = 1 / sheet.scale;
   const bounds = extent(all);
-  const free = placed(fields.dimensions, all, bounds, gap);
-  const offsetOf = (id: string): P2 => labels[id] ?? free.get(id) ?? [0, 0];
-  const marks: Mark[] = [];
-  const from: { at: XY; out: XY }[] = [];
-  for (const m of marksOf(shown, all, bounds === null ? [0, 0] : mid(bounds.min, bounds.max))) {
-    const [at, to] = [sheet.to(m.at), sheet.to(add(m.at, m.off, gap))];
-    if (at === null || to === null) continue;
-    marks.push(m);
-    from.push({ at, out: { x: to.x - at.x, y: to.y - at.y } });
-  }
-  if (marks.length === 0) return { gap, offsetOf, marks, spots: [] };
-  const numbers = fields.dimensions.flatMap((x) => {
-    const at = x.id === field?.id ? null : labelAt(sheet, linesOf(x, all, offsetOf(x.id), gap));
-    return at === null ? [] : [{ ...at, w: 46 }];
-  });
-  const typed = field === null ? null : labelAt(sheet, linesOf(field.dimension, all, field.offset, gap));
-  return { gap, offsetOf, marks, spots: spread(from, typed === null ? numbers : [...numbers, { ...typed, w: 86 }]) };
+  const centre = bounds === null ? ([0, 0] as P2) : mid(bounds.min, bounds.max);
+  const on = (x: number, y: number, w: number, h: number): Box | null => {
+    const at = sheet.from(x, y);
+    return at === null ? null : { at, half: [(w * gap) / 2, (h * gap) / 2] };
+  };
+  const view = on(sheet.w / 2, sheet.h / 2, sheet.w - 12, sheet.h - 12);
+  const marks = marksOf(shown, all, near);
+  const chips = chipsOf(fields, all, units, labels);
+  const got = arrange(
+    { all, gap, view, covered: covered.flatMap((c) => on(c.x + c.w / 2, c.y + c.h / 2, c.w, c.h) ?? []) },
+    {
+      chips,
+      marks: marks.map((m) => ({ ...m, centre })),
+      field: field === null ? null : { d: { ...field.dimension, ...(field.id === null ? {} : { id: field.id }) } as Typed["d"], offset: field.offset, ...fieldSize(field, fields) },
+      centre,
+    },
+    held,
+  );
+  const px = (p: P2): XY => sheet.to(p) ?? { x: -100, y: -100 };
+  const tie = (g: Geo, from: P2): string => {
+    const to = nearestOn(g, from);
+    return dist(from, to) < 34 * gap ? "" : pathOf(sheet, [from, to]);
+  };
+  const offsetOf = (id: string): P2 => got.offsets.get(id) ?? [0, 0];
+  const wide = new Map(chips.map((c) => [c.d.id, c.w]));
+  return { gap, offsetOf, linesFor: (d) => linesOf(d, all, offsetOf(d.id), gap, [wide.get(d.id) ?? 0, CHIP_H]), marks, spots: got.marks.map(px), ties: got.marks.map((p, i) => tie(all.get(marks[i]!.of)!, p)), typed: got.field === null ? null : px(got.field), kept: got.kept };
 }
 
 export const pathOf = (sheet: Sheet, run: readonly P2[]): string => {
@@ -100,10 +136,10 @@ const put = (el: HTMLElement, { x, y }: XY): void => {
   if (el.style.top !== top) el.style.top = top;
 };
 
-/** Moves what React drew of a sketch to where things are now. It makes nothing and takes nothing away, and does not touch what has not moved. */
-export function drawOver(root: HTMLElement, plan: Plan, all: Geometry, driven: Solved["driven"]): void {
+/** Moves what React drew of a sketch to where things are now, and says where they stand, for the next frame. It makes nothing and takes nothing away, and does not touch what has not moved. */
+export function drawOver(root: HTMLElement, plan: Plan, all: Geometry, driven: Solved["driven"], held?: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
   const { sheet, fields, units } = plan;
-  const { gap, offsetOf, marks, spots } = layOut(plan, all);
+  const { linesFor, marks, spots, ties, kept } = layOut(plan, all, held);
   root.dataset["dragging"] = "true";
   for (const g of root.querySelectorAll<SVGGElement>(".rw-sketch__curve")) {
     const geo = all.get(g.dataset["id"]!);
@@ -116,7 +152,7 @@ export function drawOver(root: HTMLElement, plan: Plan, all: Geometry, driven: S
     set(c, "cx", String(at.x));
     set(c, "cy", String(at.y));
   }
-  const dims = new Map(fields.dimensions.map((x) => [x.id, { x, lines: linesOf(x, all, offsetOf(x.id), gap) }]));
+  const dims = new Map(fields.dimensions.map((x) => [x.id, { x, lines: linesFor(x) }]));
   for (const g of root.querySelectorAll<SVGGElement>(".rw-sketch__dimension[data-id]")) {
     const lines = dims.get(g.dataset["id"]!)?.lines;
     if (lines == null) continue;
@@ -137,4 +173,6 @@ export function drawOver(root: HTMLElement, plan: Plan, all: Geometry, driven: S
     const at = where.get(`${b.dataset["id"]} ${b.dataset["of"]}`);
     if (at !== undefined) put(b, at);
   }
+  for (const [i, t] of root.querySelectorAll(".rw-sketch__tie").entries()) set(t, "d", ties[i] ?? "");
+  return kept;
 }

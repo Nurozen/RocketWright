@@ -21,7 +21,7 @@ import { add, boxed, extent, geometryOf, hits, nearestOn, runsOf, sub, type Geo,
 import { plain, type Snap } from "./infer.ts";
 import { standing, type Dimension, type P2, type SketchFields } from "./model.ts";
 import { refTo, traceOf, underOf, type Base } from "./onBase.ts";
-import { dimensionPaths, drawOver, labelAt, labelText, layOut, pathOf, type Plan } from "./paint.ts";
+import { dimensionPaths, drawOver, labelAt, labelText, layOut, pathOf, type Layout, type Plan } from "./paint.ts";
 import { ImportPanel, ProjectPanel, TextPanel, WordingPanel } from "./panels.tsx";
 import { SketchStatus } from "./SketchStatus.tsx";
 import { useSketchUi, type SketchUi } from "./sketchUi.ts";
@@ -74,6 +74,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
   const [pointer, setPointer] = useState<Pointer | null>(null);
   const [box, setBox] = useState<{ from: Pointer; to: Pointer } | null>(null);
   const [near, setNear] = useState<string | null>(null);
+  const [covered, setCovered] = useState<Plan["covered"]>([]);
   /** What the keys have taken hold of, and where. */
   const [grip, setGrip] = useState<{ of: string; from: P2 } | null>(null);
   const camera = view.current?.pickCamera() ?? null;
@@ -370,26 +371,37 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
   });
 
   const picked = new Set(state.form === null ? state.picks : [...state.form.picks.of, ...state.form.picks.by]);
-  const plan: Plan | null = sheet === null ? null : { fields: sketch.fields, sheet, units, labels: state.labels, field: state.field, shown: sketch.fields.constraints.filter((c) => state.marks || picked.has(c.id) || c.of.some((id) => id === near || picked.has(id))) };
+  const plan: Plan | null = sheet === null ? null : { fields: sketch.fields, sheet, units, labels: state.labels, field: state.field, shown: sketch.fields.constraints.filter((c) => state.marks || picked.has(c.id) || c.of.some((id) => id === near || picked.has(id))), near, covered };
   const laid = plan === null ? null : layOut(plan, all);
+  // What the page lays over the sheet: a number or a mark under it could not be read.
+  useLayoutEffect(() => {
+    const stage = host.current;
+    if (stage === null) return;
+    const from = stage.getBoundingClientRect();
+    const now = [...(stage.closest(".rw-part-view")?.querySelectorAll(".rw-view-cube, .rw-sketch__legend, .rw-sketch__pills, .rw-sketch__form") ?? [])].map((e) => e.getBoundingClientRect()).filter((b) => b.width > 0).map((b) => ({ x: b.left - from.left, y: b.top - from.top, w: b.width, h: b.height }));
+    setCovered((was) => (was.length === now.length && was.every((a, i) => (["x", "y", "w", "h"] as const).every((k) => Math.abs(a[k] - now[i]![k]) < 1)) ? was : now));
+  });
 
   // A frame of a drag is drawn into what is drawn already, as soon as it comes. React has the drawing from before
   // the drag until it is over, so what it draws then, or meanwhile, is drawn over again.
-  const dragged = useRef<{ frame: DragFrame | null }>({ frame: null });
+  const dragged = useRef<{ frame: DragFrame | null; kept: Layout["kept"] | undefined }>({ frame: null, kept: undefined });
   const repaint = useRef(false);
   const whole = useRef<HTMLDivElement>(null);
   const plans = useRef(plan);
   plans.current = plan;
+  const stood = useRef(laid?.kept);
+  stood.current = laid?.kept;
   const paint = useCallback((): void => {
     const { frame: f } = dragged.current;
     if (whole.current === null || plans.current === null || f === null) return;
     repaint.current = true;
-    drawOver(whole.current, plans.current, geometryOf(f.fields, f.solved), f.solved.driven);
+    dragged.current.kept = drawOver(whole.current, plans.current, geometryOf(f.fields, f.solved), f.solved.driven, dragged.current.kept ?? stood.current);
   }, []);
   useEffect(
     () =>
       store.getState().parts.watchDrag((f) => {
         dragged.current.frame = f;
+        if (f === null) dragged.current.kept = undefined;
         paint();
       }),
     [store, paint],
@@ -403,7 +415,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
   });
 
   if (sheet === null || laid === null) return null;
-  const { gap, marks, spots, offsetOf } = laid;
+  const { gap, marks, spots, ties, typed, offsetOf, linesFor } = laid;
   const lit = new Set(sketch.fields.constraints.filter((c) => picked.has(c.id)).flatMap((c) => c.of).concat(sketch.fields.dimensions.filter((x) => picked.has(x.id)).flatMap((x) => x.of)));
   const target = snap === null ? null : [snap.on?.of, snap.way?.of].filter((x) => x !== undefined);
   const live = d === null || snap === null ? null : sketched(d, snap, { sides: Math.min(64, Math.max(3, Math.round(Number(state.wording.sides)) || 3)) });
@@ -448,9 +460,12 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
           const s = sheet.to(q);
           return s === null ? null : <circle key={key} className="rw-sketch__fault" data-testid="sketch.fault" cx={s.x} cy={s.y} r={8} />;
         })}
-        {sketch.fields.dimensions.map((x) => (state.field?.id === x.id ? null : <DimensionShape key={x.id} id={x.id} sheet={sheet} lines={linesOf(x, all, offsetOf(x.id), gap)} driven={x.driven === true} conflict={stand.conflicts.includes(x.id)} picked={picked.has(x.id)} />))}
+        {sketch.fields.dimensions.map((x) => (state.field?.id === x.id ? null : <DimensionShape key={x.id} id={x.id} sheet={sheet} lines={linesFor(x)} driven={x.driven === true} conflict={stand.conflicts.includes(x.id)} picked={picked.has(x.id)} />))}
         {state.field !== null && <DimensionShape sheet={sheet} lines={linesOf(state.field.dimension, all, state.field.offset, gap)} driven={false} conflict={false} picked />}
         {pending !== null && <DimensionShape sheet={sheet} lines={linesOf(pending.dimension, all, pending.offset, gap)} driven={false} conflict={false} picked />}
+        {marks.map((m, i) => (
+          <path key={`${m.id}${m.of}`} className="rw-sketch__tie" d={ties[i]} />
+        ))}
         {state.ghost !== null && <path className="rw-sketch__live" data-testid="sketch.ghost" d={state.ghost.map((r) => pathOf(sheet, r)).join("")} />}
         {live?.runs.map((r, i) => (
           <path key={i} className="rw-sketch__live" data-testid="sketch.live" data-construction={state.construction ? "true" : undefined} d={pathOf(sheet, r)} />
@@ -460,7 +475,8 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
           return c === null ? null : <circle key={i} className="rw-sketch__placed" cx={c.x} cy={c.y} r={3} />;
         })}
         {snap !== null && <SnapMark sheet={sheet} snap={snap} />}
-        {pointer !== null && (d !== null || state.tool !== "select" || pointer.keyed === true) && <Cross at={snap === null ? pointer : (sheet.to(snap.at) ?? pointer)} />}
+        {/* A click that draws is where the cross is, and the arrow keys have no cursor. For the rest the cursor says it. */}
+        {pointer !== null && (d !== null || pointer.keyed === true) && <Cross at={snap === null ? pointer : (sheet.to(snap.at) ?? pointer)} />}
         {box !== null && <rect className="rw-sketch__box" data-testid="sketch.box" data-mode={box.to.x >= box.from.x ? "inside" : "touch"} x={Math.min(box.from.x, box.to.x)} y={Math.min(box.from.y, box.to.y)} width={Math.abs(box.to.x - box.from.x)} height={Math.abs(box.to.y - box.from.y)} />}
       </svg>
       <div className="rw-sketch__labels">
@@ -475,6 +491,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
             data-type={m.type}
             data-of={m.of}
             data-conflict={stand.conflicts.includes(m.id) ? "true" : undefined}
+            data-lit={m.of === near || m.of === over?.id || picked.has(m.of) ? "true" : undefined}
             aria-pressed={state.picks.includes(m.id)}
             {...said(m.id)}
             style={{ left: spots[i]!.x, top: spots[i]!.y }}
@@ -483,7 +500,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
             <Icon name={kindOfConstraint(m.type).icon} size={15} />
           </button>
         ))}
-        {sketch.fields.dimensions.map((x) => (state.field?.id === x.id ? null : <DimensionLabel key={x.id} deck={deck} sheet={sheet} dimension={x} all={all} offset={offsetOf(x.id)} gap={gap} sketch={sketch} units={units} conflict={stand.conflicts.includes(x.id)} picked={picked.has(x.id)} />))}
+        {sketch.fields.dimensions.map((x) => (state.field?.id === x.id ? null : <DimensionLabel key={x.id} deck={deck} sheet={sheet} dimension={x} all={all} offset={offsetOf(x.id)} lines={linesFor(x)} sketch={sketch} units={units} conflict={stand.conflicts.includes(x.id)} picked={picked.has(x.id)} />))}
         {pending !== null && <PendingLabel sheet={sheet} lines={linesOf(pending.dimension, all, pending.offset, gap)} text={sizeLabel(measure(pending.dimension, all) ?? 0, kindOf(pending.dimension), units)} />}
         {live !== null && live.sizes.length > 0 && pointer !== null && (
           <span className="rw-sketch__live-size" data-testid="sketch.live-size" style={{ left: pointer.x + 20, top: pointer.y + 18 }}>
@@ -504,7 +521,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
           </span>
         )}
         {state.sizes !== null && <PlacedSizes deck={deck} sizes={state.sizes} all={all} at={placeOfSizes(sheet, all, state.sizes.made)} />}
-        {state.field !== null && <DimensionField deck={deck} field={state.field} is={sizeWords(measure(state.field.dimension, all) ?? 0, kindOf(state.field.dimension), units)} at={labelAt(sheet, linesOf(state.field.dimension, all, state.field.offset, gap))} />}
+        {state.field !== null && <DimensionField deck={deck} field={state.field} is={sizeWords(measure(state.field.dimension, all) ?? 0, kindOf(state.field.dimension), units)} at={typed} />}
       </div>
       <ToolPanel deck={deck} sketch={sketch} all={all} />
       {(state.tool === "polygon" || state.tool === "text") && <WordingPanel deck={deck} />}
@@ -692,10 +709,10 @@ function PendingLabel({ sheet, lines, text }: { sheet: Sheet; lines: DimensionLi
   );
 }
 
-function DimensionLabel({ deck, sheet, dimension: x, all, offset, gap, sketch, units, conflict, picked }: { deck: Deck; sheet: Sheet; dimension: Dimension; all: Geometry; offset: P2; gap: number; sketch: SketchMode; units: Units; conflict: boolean; picked: boolean }) {
+function DimensionLabel({ deck, sheet, dimension: x, all, offset, lines, sketch, units, conflict, picked }: { deck: Deck; sheet: Sheet; dimension: Dimension; all: Geometry; offset: P2; lines: DimensionLines | null; sketch: SketchMode; units: Units; conflict: boolean; picked: boolean }) {
   const { ui } = deck;
   const pull = useRef<{ x: number; y: number; from: P2; moved: boolean } | null>(null);
-  const at = labelAt(sheet, linesOf(x, all, offset, gap));
+  const at = labelAt(sheet, lines);
   const size = sketch.solved?.driven?.[x.id] ?? measure(x, all);
   if (at === null || size === null) return null;
   const by = x.value?.trimStart().startsWith("=") === true ? x.value.replace(/^\s*=\s*/, "") : null;

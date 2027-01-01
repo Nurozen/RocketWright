@@ -689,6 +689,22 @@ describe("the last of the items that began elsewhere", () => {
     expect((part.features.find((f) => f.id === "f6")!.fields as unknown as SketchFields).dimensions[0]!.value).toBe("= params.half");
   });
 
+  it("draws a cross where a click draws, and none on a thing that is only pointed at, whose marks have its colour", async () => {
+    await open();
+    await edit("f6");
+    const cross = () => document.querySelector(".rw-sketch__cross");
+    await key("d");
+    await over([12, 20]);
+    expect(qa("sketch.mark").map((m) => [m.dataset["of"], m.dataset["lit"]])).toEqual([["l7", "true"]]);
+    expect(cross()).toBeNull();
+    // By the keys there is no cursor.
+    await key("ArrowRight", {}, view());
+    expect(cross()).not.toBeNull();
+    await key("l");
+    await over([12, 10]);
+    expect(cross()).not.toBeNull();
+  });
+
   it("K23: L, R, C, A, D, T and Q work in a sketch and nowhere else, the sheet lists them with the rest, and none fires in a field", async () => {
     const { sheet, parts, ui } = await open();
     await key("l");

@@ -83,6 +83,15 @@ test("the feature list shows what it has room for, says what is out of sight, an
   await expect(page.getByTestId("parts.features.list")).toHaveAttribute("data-more", /after/);
 });
 
+test("with a sketch open the feature under the rollback bar is in sight, so the bar is not last under the shade", async ({ page }) => {
+  test.slow();
+  test.skip(!(await openPart(page, night.aux, "sled")), "the part's view needs a renderer");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByTestId("parts.feature").filter({ has: page.getByText("Battery cradle", { exact: true }) }).dblclick();
+  await expect(page.getByTestId("sketch")).toBeVisible(SLOW);
+  await expect.poll(() => listed(page)).toMatchObject({ barInPlace: true, barSeen: true, seen: expect.arrayContaining(["Battery cradle", "Battery walls"]) });
+});
+
 test("a feature's dialog has its last field in sight, with the feature and the bar under it", async ({ page }) => {
   test.slow();
   test.skip(!(await openPart(page, night.aux, "sled")), "the part's view needs a renderer");

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { fitting, kindOfConstraint, marksOf, spread, thingWords, constraintWords } from "./constrain.ts";
-import { dimensionOf, linesOf, measure, placed } from "./dims.ts";
+import { fitting, kindOfConstraint, marksOf, thingWords, constraintWords } from "./constrain.ts";
+import { dimensionOf, linesOf, measure } from "./dims.ts";
+import { arrange } from "./arrange.ts";
 import { geometryOf } from "./geom.ts";
 import { Draft, emptySketch } from "./model.ts";
 import { FORMS, besideOf, newForm, sideOf, toolOf, twoCurves } from "./tools.ts";
@@ -39,9 +40,10 @@ describe("what a dimension measures", () => {
       { id: "d1", type: "length", of: [sides[0]], value: "30 mm" },
       { id: "d2", type: "distance", of: [a, b], along: "x", value: "30 mm" },
     ];
-    const at = placed(list, all, { min: [0, 0], max: [30, 20] }, 0.1);
+    const { offsets: at } = arrange({ all, gap: 0.1, view: null, covered: [] }, { chips: list.map((d) => ({ d, w: 30 })), marks: [], field: null, centre: [15, 10] });
     const [one, two] = [at.get("d1")!, at.get("d2")!];
     expect(one[1]).toBeLessThan(0);
+    expect(two[1]).toBeLessThan(0);
     expect(Math.abs(one[1] - two[1])).toBeGreaterThan(1.9);
     const lines = linesOf(list[0]!, all, one, 0.1)!;
     expect(lines.line[0]![1]).toBeCloseTo(one[1]);
@@ -72,14 +74,10 @@ describe("constraints", () => {
     expect(constraintWords(f, { type: "midpoint", of: [m, "x_axis"] })).toBe("Midpoint · Centre of circle 1 and X axis");
     expect(rect).not.toBe("");
   });
-  it("have marks beside what they hold, none over another or over a number", () => {
-    const marks = marksOf([{ id: "k1", type: "horizontal", of: [sides[0]] }, { id: "k2", type: "parallel", of: [sides[0], sides[2]] }], all, [15, 10]);
-    expect(marks.map((x) => [x.id, x.of])).toEqual([["k1", sides[0]], ["k2", sides[0]], ["k2", sides[2]]]);
-    const spots = spread(Array.from({ length: 5 }, () => ({ at: { x: 100, y: 100 }, out: { x: 0, y: -1 } })), [{ x: 100, y: 80, w: 46 }]);
-    for (const [i, p] of spots.entries()) {
-      expect(Math.abs(p.x - 100) >= 35 || Math.abs(p.y - 80) >= 24).toBe(true);
-      for (const o of spots.slice(0, i)) expect(Math.hypot(p.x - o.x, p.y - o.y)).toBeGreaterThan(24);
-    }
+  it("have a mark on each thing that needs one, and where the pointer is when it is on one of them", () => {
+    const held = [{ id: "k1", type: "horizontal", of: [sides[0]] }, { id: "k2", type: "parallel", of: [sides[0], sides[2]] }, { id: "k3", type: "midpoint", of: [m, sides[1]] }, { id: "k4", type: "fix", of: ["gone"] }];
+    expect(marksOf(held, all).map((x) => [x.id, x.of])).toEqual([["k1", sides[0]], ["k2", sides[0]], ["k2", sides[2]], ["k3", m]]);
+    expect(marksOf(held, all, sides[1]).at(-1)).toEqual({ id: "k3", type: "midpoint", of: sides[1] });
   });
 });
 

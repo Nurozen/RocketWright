@@ -98,6 +98,9 @@ function ends(a: Geo, b: Geo | undefined): [P2 | null, P2 | null] {
   return [p, b.kind === "line" ? footOn(p, b.a, b.b) : null];
 }
 
+/** An arrow's length, with a little air (px). */
+export const ARROW = 11;
+
 /** The lines of a dimension on the sketch, and where its number stands. */
 export interface DimensionLines {
   label: P2;
@@ -110,8 +113,8 @@ export interface DimensionLines {
   leader?: true;
 }
 
-/** `offset` is where the label goes from the middle of what is measured (mm); `gap` is one pixel. */
-export function linesOf(d: Pick<Dimension, "type" | "of" | "along" | "supplement">, all: Geometry, offset: P2, gap: number): DimensionLines | null {
+/** `offset` is where the label goes from the middle of what is measured (mm); `gap` is one pixel; `chip` is how wide and how high the number is (px). */
+export function linesOf(d: Pick<Dimension, "type" | "of" | "along" | "supplement">, all: Geometry, offset: P2, gap: number, chip: readonly [number, number] = [0, 0]): DimensionLines | null {
   const [a, b] = d.of.map((id) => all.get(id));
   if (a === undefined) return null;
   const own = stretch(a, d.type);
@@ -154,7 +157,9 @@ export function linesOf(d: Pick<Dimension, "type" | "of" | "along" | "supplement
   const label = add(add(middle, out, h), along, slide);
   const half = dist(s, t) / 2;
   const line: P2[] = Math.abs(slide) > half ? [slide > 0 === dot(sub(t, s), along) > 0 ? s : t, label] : [s, t];
-  const tight = dist(s, t) < 26 * gap;
+  // The arrows come from outside where there is no room for them, or none beside the number.
+  const wide = chip[0] * Math.abs(along[0]) + chip[1] * Math.abs(along[1]);
+  const tight = dist(s, t) < (wide > 0 && Math.abs(slide) <= half ? Math.max(26, wide + 2 * ARROW) : 26) * gap;
   const away = (x: P2, y: P2): P2 => (tight ? y : add(x, sub(x, y)));
   return {
     label,
@@ -175,46 +180,4 @@ export function middleOf(d: Pick<Dimension, "type" | "of">, all: Geometry): P2 |
   if (d.type === "angle") return a.kind === "line" && b?.kind === "line" ? meet(a.a, a.b, b.a, b.b) : null;
   const [p, q] = stretch(a, d.type) ?? (d.type === "length" ? [null, null] : ends(a, b));
   return p === null || q === null ? null : mid(p, q);
-}
-
-/**
- * Where the labels stand that nobody has put anywhere: outside the drawing,
- * each further out than the ones it would lie on. The document keeps no places.
- */
-export function placed(dims: readonly Dimension[], all: Geometry, box: { min: P2; max: P2 } | null, gap: number): Map<string, P2> {
-  const out = new Map<string, P2>();
-  const taken: { along: P2; h: number; from: number; to: number }[] = [];
-  const centre = box === null ? ([0, 0] as P2) : mid(box.min, box.max);
-  for (const d of dims) {
-    const m = middleOf(d, all);
-    if (m === null) continue;
-    const g = all.get(d.of[0]!)!;
-    const own = stretch(g, d.type);
-    if ((d.type === "radius" || d.type === "diameter") && own === null) {
-      const r = (g as Geo & { kind: "circle" }).radius;
-      out.set(d.id, onCircle([0, 0], r + 26 * gap, g.kind === "arc" ? angleAt(g.center, g.a) + sweep(angleAt(g.center, g.a), angleAt(g.center, g.b)) / 2 : Math.PI / 4));
-      continue;
-    }
-    if (d.type === "angle") {
-      out.set(d.id, [34 * gap, 0]);
-      continue;
-    }
-    const [p, q] = own ?? (ends(g, all.get(d.of[1]!)) as [P2, P2]);
-    // Always to the right or up, so two that lie over each other are seen to.
-    const u = unit(sub(q, p));
-    const along: P2 = d.along === "x" ? [1, 0] : d.along === "y" ? [0, 1] : u[0] < -1e-9 || (Math.abs(u[0]) <= 1e-9 && u[1] < 0) ? [-u[0], -u[1]] : u;
-    const normal: P2 = [-along[1], along[0]];
-    const size = Math.abs(dot(sub(q, p), along));
-    // Away from the middle of the drawing, over its near side.
-    const side = dot(sub(m, centre), normal) >= -1e-9 ? 1 : -1;
-    const s0 = dot(m, along);
-    const reach = Math.max(size / 2, 14 * gap);
-    let h = dot(m, normal) + side * 26 * gap;
-    const clash = (): boolean => taken.some((t) => Math.abs(cross(t.along, along)) < 1e-6 && Math.abs(t.h - h) < 20 * gap && s0 - reach < t.to && s0 + reach > t.from);
-    for (let k = 0; k < 12 && clash(); k++) h += side * 24 * gap;
-    taken.push({ along, h, from: s0 - reach, to: s0 + reach });
-    const slide = size < 26 * gap ? size / 2 + 26 * gap : 0;
-    out.set(d.id, add([normal[0] * (h - dot(m, normal)), normal[1] * (h - dot(m, normal))], along, slide));
-  }
-  return out;
 }

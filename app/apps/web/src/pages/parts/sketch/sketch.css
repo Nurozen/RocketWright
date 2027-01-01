@@ -321,6 +321,19 @@
   background: var(--rw-panel);
 }
 
+/* From a mark to its thing, where there was no room against it. */
+.rw-sketch__tie {
+  stroke: color-mix(in srgb, var(--rw-text-secondary) 70%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+/* Of what is under the pointer, or picked: in the colour that is lit in. */
+.rw-sketch__mark[data-lit="true"] {
+  border-color: var(--rw-accent);
+  color: var(--rw-accent);
+}
+
 /* With a tool in hand a click is for what is drawn, also where a mark has come up under the pointer. */
 [data-testid="sketch"]:not([data-tool="select"]) .rw-sketch__mark {
   pointer-events: none;
@@ -511,6 +524,13 @@
   max-width: min(460px, 100% - 414px);
 }
 
+/* The axes and the grid run on behind it. */
+.rw-sketch__hint,
+.rw-sketch__legend {
+  border-radius: var(--rw-radius-sm);
+  background: color-mix(in srgb, var(--rw-bg-canvas) 92%, transparent);
+}
+
 .rw-sketch__hint,
 .rw-sketch__note {
   display: flex;
@@ -518,6 +538,11 @@
   margin: 0;
   color: var(--rw-text-secondary);
   line-height: 18px;
+}
+
+.rw-sketch__hint {
+  margin: -3px -8px;
+  padding: 3px 8px;
 }
 
 .rw-sketch__note {
@@ -535,8 +560,9 @@
 
 .rw-sketch__legend {
   position: absolute;
-  bottom: 14px;
-  left: 18px;
+  bottom: 8px;
+  left: 10px;
+  padding: 6px 8px;
 }
 
 .rw-sketch__legend ul {
