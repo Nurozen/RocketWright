@@ -264,6 +264,8 @@ pub(crate) struct CommitOptions {
     pub solids: bool,
     /// Go through the journal even for one file (several always do).
     pub journal: bool,
+    /// Record a step even when no file changes.
+    pub same: bool,
     /// The step's kind ([`rw_api::HistoryStep::kind`]).
     pub kind: Option<String>,
     pub parts: parts::PartRules,
@@ -276,6 +278,8 @@ pub(crate) struct CommitOptions {
 struct StepWords<'a> {
     tool: Option<&'a str>,
     title: String,
+    /// [`CommitOptions::same`].
+    same: bool,
     kind: Option<String>,
     parts: Vec<rw_api::PartStepRecord>,
 }
@@ -286,6 +290,7 @@ impl StepWords<'_> {
         Self {
             tool: None,
             title,
+            same: false,
             kind: None,
             parts,
         }
@@ -1287,6 +1292,25 @@ impl Session {
         writes
     }
 
+    /// Whether a restore of `version` moves the history, also where it changes no
+    /// file: between two steps there may be only what the engine works out again
+    /// (the headers and the rows of the part lock). Undo goes back over the steps
+    /// one by one and finds where it is from them, so it would stay at such a
+    /// step for ever if going over it left no step. Not when the history stands
+    /// at that version already, or came back to it with the last edit.
+    fn goes_back(&self, version: &str, title: &str) -> Result<bool, ApiError> {
+        let Some(to) = self.commit_at(version)? else {
+            return Ok(false);
+        };
+        let (to, steps) = (to.to_string(), self.steps()?);
+        let fills = |s: &&rw_api::HistoryStep| s.kind.as_deref() == Some(rw_api::STEP_FILL);
+        let Some(last) = steps.iter().rev().find(|s| !fills(s)) else {
+            return Ok(false);
+        };
+        let again = last.tool.as_deref() == Some("history_restore") && last.title == title;
+        Ok(!again && last.id != to && steps.last().is_some_and(|s| s.id != to))
+    }
+
     fn history_restore(
         &mut self,
         version: &str,
@@ -1319,6 +1343,7 @@ impl Session {
             dry_run,
             // So that a save somebody makes meanwhile is met.
             journal: true,
+            same: self.goes_back(version, &title)?,
             parts: parts::PartRules::Restore,
             ..CommitOptions::default()
         };
@@ -1360,6 +1385,7 @@ impl Session {
             dry_run,
             solids,
             journal,
+            same,
             kind,
             parts: rules,
             edited,
@@ -1396,7 +1422,7 @@ impl Session {
         if rules == parts::PartRules::Edit && waits {
             self.wait_for_solids(&model, &next_known, &AskedOpenings::default())?;
         }
-        if dry_run || writes.is_empty() {
+        if dry_run || (writes.is_empty() && !same) {
             let report = self.check(&model, &next_known);
             let delta = self.delta(&self.report, &report, None);
             return Ok(MutationOut {
@@ -1429,12 +1455,19 @@ impl Session {
                 "look at history_list and the model, then try again",
             ));
         }
+        if writes.is_empty() {
+            warnings.push(
+                "no file is changed: what that version has otherwise, the engine works out again"
+                    .to_owned(),
+            );
+        }
         warnings.extend(self.copy_before_turn(ctx));
         warnings.extend(self.keep_unrecorded(&writes, restores)?);
         let met = self.conflicts.len();
         let done = StepWords {
             tool,
             title,
+            same,
             kind,
             parts: parts::steps(Some(&self.store), &next, &model, edited),
         };
@@ -1687,6 +1720,7 @@ impl Session {
             model_hash: model.model_hash.clone(),
             metrics: self.checker.metrics(report),
             unread: Vec::new(),
+            same: done.same,
             time: clock::now(),
         }
     }

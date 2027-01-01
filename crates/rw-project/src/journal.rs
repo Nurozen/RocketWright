@@ -140,6 +140,8 @@ struct StepRecord {
     metrics: MetricBits,
     #[serde(default)]
     unread: Vec<String>,
+    #[serde(default)]
+    same: bool,
     time: (i64, String),
 }
 
@@ -170,6 +172,7 @@ impl From<&StepMeta> for StepRecord {
                     apogee_m,
                 },
             unread,
+            same,
             time,
         } = m.clone();
         StepRecord {
@@ -187,6 +190,7 @@ impl From<&StepMeta> for StepRecord {
                 apogee_m: apogee_m.map(f64::to_bits),
             },
             unread,
+            same,
             time,
         }
     }
@@ -209,6 +213,7 @@ impl From<StepRecord> for StepMeta {
                 apogee_m: r.metrics.apogee_m.map(f64::from_bits),
             },
             unread: r.unread,
+            same: r.same,
             time: r.time,
         }
     }

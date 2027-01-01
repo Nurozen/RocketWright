@@ -127,6 +127,46 @@ fn a_library_file_a_copy_replaces_is_kept() {
     );
 }
 
+// ---- a step that changes nothing -----------------------------------------------------
+
+/// Between two steps there may be nothing but what the engine works out again.
+/// Undo goes back over them one by one, so each has to be a step it can stand on.
+#[test]
+fn going_back_over_what_the_engine_worked_out_is_a_step() {
+    let (d, _, mut s) = project("kept-lock", &[("a", plain("10 mm"))]);
+    span(&mut s, "61 mm");
+    let target = last(&s);
+    std::fs::remove_file(d.path().join(PART_LOCK)).unwrap();
+    s.sync_from_disk(Origin::Watcher).unwrap();
+    s.fill_parts().unwrap();
+    let before = (disk(&d), steps(&s).len());
+    let out = restore(&mut s, &target);
+    assert_eq!(out.step, Some(last(&s)), "{:?}", out.warnings);
+    assert_eq!((disk(&d), steps(&s).len()), (before.0, before.1 + 1));
+    let step = last_step(&s);
+    assert_eq!(step.tool.as_deref(), Some("history_restore"));
+    assert_eq!(
+        (step.title, step.files),
+        (format!("Restore {target}"), vec![])
+    );
+    // Who asks for it again is there already.
+    assert_eq!(restore(&mut s, &target).step, None);
+    assert_eq!(steps(&s).len(), before.1 + 1);
+}
+
+/// To go back to where the history stands is no step.
+#[test]
+fn going_back_to_where_it_stands_is_no_step() {
+    let (d, _, mut s) = project("kept-here", &[("a", plain("10 mm"))]);
+    hand_edit(&d, &mut s, "a", &plain("12 mm"));
+    let here = last(&s);
+    s.fill_parts().unwrap();
+    assert_ne!(last(&s), here, "a fill");
+    for version in [here, last(&s)] {
+        assert_eq!(restore(&mut s, &version).step, None, "{version}");
+    }
+}
+
 // ---- a part that does not parse when a step is made ------------------------------------
 
 /// Nobody deleted it: the step has the text it last had.

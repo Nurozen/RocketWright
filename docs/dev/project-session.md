@@ -63,7 +63,10 @@ ops -> `TomlStore::preview` -> eval (+library, +part lock) -> the rows of custom
   library (`generic:<id>`, `lib:<path>[#<designation>]`, or a designation;
   hash-mismatched files are not used). `StaticCheckDouble` (diagnostics and
   dimensions, zero physics) remains for write-path tests.
-- A no-op mutation writes nothing and records no step (D3).
+- A no-op mutation writes nothing and records no step (D3). A `history_restore` of
+  another version records one even when no file changes (`Session::goes_back`):
+  two steps may differ only in what the engine works out again, the headers and
+  rows of the part lock, and the app's undo finds its place from the steps alone.
 - Opening a writer session records `Project opened` (first time;
   `Project created` when RocketWright wrote the files itself) or `External edit`
   (files changed while no owner ran); an unchanged tree adds nothing.

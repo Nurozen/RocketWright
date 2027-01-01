@@ -7,7 +7,8 @@
 //! - **A step per snapshot-tree change** (D3): [`History::record`] returns
 //!   `None` when the tree equals the head's tree, so a no-op mutation, a
 //!   forwarded CLI write and the watcher event it triggers, and a replayed
-//!   FSEvents notification all collapse into at most one step.
+//!   FSEvents notification all collapse into at most one step. A restore that
+//!   moves the history asks for its step all the same ([`StepMeta::same`]).
 //! - **CAS**: every step is a `commit_as` on `refs/rw/history` whose first
 //!   parent must be the current head (`ExistingMustMatch`); a lost race
 //!   re-reads the head and retries, so concurrent writers never lose or
@@ -85,6 +86,8 @@ pub struct StepMeta {
     /// Files that were there and are not in the step, since they did not parse
     /// and no step before it has them.
     pub unread: Vec<String>,
+    /// Record it although the files are the head's.
+    pub same: bool,
     /// Unix seconds and the RFC 3339 form ([`crate::clock`]).
     pub time: (i64, String),
 }
@@ -314,7 +317,8 @@ impl History {
 
     // ---- recording --------------------------------------------------------------
 
-    /// Records `files` as a new step unless the tree equals the head's (D3).
+    /// Records `files` as a new step unless the tree equals the head's (D3) and
+    /// `meta` does not ask for one all the same.
     pub fn record(
         &self,
         files: &Snapshot,
@@ -327,7 +331,7 @@ impl History {
             let head = self.head()?;
             let (seq, prev_blobs) = match head {
                 Some(h) => {
-                    if self.commit_tree(h)? == tree {
+                    if !meta.same && self.commit_tree(h)? == tree {
                         return Ok(None);
                     }
                     let prev = self.step_of(h)?;
