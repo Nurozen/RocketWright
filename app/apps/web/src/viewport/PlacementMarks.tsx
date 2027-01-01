@@ -3,14 +3,19 @@ import * as THREE from "three/webgpu";
 import type { EvaluatedModel } from "@rw/contracts";
 import type { ViewportEngine } from "./engine.ts";
 import { AXIS_COLORS } from "./gizmo.ts";
-import { framesOf, type MateFrame, type MateTarget } from "./mates.ts";
+import { framesOf, type FaceOf, type MateFrame, type MateTarget } from "./mates.ts";
 
 export interface MatePick {
   armed: boolean;
   /** Clicks go through these: the part itself, and what is placed on it. */
   skip: ReadonlySet<string>;
   on: MateTarget | null;
+  /** Where the face `on` names is (body frame); null for a frame, or while that is not known. */
+  faceAt?: THREE.Matrix4 | null;
   words(target: MateTarget): string;
+  faceOf?: FaceOf;
+  /** The triangles of a face that can be picked, to show which one the pointer is on. */
+  corners?(target: MateTarget): Float32Array | null;
   onPick(target: MateTarget): void;
 }
 
@@ -78,6 +83,7 @@ export function MateMark({ mate }: { mate: MateOnScreen }) {
 /** The frame the open placement is on, as it lies in the rocket on screen. */
 export function mateFrame(mate: MatePick | null | undefined, evaluated: EvaluatedModel | null): MateFrame | null {
   const on = mate?.on ?? null;
+  if (on?.face !== undefined) return mate?.faceAt == null ? null : { component: on.component, frame: on.frame, at: mate.faceAt };
   const c = on === null ? undefined : evaluated?.components.find((o) => o.id === on.component);
   return c === undefined ? null : (framesOf(c).find((f) => f.frame === on!.frame) ?? null);
 }

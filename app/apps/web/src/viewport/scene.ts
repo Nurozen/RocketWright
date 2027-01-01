@@ -88,6 +88,9 @@ export const CAP_PROXY_KINDS = new Set(["parachute", "streamer", "shock_cord", "
 /** The section plane as every model starts with it: keeps world z <= 0 (cuts away the half toward the Iso/Side camera). */
 export const SECTION_PLANE = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
 
+/** The green of what the pointer is on, as on the Parts page (`topoMarks.ts`). */
+const FACE_MARK = { color: 0x7fe0d6, opacity: 0.55 };
+
 const depthOf = (b: THREE.Box3): number => (b.isEmpty() ? 0 : Math.max(Math.abs(b.min.z), Math.abs(b.max.z)));
 
 export class AssemblyModel {
@@ -128,6 +131,8 @@ export class AssemblyModel {
   /** Where each part's bounds were last found, and what they were. */
   private readonly boxes = new Map<string, { detail: Part["detail"]; at: THREE.Matrix4; box: THREE.Box3 }>();
   private readonly disposers: (() => void)[] = [];
+  /** Takes the marked face off (`markFace`). */
+  private faceMark: (() => void) | null = null;
   /** What `applyDetail` built (M3.0), for the probe. */
   detailReport: readonly { id: string; builder: string; meshes: number; triangles: number }[] = [];
   /** What `applyCuts` subtracted before this model was built (R2.4), for the DOM and probes. */
@@ -394,6 +399,30 @@ export class AssemblyModel {
     return this.parts.get(id)?.node.parent === this.whole;
   }
 
+  /** Lays a colour over a piece of part `id`, given as triangles in the body frame (m); null takes it off. Cut where the part is. */
+  markFace(id: string, corners: Float32Array | null): void {
+    this.faceMark?.();
+    this.faceMark = null;
+    const part = this.parts.get(id);
+    if (corners === null || part === undefined) return;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(corners, 3));
+    const material = new THREE.MeshBasicMaterial({ ...FACE_MARK, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.copy(part.node.position);
+    const cut = new THREE.ClippingGroup();
+    cut.clippingPlanes = [this.sectionPlane];
+    cut.enabled = this.sectionOn;
+    cut.rotation.x = BODY_TO_YUP_RX;
+    cut.add(mesh);
+    this.overlay.add(cut);
+    this.faceMark = () => {
+      this.overlay.remove(cut);
+      geometry.dispose();
+      material.dispose();
+    };
+  }
+
   isVisible(id: string): boolean {
     return this.parts.get(id)?.node.visible ?? false;
   }
@@ -446,6 +475,7 @@ export class AssemblyModel {
 
   dispose(): void {
     for (const fn of this.disposers.splice(0)) fn();
+    this.faceMark?.();
     this.caps.dispose();
     const seen = new Set<THREE.BufferGeometry>();
     for (const p of this.parts.values()) {

@@ -5,11 +5,13 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { componentRef, useAppState, type AppStore, type Placing } from "../../state/index.ts";
+import type { ComponentFaces, FaceSet } from "../../viewport/componentFaces.ts";
 import type { MateTarget } from "../../viewport/mates.ts";
 import type { SourceFilesLike } from "../components/source.ts";
 import { componentIdFor, documentWords, firstPlacement, followers, newPartOps, placementOps, readPlacement, type Component, type Placement } from "./placement.ts";
 import { flightNumbers } from "./placementCheck.ts";
 import { overlayOpen } from "./partOps.ts";
+import { useFaces, type Faces } from "./useFaces.ts";
 import { selectedComponentIds } from "../../state/slices/selection.ts";
 
 export interface OpenPlacement {
@@ -27,6 +29,10 @@ export interface OpenPlacement {
   skip: ReadonlySet<string>;
   components: readonly Component[];
   files: SourceFilesLike;
+  /** The faces of what it is on, once they are known. */
+  faces: FaceSet | null;
+  /** What is known of the faces of everything. */
+  allFaces: Faces;
   /** Only a new part's: one that is in the rocket has its own on the Components page. */
   material: string | null;
   setMaterial(material: string | null): void;
@@ -49,10 +55,11 @@ function usualMaterial(components: readonly Component[], document: string): stri
   return (parts.find((c) => c.shape.type === "part" && c.shape.document === document) ?? parts[0])?.material ?? null;
 }
 
-export function usePlacement(store: AppStore): OpenPlacement | null {
+export function usePlacement(store: AppStore, source: ComponentFaces | null = null): OpenPlacement | null {
   const placing = useAppState(store, (s) => s.ui.placing);
   const components = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? NO_COMPONENTS);
   const files = useAppState(store, (s) => s.project.snapshot?.files.files ?? NO_FILES) as SourceFilesLike;
+  const modelHash = useAppState(store, (s) => s.project.snapshot?.evaluated?.model_hash ?? null);
   const drafting = useAppState(store, (s) => s.draft.ops.length > 0);
   const [mine, setMine] = useState<{ of: Placing; value: Placement; material: string | null } | null>(null);
   const [armed, setArmed] = useState(false);
@@ -163,6 +170,8 @@ export function usePlacement(store: AppStore): OpenPlacement | null {
   }, [open, armed, cancel]);
 
   const skip = useMemo(() => (start === null ? new Set<string>() : followers(components, start.id)), [components, start]);
+  const on = own?.value.on.component ?? start?.value.on.component ?? null;
+  const allFaces = useFaces(source, modelHash, components, on, armed, skip);
   if (start === null) return null;
   const value = own?.value ?? start.value;
   const material = own?.material ?? null;
@@ -179,13 +188,14 @@ export function usePlacement(store: AppStore): OpenPlacement | null {
     skip,
     components,
     files,
+    faces: allFaces.known.get(value.on.component) ?? null,
+    allFaces,
     material,
     setMaterial: (m) => void show(value, m).catch(fail),
     change,
     placeOn(on) {
       setArmed(false);
-      const { face: _face, ...rest } = value;
-      void show({ ...rest, on, x: "", y: "", z: "", turn: "", flip: false }, material).catch(fail);
+      void show({ ...value, on, x: "", y: "", z: "", turn: "", flip: false }, material).catch(fail);
     },
     again: () => void show(value, material).catch(fail),
     commit,

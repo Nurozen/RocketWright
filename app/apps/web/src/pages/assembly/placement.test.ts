@@ -82,15 +82,28 @@ describe("a placement that is written", () => {
     expect(placementOps(lit, m.components, c, { ...readPlacement(lit, c)!, x: "0 mm", spin: "0 deg" })).toEqual([]);
   });
 
-  it("keeps a face it was put on, which cannot be written again from here", () => {
+  it("keeps what it is attached to while it stays on the face it is on, and takes another with another", () => {
     const target = { component: "carrier", face: "f1:face.x", label: "a rail" };
     const files = written(lit, [{ op: "add", path: "/c/light_strip/mount", value: { frame: "mid", on: target } as never }]);
     const m = read(files);
     const c = find(m, "light_strip");
     const now = readPlacement(files, c)!;
-    expect(now.face).toBe("a rail");
+    expect(now.on).toEqual({ component: "carrier", frame: "f1:face.x", face: "a rail" });
     const ops = placementOps(files, m.components, c, { ...now, x: "3 mm" });
     expect(ops.at(-1)).toEqual({ op: "add", path: "/c/light_strip/mount", value: { frame: "mid", on: target, offset: { x: "3 mm" } } });
+    expect(ops[0]).toMatchObject({ path: "/c/light_strip/attach", value: { to: "payload_tube.mid" } });
+  });
+
+  it("is on a face of a component by its lasting name, and belongs inside or outside as the face is", () => {
+    const on = (component: string, frame: string) => ({ component, frame, face: "flat face" });
+    const inside = place(lit, "carrier", { on: on("nose", "aft bore"), x: "2 mm" });
+    expect(inside.doc["mount"]).toEqual({ frame: "mid", on: { component: "nose", face: "aft bore", label: "flat face" }, offset: { x: "2 mm" } });
+    expect(inside.doc["attach"]).toMatchObject({ to: expect.stringMatching(/^nose\./) });
+    // Where that is has to be measured, which the preview core cannot.
+    expect(placed(inside.model, "carrier").mount!.status).toBe("pending");
+    for (const c of ["fins", "button_fore"]) expect(place(lit, "sled", { on: on(c, c === "fins" ? "flat_a.2" : "aft") }).doc["attach"]).toEqual({ to: "airframe.outer" });
+    const again = place(inside.files, "carrier", { on: { component: "payload_tube", frame: "mid" }, x: "" });
+    expect(again.doc["mount"]).toBeUndefined();
   });
 });
 
@@ -125,6 +138,8 @@ describe("what there is to choose", () => {
     expect(choices.map((c) => c.component.id)).not.toContain("light_strip");
     expect(mateWords(lit, all, { component: "payload_tube", frame: "aft" })).toEqual({ part: "Clear payload tube", frame: "aft end" });
     expect(mateWords(lit, all, { component: "nose", frame: "aft" })).toEqual({ part: "Nosecone", frame: "base" });
+    expect(mateWords(lit, all, { component: "nose", frame: "aft", face: "flat face, the aft, facing +X" })).toEqual({ part: "Nosecone", frame: "aft face" });
+    expect(mateWords(lit, all, { component: "fins", frame: "flat_a.2", face: "flat face" }).frame).toBe("side A of copy 2");
     expect(mateWords(lit, all, { component: "carrier", frame: "f45" }).frame).toBe(documentWords(lit, "carrier").frames.get("f45"));
     expect(ownFrames(lit, "carrier").map((f) => f.id)).toEqual(["fore", "mid", "aft", "f45"]);
   });

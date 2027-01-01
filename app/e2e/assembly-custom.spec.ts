@@ -124,7 +124,6 @@ test("K27: a custom part is marked in the tree, placed by a click in the view, a
   await expect.poll(() => written("sled")!.attach).toEqual({ to: "airframe.mid", at: "mid", offset: "-12 mm" });
   await expect(steps(page)).toHaveCount(before + 1, SLOW);
   await expect(line("cg")).toHaveText(/ aft$/, SLOW);
-  // The motor mount and its forward ring are there.
   if (real) {
     expect(await verdict(page)).toBe("bad");
     await expect(line("interference")).toHaveText("Electronics sled overlaps 2 parts");
@@ -134,6 +133,31 @@ test("K27: a custom part is marked in the tree, placed by a click in the view, a
   await expect.poll(() => written("sled")!.attach, SLOW).toEqual({ to: "electronics_bay.mid", at: "mid" });
   await expect(line("cg")).toHaveText(cg!, SLOW);
   if (real) expect(await verdict(page)).toBe("good");
+});
+
+test("K27: a part goes on any face of a component, which is named and lit under the pointer", async ({ page }) => {
+  test.skip(!real, "the stand-in lists no face that is not a frame too");
+  await openCut(page);
+  test.skip((await vp<string>(page, "backend")) === "none", "the view needs a renderer");
+  await openPlacement(page, "carrier");
+  await page.getByTestId("placement.on").click();
+  // The faces of a component come from the session, one component at a time.
+  const face: Mate = { component: "nose", frame: "aft bore" };
+  let at = { x: 0, y: 0 };
+  await expect(async () => void (at = await pointOn(page, face))).toPass(SLOW);
+  await page.mouse.move(at.x, at.y);
+  await expect(page.getByTestId("vp.mate-tip")).toHaveText("Nosecone · aft bore");
+  saveArtifact("placed", "face.png", (await page.screenshot()).toString("base64"));
+  await page.mouse.click(at.x, at.y);
+  await expect(placement(page)).toHaveAttribute("data-on", "nose.aft bore");
+  // It is drawn where it would go before anybody has measured the face: the balance moves with it.
+  await expect(page.getByTestId("vp.mate")).toHaveCount(1);
+  await expect(page.getByTestId("assembly.cg")).toHaveText(/ forward$/, SLOW);
+  await page.getByTestId("placement.accept").click();
+  await expect(placement(page)).toHaveCount(0, SLOW);
+  await expect.poll(() => written("carrier")!.mount).toEqual({ frame: "mid", on: { component: "nose", face: "aft bore", label: expect.stringContaining("aft bore") } });
+  await openPlacement(page, "carrier");
+  await expect(page.getByTestId("placement.on")).toHaveText("Nosecone · aft bore");
 });
 
 test("a part being placed is seen in what it goes in, named at every size, with the whole rocket at hand", async ({ page }) => {

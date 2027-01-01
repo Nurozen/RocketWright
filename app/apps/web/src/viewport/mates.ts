@@ -14,7 +14,10 @@ import { placedPart, type EvalComponent } from "./part-shapes.ts";
 
 export interface MateTarget {
   component: string;
+  /** A frame by its name, or a face by its lasting one. */
   frame: string;
+  /** Given for a face: it in words, as it was when it was picked. */
+  face?: string;
 }
 
 export interface MateFrame extends MateTarget {
@@ -47,7 +50,8 @@ const radius = (c: EvalComponent, side: "bore" | "outer"): number | null => {
   return typeof d === "number" && d > 0 ? d / 2 : null;
 };
 
-function axes(origin: readonly number[], x: readonly number[], z: readonly number[]): THREE.Matrix4 {
+/** The axes at `origin` with this z, and with x as near to that one as z allows. */
+export function axes(origin: readonly number[], x: readonly number[], z: readonly number[]): THREE.Matrix4 {
   const vz = new THREE.Vector3().fromArray([...z]).normalize();
   const vx = new THREE.Vector3().fromArray([...x]);
   vx.addScaledVector(vz, -vx.dot(vz)).normalize();
@@ -112,12 +116,15 @@ const DEPTH_SLACK = 0.002;
 /** Frames whose origin can be pointed at: the axis has its own test, along its length, and a wall is pointed at anywhere on it. */
 const isPoint = (f: MateTarget) => f.frame !== "axis" && f.frame !== "bore" && f.frame !== "outer";
 
+/** What a point of a typed component's surface is, by the faces the session lists; null when they are not known, or that one cannot be mounted on. */
+export type FaceOf = (c: EvalComponent, point: THREE.Vector3, normal: THREE.Vector3) => MateTarget | null;
+
 /**
  * What the pointer is on: the origin of a frame in sight nearby (of what is
  * under the pointer first, since two parts often end at one place), else the
  * axis where it can be seen, else the surface itself.
  */
-export function mateUnder(sight: MateSight, x: number, y: number, components: readonly EvalComponent[], skip: ReadonlySet<string>): MateTarget | null {
+export function mateUnder(sight: MateSight, x: number, y: number, components: readonly EvalComponent[], skip: ReadonlySet<string>, faceOf?: FaceOf): MateTarget | null {
   const hit = sight.surfaceAt(x, y, skip);
   const open = (d: number) => hit === null || d <= hit.distance + DEPTH_SLACK;
   let best: { target: MateTarget; score: number } | null = null;
@@ -146,6 +153,8 @@ export function mateUnder(sight: MateSight, x: number, y: number, components: re
       if (t > 0 && t < 1 && off <= ON_AXIS && open(a.distance + t * (b.distance - a.distance))) return { component: c.id, frame: "axis" };
     }
   }
+  const face = c.shape.type === "part" ? null : (faceOf?.(c, hit.point, hit.normal) ?? null);
+  if (face !== null) return face;
   const frame = frameOfSurface(c, hit.point, hit.normal);
   return frame === null ? null : { component: c.id, frame };
 }

@@ -177,6 +177,13 @@ function motorNeedsSidecar(evaluated: EvaluatedModel, check: CheckReport, commit
   return check.diagnostics.some((d) => d.code === "RW-W101" && !known.has(d.path ?? ""));
 }
 
+/** A part goes on a face of a component that the lock has no measure of: the core cannot place it, and the dry run has it measured. */
+function faceNotMeasured(evaluated: EvaluatedModel, committed: DeepReadonly<EvaluatedModel> | null | undefined): boolean {
+  const waits = (m: DeepReadonly<EvaluatedModel>) => m.components.filter((c) => c.shape.type === "part" && c.shape.mount?.status === "pending").map((c) => c.id);
+  const known = new Set(committed == null ? [] : waits(committed));
+  return waits(evaluated).some((id) => !known.has(id));
+}
+
 /** Runs the WASM preview when a version-matched core with `applyAndEval` is loaded. */
 function preview(ctx: SliceCtx, ops: PatchOp[]): Pick<DraftSlice, "preview" | "previewCheck" | "previewDeferred" | "previewError"> {
   const s = ctx.get();
@@ -191,7 +198,7 @@ function preview(ctx: SliceCtx, ops: PatchOp[]): Pick<DraftSlice, "preview" | "p
     const named = (evaluated: EvaluatedModel): EvaluatedModel => withPartNames({ evaluated, files: s.project.snapshot!.files as never }).evaluated;
     if (core.applyAndCheck !== undefined) {
       const d = core.applyAndCheck(req);
-      const deferred = motorNeedsSidecar(d.evaluated, d.check, s.project.snapshot?.check);
+      const deferred = motorNeedsSidecar(d.evaluated, d.check, s.project.snapshot?.check) || faceNotMeasured(d.evaluated, s.project.snapshot?.evaluated);
       return { preview: named(d.evaluated), previewCheck: deferred ? null : d.check, previewDeferred: deferred, previewError: null };
     }
     return { preview: named(core.applyAndEval(req)), previewCheck: null, previewDeferred: false, previewError: null };

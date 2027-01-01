@@ -57,7 +57,7 @@ export interface DraftSlice {
   preview: EvaluatedModel | null;
   /** Static check of `preview` (live CG/CP while editing), when the core provides it. */
   previewCheck: CheckReport | null;
-  /** The check is left to the sidecar's dry run: this rocket's motor is one the WASM core cannot load. */
+  /** The check is left to the sidecar's dry run: this rocket's motor is one the WASM core cannot load, or a part is put on a face that nobody has measured. */
   previewDeferred: boolean;
   previewError: string | null;
   /** Sidecar `model.patch` dry-run delta for the current ops. */

@@ -9,12 +9,16 @@ import { Icon, type IconName } from "../../shell/Icon.tsx";
 import { useAppState, type AppStore, type Units } from "../../state/index.ts";
 import { DiagnosticText, diagnosticPlainText } from "../../ui/DiagnosticText.tsx";
 import { displayUnit, parseLiteral, trimNum } from "../../ui/fields/units.ts";
+import { faceWords } from "../../viewport/componentFaces.ts";
 import { isZero, mateChoices, mateWords, onAxis, onWall, ownFrames, sourceOf } from "./placement.ts";
 import { partResults, placementFault, type Tone, type Verdict } from "./placementCheck.ts";
 import type { OpenPlacement } from "./usePlacement.ts";
 import "./placement.css";
 
 export const PLACEMENT_WIDTH = 304;
+
+/** Before a face in the list of what a part can go on: a frame can have the same name. */
+const FACE = "face:";
 
 interface SizeUnit {
   /** As the sources write it. */
@@ -141,11 +145,14 @@ export function PlacementPanel({ store, open }: { store: AppStore; open: OpenPla
 
   const { on } = value;
   const target = components.find((c) => c.id === on.component);
-  const words = value.face !== undefined ? { part: target?.name ?? on.component, frame: value.face } : mateWords(files, components, on);
-  const axial = value.face === undefined && onAxis(on.frame);
-  const wall = value.face === undefined && onWall(on.frame);
+  const words = mateWords(files, components, on);
+  const face = on.face !== undefined;
+  const axial = !face && onAxis(on.frame);
+  const wall = !face && onWall(on.frame);
   const choices = mateChoices(components, open.skip);
-  const listed = choices.some((g) => g.component.id === on.component && g.frames.includes(on.frame));
+  // Also those the view cannot tell from their neighbours: a face that is not drawn can only be named here.
+  const faces = (open.faces?.faces ?? []).filter((f) => f.frame != null);
+  const listed = face ? faces.some((f) => f.name === on.frame) : choices.some((g) => g.component.id === on.component && g.frames.includes(on.frame));
   const mate = `${on.component}.${on.frame}`;
   const length = lengthIn(units);
   const frames = ownFrames(files, open.document);
@@ -170,7 +177,8 @@ export function PlacementPanel({ store, open }: { store: AppStore; open: OpenPla
       aria-labelledby={titleId}
       data-testid="placement"
       data-part={open.id}
-      data-on={value.face === undefined ? mate : undefined}
+      data-on={mate}
+      data-face={face ? "true" : undefined}
       data-state={draft.stale ? "stale" : open.saving ? "saving" : problem !== null ? "refused" : open.edited ? "edited" : "saved"}
       style={{ width: PLACEMENT_WIDTH }}
       onSubmit={(e) => {
@@ -240,13 +248,15 @@ export function PlacementPanel({ store, open }: { store: AppStore; open: OpenPla
               <select
                 data-testid="placement.on-list"
                 aria-label="Placed on, from a list"
-                value={value.face === undefined ? mate : ""}
+                value={face ? FACE + mate : mate}
                 onChange={(e) => {
-                  const [component = "", frame = ""] = e.currentTarget.value.split(".");
-                  open.placeOn({ component, frame });
+                  const { value: v } = e.currentTarget;
+                  const picked = v.startsWith(FACE) ? faces.find((f) => `${FACE}${on.component}.${f.name}` === v) : undefined;
+                  const [component = "", frame = ""] = v.split(".");
+                  open.placeOn(picked === undefined ? { component, frame } : { component: on.component, frame: picked.name, face: picked.label });
                 }}
               >
-                {!listed && <option value={value.face === undefined ? mate : ""}>{`${words.part} · ${words.frame}`}</option>}
+                {!listed && <option value={face ? FACE + mate : mate}>{`${words.part} · ${words.frame}`}</option>}
                 {choices.map(({ component, frames: all }) => (
                   <optgroup key={component.id} label={component.name}>
                     {all.map((frame) => (
@@ -256,6 +266,15 @@ export function PlacementPanel({ store, open }: { store: AppStore; open: OpenPla
                     ))}
                   </optgroup>
                 ))}
+                {faces.length > 0 && (
+                  <optgroup label={`Faces of ${target?.name ?? on.component}`}>
+                    {faces.map((f) => (
+                      <option key={f.name} value={`${FACE}${on.component}.${f.name}`} title={f.label}>
+                        {`${words.part} · ${faceWords(f.name)}`}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </span>
           </span>
@@ -290,7 +309,7 @@ export function PlacementPanel({ store, open }: { store: AppStore; open: OpenPla
           </button>
         </div>
         {tilted && <SizeField label="Tilt" testId="placement.tilt" value={value.turn} unit={DEGREES} title="About the upright axis" onChange={(turn) => open.change({ turn })} />}
-        {(wall || (!axial && !isZero(value.spin))) && <SizeField label="Around" testId="placement.around" value={value.spin} unit={DEGREES} title="Around the axis of the rocket" onChange={(spin) => open.change({ spin })} />}
+        {(wall || face || (!axial && !isZero(value.spin))) && <SizeField label="Around" testId="placement.around" value={value.spin} unit={DEGREES} title="Around the axis of the rocket" onChange={(spin) => open.change({ spin })} />}
         {problem !== null && (
           <p className="rw-place__said" role="alert" data-testid="placement.problem">
             <DiagnosticText text={problem} />

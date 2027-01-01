@@ -647,9 +647,19 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
 - **What can be picked** (`viewport/mates.ts`): the computed frames of every
   component (ends, middle, axis, bore, outside) and the mate frames of placed
   parts. Each frame has to lie where the model puts a part mounted on it; the
-  tests compare the two. The session gives the app no faces of the other
-  components, so a click on a surface means the frame it belongs to. A mount on
-  a named face is shown and kept.
+  tests compare the two. So can any face of the rocket's own components
+  (`viewport/componentFaces.ts`): `component.faces` lists them with a mesh in
+  the rocket's axes, and the point that was clicked is looked up on that mesh,
+  because the rocket that is drawn has no names. Each list takes the worker
+  0.2 to 2 s, so they are fetched one at a time while picking is on, what the
+  pointer is on first; until one is there, a click on that component means a
+  frame. A face that is a frame too is written as the frame (`frameOfFace`): a
+  tube's wall always, a flat end only for a part that goes by its own end,
+  because the frame there lies along the rocket and the face's looks out of it.
+  A face that is not `drawn` is only in the list.
+- **A face just picked has not been measured**, and the preview core cannot
+  place a part on it. `facePlace.ts` draws the part there by the rule of
+  `mount.rs`, and the numbers come from the dry run, which has it measured.
 - **Nothing is written** until the tick: the edits are one draft, and one step.
   Undo with the panel open takes the draft away and nothing else. A placement
   the model cannot be worked out with is refused.

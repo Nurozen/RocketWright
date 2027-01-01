@@ -359,7 +359,7 @@ export function AssemblyViewport({
     const r0 = wrap.getBoundingClientRect();
     fit(r0.width, r0.height);
     void engine.init().then((b) => alive && setBackend(b));
-    window.__rwViewport = probeApi(engine, canvas, (x, y) => mateUnder(engine, x, y, live.current.evaluated?.components ?? [], live.current.mate?.skip ?? new Set()));
+    window.__rwViewport = probeApi(engine, canvas, (x, y) => mateUnder(engine, x, y, live.current.evaluated?.components ?? [], live.current.mate?.skip ?? new Set(), live.current.mate?.faceOf));
     // The broker host (agent viewport_render / set_camera) drives this engine.
     const ctrl: ViewportController = {
       ready: () => engine.model !== null && engine.backend !== "pending",
@@ -448,10 +448,37 @@ export function AssemblyViewport({
   }, [insetRight]);
 
   // The marks are drawn with a frame of the scene, and a change of theirs moves nothing in it.
-  const markKey = `${mate?.on?.component ?? ""}.${mate?.on?.frame ?? ""}|${stations.map((s) => `${s.id}:${s.x}:${s.was ?? ""}`).join()}`;
+  const markKey = `${mate?.on?.component ?? ""}.${mate?.on?.frame ?? ""}${mate?.faceAt == null ? "" : ":face"}|${stations.map((s) => `${s.id}:${s.x}:${s.was ?? ""}`).join()}`;
   useEffect(() => engineRef.current?.invalidate(), [markKey]);
   const armed = mate?.armed === true;
   useEffect(() => setOver(null), [armed]);
+  // What is known of the faces came in while the pointer rested: what it says is what a click takes.
+  const faceOf = mate?.faceOf;
+  useEffect(() => {
+    const { mate: m, evaluated: e } = live.current;
+    const engine = engineRef.current;
+    if (engine === null || m == null || e === null) return;
+    setOver((was) => {
+      if (was === null) return null;
+      const target = mateUnder(engine, was.x, was.y, e.components, m.skip, m.faceOf);
+      return target === null ? null : { ...was, target };
+    });
+  }, [faceOf]);
+  // Which face of a part it is that a click would take.
+  const overFace = armed && over?.target.face !== undefined ? over.target : null;
+  useEffect(() => {
+    const engine = engineRef.current;
+    const m = engine?.model;
+    const corners = overFace === null ? null : (live.current.mate?.corners?.(overFace) ?? null);
+    if (engine == null || m == null || corners === null) return;
+    m.markFace(overFace!.component, corners);
+    engine.invalidate();
+    return () => {
+      m.markFace(overFace!.component, null);
+      engine.invalidate();
+    };
+    // By what it is and not by the object: it is made anew with each move of the pointer.
+  }, [overFace?.component, overFace?.frame]);
 
   const under = (ev: ReactPointerEvent<HTMLCanvasElement>): { target: MateTarget; x: number; y: number } | null => {
     const { mate: m, evaluated: e } = live.current;
@@ -459,7 +486,7 @@ export function AssemblyViewport({
     if (engine === null || m == null || e === null) return null;
     const r = ev.currentTarget.getBoundingClientRect();
     const [x, y] = [ev.clientX - r.left, ev.clientY - r.top];
-    const target = mateUnder(engine, x, y, e.components, m.skip);
+    const target = mateUnder(engine, x, y, e.components, m.skip, m.faceOf);
     return target === null ? null : { target, x, y };
   };
 

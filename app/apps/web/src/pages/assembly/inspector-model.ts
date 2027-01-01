@@ -156,7 +156,7 @@ function partAttachmentRows(c: Comp, model: DeepReadonly<EvaluatedModel>, files:
   };
   const frame = ownFrames(files, c.shape.type === "part" ? c.shape.document : "").find((f) => f.id === p.frame)?.words ?? p.frame;
   return [
-    { key: "mount", label: "On", value: `${on.part} · ${p.face ?? on.frame}` },
+    { key: "mount", label: "On", value: `${on.part} · ${on.frame}` },
     { key: "frame", label: "By its", value: frame },
     { key: "offset", label: "Offset", value: [p.x, ...(isZero(p.y) && isZero(p.z) ? [] : [p.y, p.z])].map(length).join(", ") },
   ];

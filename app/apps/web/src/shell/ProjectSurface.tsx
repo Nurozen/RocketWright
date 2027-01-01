@@ -42,6 +42,7 @@ import { createAppStore, useAppState } from "../state/store.ts";
 import { restoredViewOptions, viewOptionsOf } from "../state/slices/ui.ts";
 import { browserGlbDeps } from "../viewport/glb-source.ts";
 import { browserKernelMeshDeps } from "../viewport/kernel-source.ts";
+import { projectComponentFaces } from "../viewport/componentFaces.ts";
 import { projectPartShapes } from "../viewport/part-shapes.ts";
 import { ConnectedShell, type PageSlots } from "./ConnectedShell.tsx";
 import type { CommandHandlers } from "./commands.ts";
@@ -183,7 +184,8 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
   // What Fabricate and Quick export ask with: a custom part's preview is drawn from the meshes the Parts page draws.
   const exportClient = useMemo(() => withPartPreviews(client, httpBase, meshDeps), [client, httpBase, meshDeps]);
   const glbDeps = useMemo(() => browserGlbDeps(import.meta.env.BASE_URL, projectPartShapes(client, projectId, httpBase, meshDeps)), [client, projectId, httpBase, meshDeps]);
-  const assembly = useMemo(() => assemblySlots(store, glbDeps, client, httpBase), [store, glbDeps, client, httpBase]);
+  const faces = useMemo(() => projectComponentFaces(client, projectId, httpBase, meshDeps), [client, projectId, httpBase, meshDeps]);
+  const assembly = useMemo(() => assemblySlots(store, glbDeps, client, httpBase, faces), [store, glbDeps, client, httpBase, faces]);
   const [componentsUi] = useState(createComponentsUi);
   const [previewUi] = useState(() => createPreviewUi());
   const components = useMemo(() => componentsSlots(store, client, glbDeps, componentsUi), [store, client, glbDeps, componentsUi]);

@@ -6,13 +6,15 @@
  * toolbar control drives `ui` state the viewport applies.
  */
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ViewId } from "@rw/contracts";
+import type { EvaluatedModel, ViewId } from "@rw/contracts";
 import { MENTION_EVENT } from "../../embed/mention.ts";
 import { ADD_FIRST_PART, FIRST_PART_HINT, componentRef, useAppState, type AppStore, type Units } from "../../state/index.ts";
 import { matchesRailSearch, NO_RAIL_MATCHES, useRailSearch } from "../../shell/railSearch.ts";
 import { selectedComponentIds } from "../../state/slices/selection.ts";
 import { Menu, MenuButton } from "../../ui/Menu.tsx";
 import { AssemblyViewport } from "../../viewport/AssemblyViewport.tsx";
+import { faceCorners, faceFrame, faceUnder, frameOfFace, type ComponentFaces } from "../../viewport/componentFaces.ts";
+import type { FaceOf, MateTarget } from "../../viewport/mates.ts";
 import type { EngineState, FitMargin } from "../../viewport/engine.ts";
 import { isLit } from "../../viewport/night.ts";
 import type { AssemblyModel } from "../../viewport/scene.ts";
@@ -29,7 +31,8 @@ import { partMenuItems, treeMenuItems } from "./PartActions.tsx";
 import { AssemblyStatus } from "./AssemblyStatus.tsx";
 import { openPlacement } from "./openPlacement.ts";
 import { looseParts, partMarks, usePartList } from "./partMarks.ts";
-import { mateWords } from "./placement.ts";
+import { placedOnFace, waitingMounts } from "./facePlace.ts";
+import { isEnd, mateWords } from "./placement.ts";
 import { PLACEMENT_WIDTH, PlacementPanel } from "./PlacementPanel.tsx";
 import { usePlacement } from "./usePlacement.ts";
 import type { MatePick, Station } from "../../viewport/PlacementMarks.tsx";
@@ -43,9 +46,9 @@ export interface AssemblySlots {
   navAdd: ReactNode;
 }
 
-export function assemblySlots(store: AppStore, glbDeps: GlbDeps, client: RpcLike | null = null, httpBase = ""): AssemblySlots {
+export function assemblySlots(store: AppStore, glbDeps: GlbDeps, client: RpcLike | null = null, httpBase = "", faces: ComponentFaces | null = null): AssemblySlots {
   return {
-    content: <AssemblyWorkspace store={store} glbDeps={glbDeps} />,
+    content: <AssemblyWorkspace store={store} glbDeps={glbDeps} faces={faces} />,
     toolbar: <AssemblyToolbarSlot store={store} client={client} httpBase={httpBase} />,
     nav: <ComponentTreeSlot store={store} />,
     navAdd: <AddPartButton store={store} />,
@@ -69,18 +72,51 @@ export function mentionInChat(id: string, label: string): void {
   window.dispatchEvent(new CustomEvent(MENTION_EVENT, { detail: { ref: componentRef(id), label } }));
 }
 
-export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps: GlbDeps }) {
+export function AssemblyWorkspace({ store, glbDeps, faces = null }: { store: AppStore; glbDeps: GlbDeps; faces?: ComponentFaces | null }) {
   // D5: the viewport meshes the committed model (the sidecar's mirror) with
   // rw-wasm; while a draft is open it meshes the wasm preview instead (I4).
   const committed = useAppState(store, (s) => s.project.snapshot?.evaluated ?? null);
   const preview = useAppState(store, (s) => s.draft.preview);
-  const evaluated = preview ?? committed;
   const check = useAppState(store, (s) => s.project.snapshot?.check ?? null);
   const ui = useAppState(store, (s) => s.ui);
   const refs = useAppState(store, (s) => s.selection.refs);
   const files = useAppState(store, (s) => s.project.snapshot?.files.files);
   const selected = useMemo(() => selectedComponentIds(refs), [refs]);
-  const placement = usePlacement(store);
+  const placement = usePlacement(store, faces);
+  const measured = useAppState(store, (s) => s.draft.delta?.changed);
+  const { allFaces, value: place } = placement ?? { allFaces: undefined, value: undefined };
+  const onFace = useMemo(() => {
+    const face = place?.on.face === undefined ? undefined : allFaces?.known.get(place.on.component)?.faces.find((f) => f.name === place.on.frame);
+    return face === undefined ? null : faceFrame(face);
+  }, [place, allFaces]);
+  const placedId = placement?.id;
+  const evaluated = useMemo(() => {
+    const shown = (preview ?? committed) as EvaluatedModel | null;
+    // Put on a face just now, it has no place yet in what the preview core knows.
+    if (shown === null || placedId === undefined || place === undefined || onFace === null || !waitingMounts(shown).includes(placedId)) return shown;
+    return placedOnFace(shown, committed as EvaluatedModel | null, placedId, place, onFace, measured);
+  }, [preview, committed, placedId, place, onFace, measured]);
+  const along = place === undefined || isEnd(place.frame);
+  const faceOf = useCallback<FaceOf>(
+    (c, point, normal) => {
+      const set = allFaces?.known.get(c.id);
+      if (set === undefined) allFaces?.want(c.id);
+      const i = set?.mesh == null ? null : faceUnder(set.mesh, point, normal);
+      const face = i === null ? undefined : set!.faces.find((f) => f.name === set!.mesh!.faces[i]!.name);
+      if (face?.frame == null) return null;
+      const frame = frameOfFace(c, face, along);
+      return frame !== null ? { component: c.id, frame } : { component: c.id, frame: face.name, face: face.label };
+    },
+    [allFaces, along],
+  );
+  const corners = useCallback(
+    (t: MateTarget) => {
+      const mesh = allFaces?.known.get(t.component)?.mesh;
+      const i = mesh?.faces.findIndex((f) => f.name === t.frame) ?? -1;
+      return i < 0 ? null : faceCorners(mesh!, i);
+    },
+    [allFaces],
+  );
   const placing = placement?.id ?? null;
   const mateOn = placement?.value.on.component;
   // Close up on what is placed and what it is on; to pick what it goes on, and when the person asks, all of the rocket.
@@ -127,7 +163,10 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
       : {
           armed: placement.armed,
           skip: placement.skip,
-          on: placement.value.face === undefined ? placement.value.on : null,
+          on: placement.value.on,
+          faceAt: onFace,
+          faceOf,
+          corners,
           words: (t) => {
             const w = mateWords(placement.files, placement.components, t);
             return `${w.part} · ${w.frame}`;
