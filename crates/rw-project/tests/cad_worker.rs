@@ -139,6 +139,12 @@ fn a_hang_ends_at_its_own_deadline() {
 }
 
 #[test]
+fn a_limit_past_what_a_clock_counts_is_none() {
+    let cad = supervisor(|l| l.call = Duration::MAX);
+    ping(&cad, CadRole::Sketch);
+}
+
+#[test]
 fn memory_over_the_limit_ends_the_call() {
     let cad = supervisor(|l| l.memory_bytes = 200 << 20);
     let request = test(

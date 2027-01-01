@@ -18,8 +18,12 @@ time, so a file outlives any one kernel.
   default is what a missing one means, and must never change.
 - **One text per document.** Fixed key order, one spelling for a unit, one line
   for each sketch item and reference. `rw fmt` and every edit write that text,
-  so a changed number is one changed line. Comments stay beside what they were
-  written on; comments inside `[features.record]` do not.
+  so a changed number is one changed line. Comments stay with what they were
+  written on: a feature or sketch item by its id, a reference by what it names,
+  a look through `PartDoc::paint` (change `appearances` in no other way). What
+  was written inside something that gets one line, such as a
+  `[[features.entities]]` table, goes over that line. Only comments inside
+  `[features.record]` are not kept.
 - **Ids are given once.** `f3`, `l12`: letters and a number from the document's
   `next_id`, which only rises. Persistent names of faces are made from ids, so
   an id used again would silently mean another face. Ids of sketch items are one
@@ -39,6 +43,13 @@ The language is the rocket's (`rw_model::expr`), read with other roots
 `c.<id>.<field>` are the rocket's. The document only checks that an expression
 parses and that its own parameters exist; the session finds the values and
 sends the worker a number for each (`rw_part::worker::PartSource`).
+
+Reading and working out an expression are calls in calls, and a stack that runs
+out ends the program with everything else it was doing. So `expr.rs` has a limit
+for each way to go deeper: 64 parentheses, signs, powers or calls in one another
+and 500 operators in one expression (`RW-E040`), and so much of a chain of values
+that read one another (`RW-E046`). A test holds them to a small stack; a new kind
+of expression has to count too.
 
 ## The feature table
 
@@ -69,7 +80,7 @@ Some rules a row cannot say; the adapter checks them and refuses the feature:
 - A **thicken** takes curves of one sketch, or faces of one body. Its sides are
   named by the first curve as it was drawn, or by the material.
 - A **thread**'s face is within half a pitch of the thread's own size, and it has
-  30 turns at most when it is modelled. The kernel would move a face of any size to
+  60 turns at most when it is modelled. The kernel would move a face of any size to
   it. A cosmetic one has the same rules but for the turns.
 - An **emboss**'s sketch lies on its face, or touches it when it is round, and
   every outline is wholly on it.
@@ -120,17 +131,33 @@ value, every expression in `uses`, the shape and place of every component
 changes, the key is another one, there is no row, and the part is `pending`. An
 older row is never shown in its place. Whatever is added to a document that the
 shape depends on has to reach the key: a new kind of reference to something
-outside the document goes into `lock_header` and `Resolver::inputs`.
+outside the document goes into `lock_header` and `Resolver::inputs`. The same
+goes for a component: fins say no radius, the producer finds it on their body, so
+what it finds it from is in `shape_digest` and in the key of a face
+(`solid_digest`) too (`ground`).
 
 Three identities, one job each:
 
 | | Made from | Says |
 |---|---|---|
-| build key (`build_key`) | the row key and the kernel's pin | which cached result this is |
+| build key (`build_key`) | the row key and the pin of what built it | which cached result this is |
 | project revision (`project_revision`) | every source text, every library file a part uses | whether a planned change is out of date |
 | part revision (`part_revision`) | the document, its records, its current row | whether this one part has changed |
 
-The row does not depend on the pin, so an updated kernel leaves a project's
+The pin is `<tag>@<commit>+<patches>.<revision>`, as
+`v0.79.0@5aa5a232...+579d1e6c2bee.1`: the kernel's source, 12 hex digits of a hash
+of our patches to it (`third_party/solidcraft/patches/`), and the number in
+`cad/RESULT_REVISION`, which says what our own code makes of a part. `cad/identity.rs`
+reads the three, for the worker and for the CLI, so the two also refuse each other
+when one of the three differs. `cargo xtask cad-identity` prints it. **Raise
+`cad/RESULT_REVISION` in every commit to `cad/crates/` after which some part, its
+names, its features or its mesh comes out as anything else**; without that, a
+project goes on with what an older build made of its parts. Nothing can check
+that no part changed, so `make cad-sync-gate` lists the commits since the last time.
+A row from before the last two were in the pin has `<tag>@<commit>` alone. It is
+taken for another kernel's, like any other pin that is not this one.
+
+The row key does not depend on the pin, so an updated kernel leaves a project's
 numbers alone until somebody accepts new ones. Each row another pin made is built
 again and compared ([project-session.md](project-session.md)); what differs is told
 and nothing is written.
@@ -247,7 +274,7 @@ A component of `type = "part"` places a document: values for its parameters
 - **Mass** is volume times density, or the stated mass, for one copy, before the
   copies are placed. `override.mass` is that of all copies. The inertia of the
   row is scaled by the mass.
-- **What it is left out of**: aerodynamics (`RW-W152` for one on the outside),
+- **What it is left out of**: aerodynamics (`RW-W152` for one that is outside),
   `cut` (`RW-E057`), overlap and protrusion (it is no ring about the axis; it
   does take its volume out of a recovery bay), and the thin-wall check. It is
   not exported with the rocket's own parts but by its document, and an `.ork`
@@ -268,10 +295,9 @@ caller is told is made from the definitions here and never written twice:
   Schema, which the app server asks for because the dialogs are made from it.
 - Names and labels come from the worker. A command compares them and returns
   them; it never takes one apart.
-- Why a feature fails is the worker's to say. `session/parts/why.rs` goes over
-  it once, as the build comes in and before it is kept: it takes out zeros that
-  say nothing, and where the kernel names no size (a variable fillet) it has the
-  part built with others, to say which end and edge is at fault and what builds.
+- Why a feature fails is the worker's to say, with the size that builds, and the
+  Session passes it on as it is. The app reads the field and the size out of the
+  hint (`featureText.ts`): keep its words when you change them in the worker.
 - An id is assigned by the session (`id_prefix` and a number), so an op names
   what an earlier op of its call made by the name it gave.
 
@@ -300,9 +326,21 @@ caller has to know beyond the types.
   `projected` entity or a `pierce`.
   - `rules` says of each constraint and dimension whether it holds, contradicts
     others or repeats them, `free` what can still move, `status` the worst of it.
-    Of a conflict it names the rules that are not met where the solver stopped.
-    The others that take part in it are the Session's to find
-    (`project-session.md`, `part_sketch`).
+    Of a conflict every rule that takes part is marked, which the solver does not
+    say: it names those it left unmet. `sketch/fights.rs` takes rules away until
+    what is left no longer fights, for each of those that were named. Each such
+    question is a solve, and it ends after 120 of them with what it has. A built
+    sketch that fails says the same.
+  - Two lines that are to be square and are drawn along each other leave a solver
+    where turning either way changes nothing. When such a sketch does not solve,
+    one of them is turned first (`Sketch::give_way`) and it is solved again, in a
+    build too, so a document that was saved that way builds.
+  - `unseen` has the `projected` entities that cannot be projected, each with
+    the reason. The rest is solved without them, and without the constraints and
+    dimensions on them. A build of such a sketch fails.
+  - An edge is projected as what is seen of it: a round one on its side is a
+    line, and one that is neither straight nor round is the kernel's own spline,
+    with a start and an end that constraints can name.
   - It does not say where the sketch lies: `rw_part::plane`, or a build.
   - `regions.closed` are the regions, with the lists of ids a document's
     `profiles` takes, and `regions.faults` the loops that are open, cross
@@ -322,16 +360,23 @@ caller has to know beyond the types.
     pointer rests, until it no longer does, and the whole sketch gives way.
   - `turned` lists the arcs whose `start` and `end` a drag has exchanged.
     Exchange them in the document as well when the positions are written down.
-- **A DXF or an SVG** becomes ordinary entities, and nothing in the document says
-  where they came from. `rw-project`'s `linework` reads both, from the published
-  DXF Reference and SVG 2. Lines, circles, arcs and ellipses stay what they are.
-  A Bézier within 5e-4 of its radius of an arc is an arc, because that is how
-  other programs draw one; any other, a B-spline and a piece of an ellipse become
-  splines within 0.01 mm of the curve, or a thousandth of its size where that is
-  less. That holds because `pen.rs` works out the same spline through points as
-  the worker: change the two together. Ends within 1 µm are one point, so an
-  outline is closed. More than 1,500 curves, or 6,000 points on splines, are
-  refused.
+- **A DXF or an SVG** becomes ordinary entities, and nothing in the document
+  says where they came from. `rw-project`'s `linework` reads both, from the
+  published DXF Reference and SVG 2. An entity that an SVG declares as plain
+  text is read, as Illustrator writes them; one that is not known matters only
+  in an attribute that is read. Lines, circles, arcs and ellipses stay what they
+  are. A Bézier within 5e-4 of its radius of an arc is an arc, because that is
+  how other programs draw one. The error of theirs falls with the sixth power of
+  the turn, so an arc of less than a quarter has to be that much nearer, down to
+  what a spline keeps to; a gently bent curve is near to some large circle and
+  would lie visibly off it. Any other, a B-spline and a piece of an ellipse
+  become splines within 0.01 mm of the curve, or a thousandth of its size where
+  that is less. That holds because `pen.rs` works out the same spline through
+  points as the worker: change the two together. Ends within 1 µm are one point,
+  so an outline is closed; an arc whose ends meet is a circle when it goes
+  round, and what is shorter than that is left out and counted. More than 1,500
+  curves, or 6,000 points on splines, are refused before they are worked out:
+  one curve can hold the whole file, and the session waits for it.
 - **`apply_sketch_tool`** draws a shape in a sketch or changes it by a tool. It
   takes what `solve_sketch` takes, the tool with what was picked for it
   (`SketchTool`), and the document's `next_id`; it answers the whole changed

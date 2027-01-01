@@ -6,7 +6,7 @@
  * method, see `rpc-fields.test.ts`) answers `invalid_params` instead.
  */
 import { describe, expect, it } from "vitest";
-import type { JsonObject, RpcMethod } from "@rw/contracts";
+import type { JsonObject, RpcMethod, schema } from "@rw/contracts";
 import { RpcFail } from "../src/rpc/errors.ts";
 import { cfdImportArgs, checkFields, componentFacesArgs, componentOutlinesArgs, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, libraryQuery, motorSearchArgs, motorShowArgs, partDraftArgs, partEditArgs, partGetArgs, partHelpArgs, partImportBodyArgs, partMeasureArgs, partNamesArgs, partSketchArgs, projectCreateArgs, renderArgs, thrustcurveFetchQuery, thrustcurveSearchQuery } from "../src/rpc/params.ts";
 
@@ -113,6 +113,37 @@ describe("RPC params refuse unknown fields", () => {
     const request = { projectId, format: "step", path: "exports/shroud.step", part: "shroud" };
     expect(exportFileArgs(request)).toEqual({ format: "step", path: "exports/shroud.step", part: "shroud" });
     expect(refusal(() => exportFileArgs({ ...request, part: 3 })).code).toBe("invalid_params");
+  });
+
+  it("export.file passes every field it takes on, and export.preview all but those of a write", () => {
+    // `Required`: a field added to the contract does not compile until it is here.
+    const all: Required<schema.ExportFileIn> = {
+      format: "step",
+      path: "exports/all.step",
+      config: "default",
+      run: "r1",
+      allow_outside: true,
+      part: "sled",
+      assembly: true,
+      components: ["payload_tube", "carrier"],
+      include_children: true,
+      merge: true,
+      instances: "all",
+      placement: "design",
+      tolerance: "0.1 mm",
+      tab_slots: false,
+      slot_clearance: "0.2 mm",
+      min_wall: "0.8 mm",
+      bed: ["220 mm", "220 mm", "250 mm"],
+      dry_run: true,
+      approved: { model_hash: "0".repeat(64), files: ["all.step"], options_digest: "1".repeat(64) },
+    };
+    const request = { ...all, projectId } as unknown as JsonObject;
+    expect(() => checkFields("export.file", request)).not.toThrow();
+    expect(exportFileArgs(request)).toEqual(all);
+    const { path: _path, allow_outside: _outside, dry_run: _dry, approved: _approved, ...shown } = all;
+    expect(exportPreviewArgs(request)).toEqual(shown);
+    expect(refusal(() => exportFileArgs({ ...request, assembly: "yes" })).code).toBe("invalid_params");
   });
 
   it("an absent (undefined) field is not a field", () => {

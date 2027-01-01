@@ -22,6 +22,8 @@ export interface SidecarConnection extends SidecarLike {
   subscribe(uri: string): Promise<unknown>;
   unsubscribe(uri: string): Promise<unknown>;
   readJson(uri: string): Promise<unknown>;
+  /** Optional for test doubles. */
+  readMesh?(key: string): Promise<Buffer | undefined>;
   serverVersion(): { name: string; version: string } | undefined;
   pid(): number | null;
 }
@@ -182,6 +184,10 @@ export class SidecarSupervisor implements SidecarLike {
 
   async callTool(name: string, args: Record<string, unknown>, meta: Record<string, unknown>): Promise<SidecarCallResult> {
     return (await this.ready()).callTool(name, args, meta);
+  }
+
+  async readMesh(key: string): Promise<Buffer | undefined> {
+    return (await this.ready()).readMesh?.(key);
   }
 
   // ---- internals ----

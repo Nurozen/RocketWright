@@ -9,7 +9,7 @@ use std::path::Path;
 
 use rw_api::{
     ApiError, ApiErrorCode, CallCtx, ExportFileIn, ExportFormat, ExportInstances, ExportOut,
-    ExportPlacement, ImportFileIn, ImportKind, ImportOut,
+    ExportPlacement, ExportSkipped, ImportFileIn, ImportKind, ImportOut,
 };
 
 use super::{Session, err, io_err, lib_hash_map, patch_error, with_hint};
@@ -217,6 +217,7 @@ impl Session {
         let name = whole_rocket_name(i.format);
         let mut run_read: Option<String> = None;
         let mut skipped = Vec::new();
+        let mut skipped_reasons = Vec::new();
         let mut approximated = Vec::new();
         let bytes = match i.format {
             ExportFormat::Ork => {
@@ -260,6 +261,18 @@ impl Session {
                 interop::rasp(&curves).into_bytes()
             }
             ExportFormat::Glb => {
+                // Their nodes are there and empty: the page draws them itself.
+                let parts = (model.components.iter())
+                    .filter(|c| matches!(c.shape, rw_model::EvalShape::Part(_)));
+                skipped_reasons.extend(parts.map(|c| {
+                    ExportSkipped {
+                        id: c.id.clone(),
+                        reason: "A custom part is not in a GLB; a STEP file has the whole rocket \
+                             with them (`rw export step <path> --assembly`)."
+                            .to_owned(),
+                    }
+                }));
+                skipped.extend(skipped_reasons.iter().map(|s| s.id.clone()));
                 rw_geom::mesh_glb(&rw_geom::build(model), &rw_geom::MeshOptions::default())
             }
             ExportFormat::Csv => {
@@ -308,6 +321,7 @@ impl Session {
         let computed = Computed {
             out: ExportOut {
                 skipped,
+                skipped_reasons,
                 approximated,
                 writable_formats: if i.dry_run {
                     writable_formats()

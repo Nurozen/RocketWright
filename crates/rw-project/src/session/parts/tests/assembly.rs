@@ -146,3 +146,63 @@ fn a_file_that_is_not_the_project_is_not_written() {
     *cad.changing.lock().unwrap() = None;
     export(&mut s, asked).unwrap();
 }
+
+/// The scene is the one the page draws its parts into, so its file has to say
+/// that they are not in it.
+#[test]
+fn a_glb_says_that_the_custom_parts_are_not_in_it() {
+    let (_d, _, mut s) = with_two("as-glb");
+    let o = export(&mut s, json!({ "format": "glb", "path": "a.glb" })).unwrap();
+    assert_eq!(o.skipped, ["rail"]);
+    let [why] = &o.skipped_reasons[..] else {
+        panic!("{:?}", o.skipped_reasons)
+    };
+    assert_eq!(why.id, "rail");
+    assert!(why.reason.contains("--assembly"), "{}", why.reason);
+}
+
+/// Two solids of one name cannot be in one file, and the worker is not to blame
+/// for it: a component that has the name of another's copy is what to rename.
+#[test]
+fn a_component_named_like_a_copy_is_told_of_before_the_worker_is_asked() {
+    let (d, cad, s) = with_two("as-name");
+    drop(s);
+    let rocket = d.path().join("rocket.rw.toml");
+    let text = std::fs::read_to_string(&rocket).unwrap();
+    let more = "\n[c.rail-2]\ntype = \"part\"\ndocument = \"a\"\nmaterial = \"test_pla\"\n\
+                attach = { to = \"body.fore\", at = \"fore\", offset = \"60 mm\" }\n";
+    std::fs::write(&rocket, format!("{text}{more}")).unwrap();
+    let mut s = open_with(&d, &cad);
+    let asked = json!({ "format": "step", "assembly": true, "path": "out/" });
+    let e = export(&mut s, asked).unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::InvalidInput, "{e:?}");
+    assert!(e.message.contains("RW-E009"), "{e:?}");
+    assert!(e.message.contains("`rail-2`"), "{e:?}");
+    // A file for each solid needs no such name.
+    let asked = json!({ "format": "stl", "path": "out/rocket.stl" });
+    export(&mut s, asked).unwrap();
+}
+
+/// A part has one way out, and the refusal of the others names it, in the format
+/// that was asked for.
+#[test]
+fn a_custom_part_asked_for_as_a_component_is_told_how() {
+    let (_d, _, mut s) = with_two("as-component");
+    let asked = json!({ "format": "stl", "components": ["nose", "rail"], "dry_run": true });
+    let e = export(&mut s, asked).unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::InvalidInput);
+    assert!(
+        e.message.contains("`rail`") && !e.message.contains("step"),
+        "{e:?}"
+    );
+    let hint = e.hint.unwrap();
+    for said in [
+        "`part`: \"a\"",
+        "`components`",
+        "rw export stl <path> --part a",
+    ] {
+        assert!(hint.contains(said), "{hint}");
+    }
+    let asked = json!({ "format": "stl", "part": "a", "components": ["rail"], "dry_run": true });
+    assert_eq!(export(&mut s, asked).unwrap().files.len(), 1);
+}

@@ -167,14 +167,20 @@ impl Session {
     /// its row is written down before the command goes on ([`super::fill`]), so
     /// that the revision in the answer is the one the part keeps.
     pub(super) fn look_now(&mut self, id: &str) -> Result<Looked, ApiError> {
+        self.look_now_at(&PartUse::plain(id))
+    }
+
+    /// [`Session::look_now`] at a part with the values of `used`.
+    pub(super) fn look_now_at(&mut self, used: &PartUse) -> Result<Looked, ApiError> {
+        let id = used.document.as_str();
         let doc = self.document(id)?.clone();
-        let looked = self.look(id, &doc, GaveUp::IsAnError)?;
-        if !self.file_built(id) {
+        let looked = self.look_at(used, &doc, GaveUp::IsAnError, false)?;
+        if !self.file_built(&used.id()) {
             return Ok(looked);
         }
         // The build may have added records.
         let doc = self.document(id)?.clone();
-        self.look(id, &doc, GaveUp::IsAnError)
+        self.look_at(used, &doc, GaveUp::IsAnError, false)
     }
 
     /// The document of the part `id`, or why there is none.
@@ -183,16 +189,8 @@ impl Session {
             return Ok(doc);
         }
         let path = rw_part::document::path_of(id);
-        if let Some(ds) = self.external.get(&path) {
-            let mut e = with_hint(
-                err(
-                    ApiErrorCode::InvalidInput,
-                    format!("{path} has errors, so the part cannot be used"),
-                ),
-                "mend the file; project_validate lists what is wrong and where",
-            );
-            e.diagnostics.clone_from(ds);
-            return Err(e);
+        if self.external.contains_key(&path) {
+            return Err(self.has_errors(&path, "the part cannot be used"));
         }
         let known: Vec<String> = self.store.parts().map(|(p, _)| format!("`{p}`")).collect();
         Err(with_hint(
@@ -204,6 +202,13 @@ impl Session {
                 format!("the parts are {}", known.join(", "))
             },
         ))
+    }
+
+    /// [`Session::document`] for a command that writes it: not the last good one
+    /// when somebody is typing in the file.
+    pub(super) fn document_to_edit(&self, id: &str) -> Result<&PartDoc, ApiError> {
+        self.refuse_unread(&[(rw_part::document::path_of(id), None)])?;
+        self.document(id)
     }
 
     /// The kernel's answer to `call`. The same question has the same answer.

@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use quick_xml::Reader;
+use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesStart, Event};
 
 use super::pen::{Affine, Called, Cubic, P2, Pen, STAY, add, after, mul, on, sub};
@@ -49,6 +50,39 @@ fn called(name: &str) -> Option<Called> {
 
 type Attrs = BTreeMap<String, String>;
 
+/// What a file declares, `<!ENTITY name "text">`: some programs write their
+/// addresses and styles so.
+type Entities = BTreeMap<String, String>;
+
+/// The longest text an entity has that is kept, and the most of them.
+const ENTITY: usize = 4096;
+const ENTITIES: usize = 1000;
+/// The longest attribute with its entities put in, when it has any.
+const FILLED: usize = 1 << 20;
+
+/// What the reader reads and cannot do without. An attribute that holds an
+/// unknown entity is passed over when it is none of these.
+const READ: [&str; 18] = [
+    "d",
+    "points",
+    "transform",
+    "viewBox",
+    "display",
+    "x",
+    "y",
+    "width",
+    "height",
+    "r",
+    "rx",
+    "ry",
+    "cx",
+    "cy",
+    "x1",
+    "y1",
+    "x2",
+    "y2",
+];
+
 pub fn read(text: &str, size: Sizing) -> Result<Linework, String> {
     let damaged = || "it is not an SVG picture, or it is damaged".to_owned();
     let mut reader = Reader::from_str(text);
@@ -56,6 +90,7 @@ pub fn read(text: &str, size: Sizing) -> Result<Linework, String> {
     // The transform in force in each element that is open.
     let mut open: Vec<Affine> = Vec::new();
     let mut seen = false;
+    let mut entities = Entities::new();
     loop {
         let (e, empty) = match reader.read_event().map_err(|_| damaged())? {
             Event::Start(e) => (e, false),
@@ -65,11 +100,15 @@ pub fn read(text: &str, size: Sizing) -> Result<Linework, String> {
                 continue;
             }
             Event::Eof => break,
+            Event::DocType(d) => {
+                entities = declared(d.as_ref());
+                continue;
+            }
             _ => continue,
         };
         pen.look()?;
         let name = e.local_name().as_ref().to_owned();
-        let attrs = attributes(&e).ok_or_else(damaged)?;
+        let attrs = attributes(&e, &entities, damaged)?;
         let by = match open.last() {
             None if seen || name != "svg" => return Err(damaged()),
             None => {
@@ -109,14 +148,58 @@ pub fn read(text: &str, size: Sizing) -> Result<Linework, String> {
     })
 }
 
-fn attributes(e: &BytesStart<'_>) -> Option<Attrs> {
-    (e.attributes())
-        .map(|a| {
-            let a = a.ok()?;
-            let value = a.normalized_value(quick_xml::XmlVersion::Implicit1_0);
-            Some((a.key.as_ref().to_owned(), value.ok()?.into_owned()))
-        })
-        .collect()
+/// The entities of a document type that are plain text. One made of others is
+/// not kept: a few of those can stand for more text than there is room for.
+fn declared(doctype: &str) -> Entities {
+    let one = |s: &str| {
+        let (name, rest) = s.trim_start().split_once(char::is_whitespace)?;
+        let rest = rest.trim_start();
+        let quote = rest.chars().next().filter(|q| matches!(q, '"' | '\''))?;
+        let (text, _) = rest[1..].split_once(quote)?;
+        let plain = text.len() <= ENTITY && !text.contains(['&', '<']);
+        plain.then(|| (name.to_owned(), text.to_owned()))
+    };
+    let all = doctype.split("<!ENTITY").skip(1);
+    all.filter_map(one).take(ENTITIES).collect()
+}
+
+fn attributes(
+    e: &BytesStart<'_>,
+    entities: &Entities,
+    damaged: impl Fn() -> String,
+) -> Result<Attrs, String> {
+    let mut all = Attrs::new();
+    let text_of = |name: &str| {
+        resolve_predefined_entity(name).or_else(|| entities.get(name).map(String::as_str))
+    };
+    // That none is there twice is not worth looking at each for each.
+    for a in e.attributes().with_checks(false) {
+        let a = a.map_err(|_| damaged())?;
+        let key = a.key.as_ref();
+        let names = || {
+            let after = a.value.split('&').skip(1);
+            after.map(|s| s.split(';').next().unwrap_or(s))
+        };
+        let long: usize = names().filter_map(text_of).map(str::len).sum();
+        if long > FILLED {
+            return Err(format!("its `{key}` is too long with its entities put in"));
+        }
+        let version = quick_xml::XmlVersion::Implicit1_0;
+        match a.normalized_value_with(version, 1, text_of) {
+            Ok(v) => {
+                all.insert(key.to_owned(), v.into_owned());
+            }
+            Err(_) if !READ.contains(&key) => {}
+            Err(_) => {
+                let lost = names().find(|n| !n.starts_with('#') && text_of(n).is_none());
+                return Err(lost.map_or_else(&damaged, |n| {
+                    let n: String = n.chars().take(40).collect();
+                    format!("`&{n};` in its `{key}` is not text that it declares")
+                }));
+            }
+        }
+    }
+    Ok(all)
 }
 
 fn hidden(a: &Attrs) -> bool {

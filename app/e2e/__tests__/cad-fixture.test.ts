@@ -3,7 +3,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { check, EXPECTED, shapeProblems, structureProblems, type PartGet } from "../../../scripts/fixtures/night-launch-parts.ts";
+import { check, EXPECTED, shapeProblems, sourceOf, structureProblems, type PartGet } from "../../../scripts/fixtures/night-launch-parts.ts";
 import { check as checkPlaced, FIXTURES, differences, placeProblems, textProblems } from "../../../scripts/fixtures/night-launch-lit.ts";
 import { documents, evidenceProblems, pinned, sortedNames, staleProblems, type Evidence } from "../../../scripts/bar/cad-pins.ts";
 import { REPO_ROOT } from "../bar/paths.ts";
@@ -131,6 +131,10 @@ describe("the pin evidence", () => {
       expect(d.names["face"]).toHaveLength(d.numbers.faces);
       expect(d.names["body"]).toHaveLength(d.numbers.bodies);
     }
+  });
+  it("is of the kernel, whatever of ours is around it", () => {
+    expect(sourceOf("v0.79.0@5aa5+579d1e6c2bee.1")).toBe("v0.79.0@5aa5");
+    expect(sourceOf("v0.79.0@5aa5")).toBe("v0.79.0@5aa5");
   });
   it("is the same with other timings or another worker, and not the same with anything else changed", () => {
     const now = had();

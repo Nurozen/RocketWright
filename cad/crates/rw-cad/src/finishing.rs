@@ -15,13 +15,14 @@ use solidcraft_sketch::Sketch;
 
 use crate::fault::{Code, Fault, each};
 use crate::flat;
+use crate::label::tidy;
 use crate::place::Scene;
 use crate::shaping::sketch_at;
 use crate::sketch::P2;
 use crate::solids::{
     self, Fields, Plan, body_names, deg, direction, mm, operation, plain, plane_ref, profiles,
 };
-use crate::vector::{V3, add, cross, dist, dot, from_vec3, len, neg, scale, sub, unit, vec3};
+use crate::vector::{V3, add, cross, dot, from_vec3, len, neg, scale, sub, unit, vec3};
 
 /// The kernel gives an area to this, in mm.
 const MEASURE: f64 = 1e-3;
@@ -114,18 +115,6 @@ pub fn variable_fillet(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault>
     let spots = solids::edges(f, scene)?;
     let edges = solids::picked(&spots, scene)?;
     let start = scene.point(f.reference("start")?)?;
-    for (b, e) in &spots {
-        let body = &scene.at(*b).body;
-        let ends = body.topology().edge_vertices(*e).unwrap_or([0, 0]);
-        let far = |v: u32| {
-            let p = body.vertex_point(v as usize).map(from_vec3);
-            p.map_or(0.0, |p| dist(p, start))
-        };
-        if (far(ends[0]) - far(ends[1])).abs() < 1e-6 {
-            let what = "the start is as near to one end of an edge as to the other";
-            return Err(Fault::input(what));
-        }
-    }
     let mut plan = Plan::new(FeatureKind::Fillet {
         faces: Vec::new(),
         edges: edges.iter().map(|e| Position(vec3(e.at))).collect(),
@@ -147,6 +136,8 @@ pub fn variable_fillet(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault>
         saved_radii: Vec::new(),
     });
     plan.edges = edges;
+    let size = f.number("radius").max(f.number("end_radius"));
+    plan.blend = Some(solids::blend(f, spots, size, "fillet"));
     Ok(plan)
 }
 
@@ -294,13 +285,15 @@ pub fn thread(f: &Fields<'_>, scene: &Scene<'_>) -> Result<(Option<Plan>, Thread
         kernel::threads::ThreadSide::External
     };
     let own = kernel::threads::modelled_crest_diameter(&thread.designation, side, None)
-        .map_err(|_| Fault::unsupported(format!("a {size} thread cannot be cut")))?;
+        .map_err(|_| Fault::unsupported(format!("{} thread cannot be cut", one(size))))?;
     let drawn = 2.0 * round.radius;
     if (drawn - own).abs() > thread.pitch / 2.0 {
         let what = if round.internal { "hole" } else { "rod" };
         return Err(Fault::input(format!(
-            "a {} thread goes in a {what} {own:.3} mm across, and this one is {drawn:.3} mm",
-            thread.designation
+            "{} thread goes in a {what} {} mm across, and this one is {} mm",
+            one(&thread.designation),
+            tidy(own),
+            tidy(drawn)
         )));
     }
     let along = from_vec3(round.axis.vec());
@@ -309,7 +302,7 @@ pub fn thread(f: &Fields<'_>, scene: &Scene<'_>) -> Result<(Option<Plan>, Thread
     let part = f.choice("extent") == "length";
     let length = if part { f.number("length") } else { whole };
     if length > whole + 1e-6 {
-        let what = format!("the face is only {whole:.3} mm long");
+        let what = format!("the face is only {} mm long", tidy(whole));
         return Err(Fault::new(Code::Value, what));
     }
     let turns = length / thread.pitch;
@@ -327,11 +320,14 @@ pub fn thread(f: &Fields<'_>, scene: &Scene<'_>) -> Result<(Option<Plan>, Thread
     if modelled && turns > MAX_THREAD_TURNS {
         return Err(Fault {
             hint: Some(format!(
-                "thread a shorter length, or set `style` to `cosmetic`: the shape stays as it is, and {} with its pitch of {} mm and its length of {length:.1} mm is told with the part",
-                report.size, report.pitch
+                "thread a shorter length, or set `style` to `cosmetic`: the shape stays as it is, and {} with its pitch of {} mm and its length of {} mm is told with the part",
+                report.size,
+                report.pitch,
+                tidy(length)
             )),
             ..Fault::unsupported(format!(
-                "it would have {turns:.1} turns, and more than {MAX_THREAD_TURNS} take too long to make"
+                "it would have {} turns, and more than {MAX_THREAD_TURNS} take too long to make",
+                tidy((turns * 10.0).round() / 10.0)
             ))
         });
     }
@@ -395,6 +391,44 @@ pub fn thread(f: &Fields<'_>, scene: &Scene<'_>) -> Result<(Option<Plan>, Thread
     });
     plan.faces = names;
     Ok((Some(plan), report))
+}
+
+/// The name of a thread with its article, as it is said: an M6, an 8-32.
+fn one(size: &str) -> String {
+    let digits = size.bytes().take_while(u8::is_ascii_digit).count();
+    let vowel = match &size[..digits] {
+        "" => {
+            // Letters one by one, and not a word.
+            let coded = (size.as_bytes().get(1)).is_none_or(|b| !b.is_ascii_lowercase());
+            coded && size.starts_with(['A', 'E', 'F', 'H', 'I', 'L', 'M', 'N', 'O', 'R', 'S', 'X'])
+        }
+        n => n.starts_with('8') || matches!(n, "11" | "18"),
+    };
+    format!("{} {size}", if vowel { "an" } else { "a" })
+}
+
+#[cfg(test)]
+#[test]
+fn a_thread_has_its_article() {
+    let all = [
+        "M6",
+        "1/4-20 UNC",
+        "8-32 UNC",
+        "11/16-12 UN",
+        "G1/2",
+        "Tr20x4",
+    ];
+    assert_eq!(
+        all.map(one),
+        [
+            "an M6",
+            "a 1/4-20 UNC",
+            "an 8-32 UNC",
+            "an 11/16-12 UN",
+            "a G1/2",
+            "a Tr20x4"
+        ]
+    );
 }
 
 pub fn emboss(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {

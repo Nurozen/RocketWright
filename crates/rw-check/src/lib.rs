@@ -125,7 +125,7 @@ pub fn check_static(input: &CheckInput<'_>) -> CheckReport {
     diags.extend(found.diagnostics);
     diags.extend(recovery::deployment_diags(model));
     diags.extend(material::missing_material_diags(model));
-    diags.extend(part::placed_part_diags(model));
+    diags.extend(part::placed_part_diags(model, input.geometry));
 
     let mut inputs = input.inputs.clone();
     for m in &motor {

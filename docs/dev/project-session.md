@@ -63,7 +63,10 @@ ops -> `TomlStore::preview` -> eval (+library, +part lock) -> the rows of custom
   library (`generic:<id>`, `lib:<path>[#<designation>]`, or a designation;
   hash-mismatched files are not used). `StaticCheckDouble` (diagnostics and
   dimensions, zero physics) remains for write-path tests.
-- A no-op mutation writes nothing and records no step (D3).
+- A no-op mutation writes nothing and records no step (D3). A `history_restore` of
+  another version records one even when no file changes (`Session::goes_back`):
+  two steps may differ only in what the engine works out again, the headers and
+  rows of the part lock, and the app's undo finds its place from the steps alone.
 - Opening a writer session records `Project opened` (first time;
   `Project created` when RocketWright wrote the files itself) or `External edit`
   (files changed while no owner ran); an unchanged tree adds nothing.
@@ -71,7 +74,7 @@ ops -> `TomlStore::preview` -> eval (+library, +part lock) -> the rows of custom
 ## Commits of several files (`journal.rs`)
 
 A commit that writes or removes more than one file, a part document or the part
-lock, or a file its caller marks (`CommitOptions { journal: true, .. }` to
+lock, a restore, or a file its caller marks (`CommitOptions { journal: true, .. }` to
 `Session::commit_with`), happens whole or not at all. A commit of one other
 file is a single rename and does not use any of this. Order:
 
@@ -102,12 +105,25 @@ file is a single rename and does not use any of this. Order:
   itself is **left as it is**. The step records the committed text, and the
   next look at the disk (`catch_up`, the watcher, or the next open) records
   the outside text as an external edit after it. "Expected" is the text the
-  session knows, so an edit it has not seen yet counts as outside text; a
-  file it knows does not parse counts as it is, so a restore can repair it.
+  session knows, so an edit it has not seen yet counts as outside text.
   A target deleted from outside is written again: there is no text to lose.
 - `Session::take_conflicts` returns the copies made by commits and by the
-  open since the last call; each is also a line on stderr. No tool output
-  carries them yet.
+  open since the last call; each is also a line on stderr and one of the
+  commit's `warnings`. A `part_edit` whose own file was left that way answers
+  `applied: false`.
+- **A file the session has seen and not taken in is not written**
+  (`refuse_unread`, for every commit). One that does not parse is refused as
+  `invalid_input`. While one does not parse, `sync` holds back every other
+  changed file too (`held_back`), because half of a checkout is no project; an
+  edit of one of those is a `conflict` until the broken file is mended. Two
+  things may still replace a broken file: a restore, which is how one is
+  repaired, and a commit that writes the part lock, which is made and not typed.
+- **Text that no step has is copied before it goes** (`keep_unrecorded`), to
+  `.rw/conflicts/` and with a line in `warnings`: that of a broken file, and where
+  a restore replaces or anything removes a file, also that of one held back or of
+  one changed while nobody had the project open and read beside a broken file,
+  for which opening records no step. A restore always goes through the journal,
+  one file too, so that a save in that moment is met.
 - An error after the commit point answers `outcome: "unknown"` and keeps the
   journal; the session finishes it before its next read of the disk or
   commit. Before that point an error leaves nothing behind.
@@ -195,8 +211,10 @@ wakes on every session event, builds pending parts and then measures pending
 faces one by one without the lock,
 and commits each as a step of kind `fill`, if the part still has the key it was
 built for. It writes nothing while a source file does not parse. A build that
-ended in a fault is not tried again until the part's key changes
-(`Session::part_states` says `Failed`); a missing worker is asked for again at
+ended in a fault is not tried again on its own until the part's key changes
+(`Session::part_states` says `Failed`), or until `[cad]` sets another limit than
+the one it ran past. Whoever asks for a build gets one more try
+(`Session::build_again`); a missing worker is asked for again at
 the next event. `Session::fill_parts` does one round in place.
 
 With nothing pending, `PartFiller` has the parts drawn whose rows are there and
@@ -223,13 +241,22 @@ that is being made (`making`), so that none is built twice.
 - `.rw/parts/<build key>.json` keeps every answer of the kernel (`cad/cache.rs`):
   the newest 1000, never needed, only faster. What it said of a component or of
   solids together is kept there too (`PartCache::tell`), under a hash of the
-  question. `.rw/cache/parts/<hash>.rwmesh`
+  question. Beside those 1000 stays what is in use, on disk and in memory: what a
+  running command or the filler has looked for (`PartCache::keep_all`), and what
+  the last look at the rocket's solids was made from. A rocket with many parts
+  needs more answers than the limit, and would otherwise ask for them in turns
+  for ever. A command that misses an answer it was given ends with an error, and
+  the filler notes it as one that cannot be kept. `.rw/cache/parts/<hash>.rwmesh`
   keeps the meshes that came with them (`cad/meshes.rs`), named by the hash of
-  their bytes, up to a size, least recently used out first. A caller that draws
+  their bytes, up to 512 MB and 2000 files, least recently used out first. A caller that draws
   the part asks for lost ones (`want_meshes`); that ticket is `spare`: when it
-  cannot be had the command goes on without the files. No reply holds a
-  mesh: it holds the hash. The app server gives the file out at
-  `PART_MESH_PATH`, and the page checks the hash before it draws
+  cannot be had the command goes on without the files. One whose bytes are not
+  what its name says is removed by whoever looks for it, and so is made again
+  (`MeshStore::has`). No reply holds a
+  mesh: it holds the hash. Where the folder is a link, or the disk refuses a
+  file, the session holds the meshes in memory. The app server gives the file out
+  at `PART_MESH_PATH`, from the folder or else from the sidecar (the unlisted
+  resource `rw://internal/part-mesh/<hash>/<from>`), and the page checks the hash before it draws
   (`viewport/kernel-source.ts`).
 - **`part_edit`** (`edit.rs`) applies its ops to the document in memory
   (`ops.rs`), has the result built, and only then decides. A name that does not
@@ -288,16 +315,10 @@ that is being made (`making`), so that none is built twice.
     bare sketch is built on the same plane, behind what comes before it, when
     the request has `place`: it is a build like any other and kept as one, and
     what is drawn, a flip and a turn ask for no other.
-  - On a conflict the worker names only the rules its last attempt left unmet.
-    `fights.rs` takes rules away until what is left no longer fights, for each
-    of those that were named, and marks the smallest sets that do. Every such
-    question is a solve; it ends after 120 of them with what it has (0.4 s for a
-    sketch of 180 rules).
   - `Sketch::give_way` turns one of two lines that are to be square and are
-    drawn along each other, before the worker sees them: from there no small
-    step makes them any squarer, and it would call it a conflict. Only what the
-    caller just drew is touched, here and in the ops that write a sketch; a
-    saved document is read as it is.
+    drawn along each other, here and in the ops that write a sketch, so that what
+    is saved is drawn as it solves. The worker does the same for a saved document
+    that was not.
 - **`component_faces`** (`faces.rs`) is what the app needs to let a person pick a
   face of a tube, a fin or another of the rocket's own components: the names a
   mount may use, their frames, and a mesh whose faces have those names. It too
@@ -314,9 +335,8 @@ that is being made (`making`), so that none is built twice.
 - **`component_outlines`** (`outlines.rs`) says what of such a component a sketch
   can project, as curves in the sketch's axes, for the app's Project tool: an
   agent uses the names it knows. All of the component's edges and flat faces go
-  to the worker in one sketch. A projection it cannot make fails that whole
-  sketch, so what is plainly turned away is left out first, and a question that
-  fails is halved until the one at fault stands alone. The worker is sent the
+  to the worker in one sketch, and `unseen` of its answer has those that cannot
+  be projected. The worker is sent the
   component where it is in the rocket, in the rocket's axes, and takes those for
   the part's ([part-documents.md](part-documents.md)). `rocket` says so, for a
   page that draws the rocket round the part: placing it where a component has
@@ -341,7 +361,8 @@ that is being made (`making`), so that none is built twice.
   has a session that cannot write and no filler beside it: when it had a part
   built, `Conn::call` opens a writer and runs it again on the cached result. A
   dry-run export does not: it writes nothing.
-- **`part_build`** (CLI only) is one round of the filler in place. Without an
+- **`part_build`** (CLI only) is one round of the filler in place, which also tries
+  once more what ended in a fault, the questions about solids with it. Without an
   open project nothing else brings the rows of a hand edit, or of a component's
   own values.
 - **`set_param`** refuses a new name nothing in the resulting document uses
@@ -362,7 +383,9 @@ that is being made (`making`), so that none is built twice.
   solid under the name its own export would give it. The bodies the worker says
   it wrote are compared with the evaluated project (names, boxes, and the volume
   of custom parts) before anything is written.
-- **Another kernel.** A row built with another pin stays current. When nothing
+- **Another kernel**, or another release of ours around the same one: the pin has
+  our patches and our own revision in it ([part-documents.md](part-documents.md)).
+  A row built with another pin stays current. When nothing
   is pending the filler builds such a part again and compares (`upgrade.rs`,
   `differences`): body count, volume, centre, box, names, and the mate frames, by
   which a mounted part sits. Within the tolerance nothing is said but `agrees`.
@@ -413,6 +436,12 @@ The findings are ordinary diagnostics, and the numbers behind them are
   - A wall that tapers (the cavity of a nose cone) is left out, because a cylinder
     does not say how far it is. That would take an ask for the distance of two
     solids, which the worker does not have.
+  - The tube is the nearest one above the part that has the part's middle in its
+    bore: what hangs on a motor tube may be beside it. A part that is in none is
+    measured against the last, unless it, or what it is fixed to, was put on the
+    outside of the airframe (`meant_outside`): the outer wall of a tube inside is
+    not that. `RW-W152` is the static check's and goes by
+    where the part is, not by `attach`.
   - `RW-E159` goes by `tube_clearance`. What is in the tube and in the way is
     `RW-E158`, once.
 - **Who asks.** `design_check` always waits for the answers, and so do the edits
@@ -424,13 +453,30 @@ The findings are ordinary diagnostics, and the numbers behind them are
   how a part fits before it is placed. That is not for each move of a drag: a new
   place of a part in the lit rocket took 4 to 7 s, and 14 to 20 s for one that
   carries four others (real worker, session in a debug build, loaded machine).
+- **A check of a rocket that is not in the files** (`set`, a variant or a
+  configuration; `what_if.rs`) has the parts it changes built first, as a dry run
+  of the edit would, and the report, the questions about solids and the quick
+  flight all use those rows. They stay in the cache and never reach the lock. A
+  part the kernel gives up on does not stop the check: it is `RW-W151`, with the
+  reason as its hint, since nothing will build it later. `Rocket::with_options`
+  carries the overrides, so a part's values and its key are of one rocket. With
+  `part`, what is wrong with the override itself is always in the report.
 - **A delta compares like with like.** While either of two reports still waits,
   `comparable` leaves the findings about solids out of the difference, so an
   edit does not seem to have solved what was only not looked at yet.
+- **A part without one of its features** (`RW-E160`) is found in its build, which
+  a row of the lock says nothing of: a check in a fresh clone has the placed
+  parts built for it. `refuse_failed` keeps such a part out of every export and
+  preview.
 - **A worker that is not there** is one warning for the project (`RW-W158`,
   `state: unavailable`). A question that ran into a fault is remembered with its
-  reason and is a warning by itself; the session does not ask it again until
-  something about the question changes.
+  reason and is a warning by itself. The session does not ask it again on its own
+  until something about the question changes, or `[cad]` sets another limit than
+  the one it ran past (`limit_worker`, which makes the report again too).
+  Whoever asks has it asked once more (`Session::doubt_solids`): each
+  `design_check` does that before it waits, and `part_build` leaves it to the
+  filler. What ran past a limit takes as long again, so the check of an agent,
+  which checks after every edit, passes over that.
 - The page's own evaluator has no kernel, so its check has no such findings.
 - The stand-in's shapes are made up, so what it says of them is made up too. It
   finds nothing unless a document has `double: solids` in its text
@@ -457,8 +503,9 @@ what. None of this is written into the project.
   copy that cannot be made is a warning on the edit, which goes on. The folder
   is `RW_USER_DATA_DIR` or the app's own (`rw-cli/src/userdata.rs`); tests set it.
 - `snapshot_restore` puts the sources back as one step, and the library files.
-  A library file that came later stays, for the history does not hold those and
-  could not bring it back. A source that did not parse when it was copied stays
+  The history does not hold those, so an undo does not bring them back: one that
+  came later stays, and what was in one that is replaced is copied to
+  `.rw/conflicts/` first, which `warnings` says. A source that did not parse when it was copied stays
   as it is now. Parts that the copy does not have are deleted, which asks as
   `history_restore` does (`guard.rs`).
 - `part_draft`, `snapshot_list` and `snapshot_restore` are the app's, and
@@ -528,6 +575,18 @@ what. None of this is written into the project.
 
 - Private bare repo `.rw/history.git` (gix, opened isolated), one linear ref
   `refs/rw/history`, `commit_as` with CAS retry (first parent must be the head).
+- A blob is the file byte for byte, also of a file that is not UTF-8. The session
+  works on text, so `text.rs` stands a private character in for each such byte
+  when a file is read and turns it back wherever one is written: an edit, a
+  restore, a journal, a copy. Use it in place of `from_utf8_lossy` and
+  `as_bytes` for the text of a source. Steps from before this have U+FFFD
+  there; a restore takes such a text for the file it was made from
+  (`Session::writes_to`).
+- A source that does not parse is in no model, but it is in the project, so a step
+  never lists it as deleted (`Session::to_record`): a step has the text it last
+  had, also when it was broken before the project was opened (`last_good`, from
+  the head step). Where no step has any, the trailer `Rw-Unread: [<path>...]` says
+  that it was there, and a restore of that step leaves it as it is.
 - Commit message trailer `Rw-Step: <HistoryStep JSON>`; `.rw/history/steps.jsonl`
   is a cache rebuilt from the trailers when it does not end at the head.
 - Revisions: `refs/rw/rev/<NN>` -> commit (parent = tagged step) with an
@@ -622,7 +681,8 @@ holds `model_get` or a patch:
    load errors of source files that do not parse added to its diagnostics
    (a file that does not load is out of the model, so the export answers
    with its error), the model check (an error in what the export is built
-   from refuses it; one in a sim, config or engine refuses nothing), the
+   from refuses it; one in a sim, config or engine refuses nothing, and an
+   id that is none only a STEP assembly, which names its solids by it), the
    plan, the approval, and every destination judged where it lands
    (`targets`). It returns an `ExportTicket` with the model hash it saw.
 2. `ExportTicket::compute`, without the lock: every solid and file, or the

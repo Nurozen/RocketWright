@@ -21,6 +21,9 @@ const SAME_MM: f64 = 1e-6;
 /// A part this little beyond a wall touches it, in mm: the limit of the check.
 const TOUCH_MM: f64 = 1e-3;
 
+/// What a mount calls the outer wall of a component.
+const OUTER: &str = "outer";
+
 type V3 = [f64; 3];
 
 /// A round wall about an axis along the rocket; mm in the rocket's axes.
@@ -47,26 +50,66 @@ enum Told {
     NotChecked(String),
 }
 
-/// The tube whose bore `c` is in: the first one above it that has one.
-pub(super) fn tube_of<'m>(
+/// The tubes `c` is in, the nearest above it first. The tube in front, which a
+/// body tube is only fixed to, holds nothing of what is in that one.
+pub(super) fn tubes_of<'m>(
     model: &'m EvaluatedModel,
-    c: &EvalComponent,
-) -> Option<&'m EvalComponent> {
-    if c.containment != AnchorKind::Inner {
-        return None;
-    }
-    let mut up = c.parent.as_deref();
-    while let Some(id) = up {
-        let t = model.components.iter().find(|c| c.id == id)?;
+    c: &'m EvalComponent,
+) -> Vec<&'m EvalComponent> {
+    let mut out = Vec::new();
+    let holder =
+        |c: &'m EvalComponent| (c.parent.as_deref()).filter(|_| c.containment == AnchorKind::Inner);
+    let mut up = holder(c);
+    while let Some(t) = up.and_then(|id| model.components.iter().find(|c| c.id == id)) {
         if matches!(
             t.shape,
             EvalShape::BodyTube { .. } | EvalShape::InnerTube { .. } | EvalShape::Coupler { .. }
         ) {
-            return Some(t);
+            out.push(t);
         }
-        up = t.parent.as_deref();
+        up = holder(t);
     }
-    None
+    out
+}
+
+/// Whether the middle of `a` is in the bore of `tube`: what hangs on a motor tube
+/// may be beside it, in the tube around both.
+pub(super) fn in_bore(a: &Body<'_>, tube: &EvalComponent, g: &ComponentGeometry) -> bool {
+    axis(a, g).is_some_and(|at| off(a, at) <= inner_radius(&tube.shape) * 1000.0)
+}
+
+/// Whether somebody put `c` on the outside of the rocket: it, or what it is
+/// fixed to, is on the outer side of the airframe. Any other part that is outside
+/// its tube has got there by mistake, also one on the outer wall of a tube inside.
+fn meant_outside(model: &EvaluatedModel, c: &EvalComponent) -> bool {
+    let mut open = vec![c.id.as_str()];
+    let mut seen: Vec<&str> = Vec::new();
+    while let Some(id) = open.pop() {
+        let Some(c) = model.components.iter().find(|c| c.id == id) else {
+            continue;
+        };
+        if seen.contains(&c.id.as_str()) {
+            continue;
+        }
+        seen.push(&c.id);
+        if c.containment == AnchorKind::Surface {
+            return true;
+        }
+        if let EvalShape::Part(p) = &c.shape {
+            if let Some(m) = &p.mount {
+                let on = model.components.iter().find(|c| c.id == m.on);
+                let airframe = on.is_some_and(|c| {
+                    c.containment == AnchorKind::Axial && !matches!(c.shape, EvalShape::Part(_))
+                });
+                if airframe && (m.face || m.at == OUTER) {
+                    return true;
+                }
+                open.push(&m.on);
+            }
+            open.extend(c.parent.as_deref());
+        }
+    }
+    false
 }
 
 /// Which ends of a tube have nothing after them. A tube in another one has the
@@ -254,6 +297,34 @@ impl Table<'_> {
         (!waits).then_some(Ok(out))
     }
 
+    /// How deep two custom parts that share space are in one another, and where
+    /// if that is known: by how much one is too wide for the hole of the other it
+    /// is in, or else as far as their boxes are. `None` while it is asked for.
+    fn depth(&mut self, a: &Body<'_>, b: &Body<'_>) -> Option<(f64, Option<V3>)> {
+        let mut least = (sunk(a, b), None);
+        let mut waits = false;
+        for (rod, block) in [(a, b), (b, a)] {
+            let holes = match self.holes(rod, block) {
+                None => {
+                    waits = true;
+                    continue;
+                }
+                // That they overlap is known without it.
+                Some(holes) => holes.unwrap_or_default(),
+            };
+            for w in holes.iter().filter(|w| w.holds(rod)) {
+                match self.room(rod, w) {
+                    Told::Waits => waits = true,
+                    Told::Room(r) if r.clearance < 0.0 && -r.clearance < least.0 => {
+                        least = (-r.clearance, Some(r.at));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (!waits).then_some(least)
+    }
+
     /// How `a` fits where it is: in the bore of `tube`, and past everything else
     /// that is around it or in its way there. `met` has the meetings of `a`.
     pub(super) fn fit<'g>(
@@ -273,8 +344,8 @@ impl Table<'_> {
             to: end(tube.x_aft),
             radius: inner_radius(&tube.shape) * 1000.0,
         };
-        // Mounted on its outside, or beside it.
-        if own.radius <= 0.0 || off(a, at) > own.radius {
+        let outside = !in_bore(a, tube, g);
+        if own.radius <= 0.0 || (outside && meant_outside(self.model, a.c)) {
             return None;
         }
         let mut out = SolidFit {
@@ -330,8 +401,16 @@ impl Table<'_> {
                 .map(|m| (m.how, m.volume, m.at));
             let how = found.map(|(how, ..)| how);
             let walls = match b.part {
-                // Nothing that it runs into is a hole it is in.
-                Some(_) if how == Some(SolidMeets::Overlap) => Vec::new(),
+                Some(_) if how == Some(SolidMeets::Overlap) => {
+                    match self.depth(a, b) {
+                        None => waits = true,
+                        Some((deep, at)) => {
+                            let met = found.and_then(|(.., at)| at).unwrap_or_default();
+                            nearer(-deep, at.unwrap_or(met.map(|v| v * 1000.0)), is);
+                        }
+                    }
+                    continue;
+                }
                 Some(_) => match self.holes(a, b) {
                     None => {
                         waits = true;

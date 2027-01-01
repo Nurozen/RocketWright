@@ -137,10 +137,12 @@ impl Session {
             new: Vec::new(),
             next,
             twice: 0,
+            small: 0,
         };
         for c in &got.curves {
             put.curve(c);
         }
+        put.drop_loose();
         let mut feature = doc.features[at].clone();
         let Some(sketch) = &mut feature.sketch else {
             return Err(super::sketch::no_sketch(&feature).into());
@@ -148,7 +150,7 @@ impl Session {
         let added = put.new.iter().map(|e| e.id.clone()).collect();
         sketch.entities.extend(put.new);
 
-        let n = got.curves.len() - put.twice;
+        let n = got.curves.len() - put.twice - put.small;
         let mut notes = vec![format!(
             "{n} {} of {name}, {} x {} mm, from [{}, {}] to [{}, {}]",
             if n == 1 { "curve" } else { "curves" },
@@ -173,6 +175,9 @@ impl Session {
         }
         if put.twice > 0 {
             notes.push(format!("{} that lay on another left out", put.twice));
+        }
+        if put.small > 0 {
+            notes.push(format!("{} too small to draw left out", put.small));
         }
         if !got.left.is_empty() {
             notes.push(format!("left out: {}", got.left.join(", ")));
@@ -309,6 +314,7 @@ struct Put {
     /// Counts the ids.
     next: PartDoc,
     twice: usize,
+    small: usize,
 }
 
 impl Put {
@@ -351,26 +357,65 @@ impl Put {
         new
     }
 
+    /// Takes the points out again that no curve came to use.
+    fn drop_loose(&mut self) {
+        let used: BTreeSet<&str> = (self.new.iter())
+            .flat_map(|e| -> Vec<&String> {
+                match &e.geometry {
+                    Geometry::Line { start, end } => vec![start, end],
+                    Geometry::Circle { center, .. } => vec![center],
+                    Geometry::Arc { center, start, end } => vec![center, start, end],
+                    Geometry::Ellipse { center, major, .. } => vec![center, major],
+                    Geometry::Spline { through, .. } => through.iter().collect(),
+                    _ => Vec::new(),
+                }
+            })
+            .map(String::as_str)
+            .collect();
+        let loose: Vec<bool> = (self.new.iter())
+            .map(|e| matches!(e.geometry, Geometry::Point { .. }) && !used.contains(&*e.id))
+            .collect();
+        let mut loose = loose.into_iter();
+        self.new.retain(|_| !loose.next().unwrap_or(false));
+    }
+
+    fn circle(&mut self, center: P2, radius: f64) {
+        if radius < SAME {
+            self.small += 1;
+            return;
+        }
+        let (center, radius) = (self.point(center), round(radius));
+        if self.once("circle", vec![&center], radius) {
+            self.entity(Geometry::Circle { center, radius });
+        }
+    }
+
     fn curve(&mut self, c: &Curve) {
         match c {
             Curve::Line(a, b) => {
                 let (start, end) = (self.point(*a), self.point(*b));
                 if start == end {
-                    self.twice += 1;
+                    self.small += 1;
                 } else if self.once("line", vec![&start, &end], 0.0) {
                     self.entity(Geometry::Line { start, end });
                 }
             }
-            Curve::Circle { center, radius } => {
-                let (center, radius) = (self.point(*center), round(*radius));
-                if self.once("circle", vec![&center], radius) {
-                    self.entity(Geometry::Circle { center, radius });
-                }
-            }
-            Curve::Arc { center, start, end } => {
-                let [center, start, end] = [center, start, end].map(|p| self.point(*p));
-                if start == end || center == start || center == end {
-                    self.twice += 1;
+            Curve::Circle { center, radius } => self.circle(*center, *radius),
+            Curve::Arc {
+                center: c,
+                start: s,
+                end: e,
+            } => {
+                let [center, start, end] = [c, s, e].map(|p| self.point(*p));
+                if center == start || center == end {
+                    self.small += 1;
+                } else if start == end {
+                    // All the way round, or hardly begun.
+                    let [[ux, uy], [vx, vy]] = [s, e].map(|p| [p[0] - c[0], p[1] - c[1]]);
+                    match (ux * vy - uy * vx).atan2(ux * vx + uy * vy) < 0.0 {
+                        true => self.circle(*c, ux.hypot(uy)),
+                        false => self.small += 1,
+                    }
                 } else if self.once("arc", vec![&center, &start, &end], 0.0) {
                     self.entity(Geometry::Arc { center, start, end });
                 }
@@ -382,7 +427,9 @@ impl Put {
             } => {
                 let (center, major) = (self.point(*center), self.point(*major));
                 let minor_radius = round(*minor);
-                if self.once("ellipse", vec![&center, &major], minor_radius) {
+                if center == major || *minor < SAME {
+                    self.small += 1;
+                } else if self.once("ellipse", vec![&center, &major], minor_radius) {
                     self.entity(Geometry::Ellipse {
                         center,
                         major,
@@ -394,7 +441,7 @@ impl Put {
                 let mut all: Vec<String> = through.iter().map(|p| self.point(*p)).collect();
                 all.dedup();
                 if all.len() < 2 {
-                    self.twice += 1;
+                    self.small += 1;
                 } else if self.once("spline", all.iter().map(String::as_str).collect(), 0.0) {
                     self.entity(Geometry::Spline {
                         through: all,

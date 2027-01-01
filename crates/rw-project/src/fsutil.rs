@@ -74,6 +74,62 @@ pub(crate) fn sync_dir(dir: &Path) {
     }
 }
 
+/// The folder `rel` of the project at `root`, where only the engine writes;
+/// `make`: made when it is not there. `None` when it is not there, or when any
+/// part of it is a link: a project that came from somebody else may have one to
+/// the user's own files, and nothing is to be written or cleared out there.
+pub(crate) fn own_dir(root: &Path, rel: &str, make: bool) -> Option<PathBuf> {
+    let mut dir = root.to_path_buf();
+    for seg in rel.split('/') {
+        dir.push(seg);
+        if make && let Err(e) = std::fs::create_dir(&dir) {
+            (e.kind() == std::io::ErrorKind::AlreadyExists).then_some(())?;
+        }
+        (std::fs::symlink_metadata(&dir).ok()?.is_dir()).then_some(())?;
+    }
+    Some(dir)
+}
+
+/// The files of `dir` whose name is a hash and one of `endings`, as the engine
+/// names what it keeps, the longest unused first. Those [`write_atomic`] did not
+/// live to rename are among them; whatever else is there is not the engine's.
+pub(crate) fn kept_files(dir: &Path, endings: &[&str]) -> Vec<Kept> {
+    let ours = |name: &str| {
+        let name = match name.strip_prefix('.').and_then(|n| n.split_once(TEMP_MARK)) {
+            Some((name, _)) => name,
+            None => name,
+        };
+        (name.split_at_checked(64)).is_some_and(|(hash, end)| {
+            endings.contains(&end) && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+    };
+    let Ok(all) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<Kept> = (all.flatten())
+        .filter(|e| e.file_name().to_str().is_some_and(ours))
+        .filter_map(|e| {
+            // Of a link, not of what it leads to.
+            let m = e.metadata().ok().filter(std::fs::Metadata::is_file)?;
+            Some(Kept {
+                used: m.modified().ok()?,
+                path: e.path(),
+                bytes: m.len(),
+            })
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// One of [`kept_files`].
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Kept {
+    pub used: std::time::SystemTime,
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
 /// Writes `bytes` to `path` atomically, creating parent directories.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {

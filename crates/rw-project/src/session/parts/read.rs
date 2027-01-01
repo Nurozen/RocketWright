@@ -139,6 +139,12 @@ fn frame(f: &PartFrame, to_mm: f64) -> PartFrameOut {
 }
 
 impl Session {
+    /// The mesh file `key` names, of a custom part or a component. The app server
+    /// asks for one that is not on the disk ([`crate::cad::MESH_CACHE`]).
+    pub fn part_mesh(&self, key: &str) -> Option<Vec<u8>> {
+        self.parts.cache.meshes.read(key)
+    }
+
     pub(crate) fn part_list(&self) -> PartListOut {
         let states = self.part_states();
         let mut parts: Vec<PartEntry> = (self.store.parts())
@@ -205,9 +211,13 @@ impl Session {
     /// those it is placed with.
     fn upgrade(&self, id: &str) -> Option<PartUpgrade> {
         let pin = self.cad.kernel_pin();
+        let cache = &self.parts.cache;
+        // What the tests' stand-in made up agrees with nothing.
+        let compared =
+            |key: &str| cache.is_confirmed(key) && !cache.get(key).is_some_and(|b| b.is_made_up());
         let look = |r: &PartRow| match self.parts.differs.get(&r.key) {
             Some(d) => Look::Rebuilt(d),
-            None if self.parts.cache.is_confirmed(&build_key(&r.key, pin)) => Look::Agrees,
+            None if compared(&build_key(&r.key, pin)) => Look::Agrees,
             None => Look::NotYet,
         };
         let own = self.row(id).map(|r| (None, r));

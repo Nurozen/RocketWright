@@ -6,12 +6,12 @@ use rw_api::{ApiError, ExportFileIn, ExportFormat};
 
 use super::ask::GaveUp;
 use super::export::{Laid, gate, is_drawing, not_flat, solid_name};
-use super::{Attempt, OnFault, Session, SharedSession, bad_answer, drive, lock};
+use super::{Attempt, OnFault, Session, SharedSession, bad_answer, drive, lock, refuse_failed};
 use crate::cad::CadRole;
 use crate::export_parts;
 use crate::export_preview::{
     ENVELOPE_BYTES, EXPORT_PREVIEW_MAX_BYTES, ExportPreview, coarser, preview_drawing,
-    preview_solid,
+    preview_solid, refuse_assembly,
 };
 
 /// The preview of the custom part `i.part`. The session's lock is free while
@@ -43,13 +43,16 @@ impl Session {
         i: &ExportFileIn,
         max_bytes: usize,
     ) -> Result<ExportPreview, ApiError> {
+        refuse_assembly(i)?;
         self.catch_up();
         let id = i.part.as_deref().unwrap_or_default();
         let mut chord = gate(i)?;
         let doc = self.document(id)?.clone();
-        let looked = self.look(id, &doc, GaveUp::IsAnError)?;
+        let (used, name) = self.exported_use(i)?;
+        let looked = self.look_at(&used, &doc, GaveUp::IsAnError, false)?;
         let built =
             (looked.built).ok_or_else(|| bad_answer("a part was looked at and is not there"))?;
+        refuse_failed(id, &doc, &built)?;
         let budget = max_bytes.saturating_sub(ENVELOPE_BYTES);
 
         if is_drawing(i.format) {
@@ -80,11 +83,11 @@ impl Session {
             // A STEP file has the part as one solid, however many bodies it is.
             let solids = if i.format == ExportFormat::Step {
                 let s = &built.summary;
-                vec![preview_solid(id, &placed, [s.min, s.max])]
+                vec![preview_solid(&name, &placed, [s.min, s.max])]
             } else {
                 (built.bodies.iter().zip(&placed).enumerate())
                     .map(|(n, (b, mesh))| {
-                        let name = solid_name(id, built.bodies.len(), n);
+                        let name = solid_name(&name, built.bodies.len(), n);
                         preview_solid(&name, std::slice::from_ref(mesh), laid.span(n, b))
                     })
                     .collect()

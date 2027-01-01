@@ -1,5 +1,6 @@
 /** The faces of one of the rocket's own components, and the mesh a person picks one on: through the app server and a real sidecar with the stand-in for a CAD worker. */
-import { rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { TestClient, makeValidator } from "@rw/contracts/mock/harness";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AppServer } from "../src/rpc/AppServer.ts";
@@ -38,6 +39,26 @@ describe("the faces of a component", () => {
     expect(mesh.status).toBe(200);
     expect((await mesh.arrayBuffer()).byteLength).toBe(out.mesh!.bytes);
   });
+
+  it("come with a mesh where the project's .rw is a link the person made", async () => {
+    const linked = tempProject("rwfaceslink", "fixtures/night-launch-with-sled");
+    const away = mkdtempSync("/tmp/rwfacesaway-");
+    try {
+      mkdirSync(join(away, "rw"));
+      symlinkSync(join(away, "rw"), join(linked, ".rw"));
+      const id = (await app.call("project.open", { dir: linked })).project.projectId;
+      const out = await app.call("component.faces", { projectId: id, component: "airframe" });
+      const at = (key: string) => new URL(`/api/projects/${id}/parts/meshes/${key}`, server.url);
+      const mesh = await fetch(at(out.mesh!.key));
+      expect(mesh.status).toBe(200);
+      expect((await mesh.arrayBuffer()).byteLength).toBe(out.mesh!.bytes);
+      expect((await fetch(at("0".repeat(64)))).status).toBe(404);
+      // Nothing was kept out there.
+      expect(existsSync(join(away, "rw/cache/parts", `${out.mesh!.key}.rwmesh`))).toBe(false);
+    } finally {
+      for (const dir of [linked, away]) rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   it("can be projected into a sketch the part does not have yet", async () => {
     const out = await app.call("component.outlines", { projectId, component: "airframe", part: "sled", sketch: { on: { plane: "yz" } } });

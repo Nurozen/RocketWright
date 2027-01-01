@@ -7,6 +7,9 @@
 # instead of 40 or more. The kernel in it is slower but the tests are short. The
 # worker's own tests run the worker that ships, optimised.
 #
+# The few tests beside the code of rw-cad are a program of their own. They call
+# nothing of the kernel, so it takes a minute, and runs first.
+#
 # RW_CAD_TEST_OPT=shipped links the test program as the worker is linked, and
 # CI sets it: there the tests should run the code that ships, and on Linux
 # x86_64 the unoptimised link does not work at all. The kernel reads through a
@@ -22,6 +25,11 @@ cargo=${CARGO:-cargo}
 
 opt=${RW_CAD_TEST_OPT:-0}
 if [ "$opt" = shipped ]; then set --; else set -- -- -C "opt-level=$opt"; fi
+own=
+if [ "$opt" != shipped ]; then own="profile.release.package.rw-cad.opt-level=$opt"; fi
+beside=0
+"$cargo" test --release --locked -p rw-cad --lib ${own:+--config "$own"} || beside=$?
+
 built=$("$cargo" rustc --release --locked -p rw-cad --test parts \
   --message-format=json-render-diagnostics ${1+"$@"})
 tests=$(printf '%s\n' "$built" | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
@@ -39,5 +47,6 @@ if [ "$status" -gt 128 ]; then
   fi
 fi
 [ "$status" -eq 0 ] || exit "$status"
+[ "$beside" -eq 0 ] || exit "$beside"
 
 "$cargo" test --release --locked -p rw-cad-worker

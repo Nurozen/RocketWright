@@ -8,6 +8,8 @@
 //!
 //! [`Sketcher`] keeps a solved one, for the frames of a drag.
 
+mod fights;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -18,11 +20,10 @@ use rw_part::worker::{
 };
 use solidcraft_sketch::{
     ConstraintKind, CurveKind, LinkGeom, Nurbs, Sketch, SketchError, TextAlign, TextStyle,
-    solve_after_value_edit,
 };
 
 use crate::drag::{self, Thing};
-use crate::fault::{Code, Fault};
+use crate::fault::{Code, Fault, each};
 use crate::flat::{joined, segment};
 use crate::fonts;
 use crate::place::Frame;
@@ -34,6 +35,9 @@ pub type P2 = [f64; 2];
 /// Lengths and positions closer than this are one, in millimetres: what the
 /// solver's own answers are good to.
 const NEAR: f64 = 1e-6;
+
+/// In degrees, as the document's angles come: the most two lines can be apart.
+const HALF_TURN: f64 = 180.0;
 
 /// What a dimension or constraint that cannot hold is called.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,7 +57,8 @@ pub enum Freedom {
     Under(usize),
     /// These say what the others already say; the sketch still solves.
     Over(Vec<Clash>),
-    /// These cannot all hold.
+    /// These cannot all hold: every one that takes part, not only what the
+    /// solver left unmet.
     Conflict(Vec<Clash>),
 }
 
@@ -91,7 +96,9 @@ pub enum Projection {
     Arc(P2, P2, P2),
     /// Centre, one end of the long axis, half the short axis.
     Ellipse(P2, P2, f64),
-    /// Everything around a flat face, loop by loop.
+    /// A spline.
+    Curve(OutlineCurve),
+    /// Everything around a flat face, loop by loop, or an edge in pieces.
     Outline(Vec<OutlineCurve>),
 }
 
@@ -100,10 +107,19 @@ pub enum Projection {
 pub struct Outside {
     /// By the id of the `projected` entity.
     pub projections: BTreeMap<String, Projection>,
+    /// The entities that cannot be projected, and why.
+    pub unseen: BTreeMap<String, Fault>,
     /// Where the curve of a `pierce` passes the plane, by the constraint's id.
     pub pierced: BTreeMap<String, P2>,
     /// The digests of the font files its texts may name ([`crate::fonts`]).
     pub fonts: BTreeMap<String, String>,
+}
+
+impl Outside {
+    /// Why `id`, an entity or a point of one, is not there.
+    fn unseen(&self, id: &str) -> Option<&Fault> {
+        self.unseen.get(id.split('.').next().unwrap_or(id))
+    }
 }
 
 /// A curve of a solved sketch, for features that point at it.
@@ -157,6 +173,10 @@ struct Work {
     said: BTreeMap<String, Clash>,
     /// The curves that are a piece of a projected outline.
     traced: BTreeSet<String>,
+    /// What keeps a curve where it is, and which one.
+    held: Vec<(String, usize)>,
+    /// The constraints and dimensions on something that is not there.
+    waiting: BTreeSet<String>,
 }
 
 /// Solves `from`. The report is there whenever the solver ran, also when the
@@ -205,6 +225,8 @@ impl Work {
             items: BTreeMap::from([(ORIGIN.to_owned(), Item::Point(0))]),
             said: BTreeMap::new(),
             traced: BTreeSet::new(),
+            held: Vec::new(),
+            waiting: BTreeSet::new(),
         };
         work.lay_out(value)?;
         Ok(work)
@@ -220,18 +242,29 @@ impl Work {
         }
         // So may what is projected, whose ends are points too.
         let projected = |e: &&doc::Entity| matches!(e.geometry, Geometry::Projected { .. });
+        let outside = Rc::clone(&self.outside);
+        let unseen = |id: &String| outside.unseen(id);
         for e in from.entities.iter().filter(projected) {
-            self.curve(e)?;
+            if unseen(&e.id).is_none() {
+                self.curve(e)?;
+            }
         }
         for e in from.entities.iter().filter(|e| !projected(e)) {
             self.curve(e)?;
         }
-        for c in &from.constraints {
+        // Nothing can be held against what is not there.
+        let there = |of: &[String]| !of.iter().any(|id| unseen(id).is_some());
+        let (cs, ds) = (from.constraints.iter(), from.dimensions.iter());
+        let all = (cs.map(|c| (&c.id, &c.of))).chain(ds.map(|d| (&d.id, &d.of)));
+        self.waiting = (all.filter(|(_, of)| !there(of)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for c in from.constraints.iter().filter(|c| there(&c.of)) {
             self.constrain(c)
                 .map_err(|e| at_item(&e, "constraint", &c.id, ""))?;
         }
         for (n, d) in from.dimensions.iter().enumerate() {
-            if d.is_driven() {
+            if d.is_driven() || !there(&d.of) {
                 continue;
             }
             let v = value(&format!("dimensions/{n}/value"))?;
@@ -330,6 +363,38 @@ impl Work {
                 }
                 Item::Several
             }
+            Projection::Curve(ref c) => {
+                let [a, b] = c.ends();
+                let (a, b) = (
+                    self.point(&end("start"), a, true)?,
+                    self.point(&end("end"), b, true)?,
+                );
+                let LinkGeom::Spline {
+                    pts, degree, nurbs, ..
+                } = geometry(c)
+                else {
+                    return Err(Fault::input(format!("`{id}` is no spline")));
+                };
+                let last = pts.len() - 1;
+                let mut at = vec![a];
+                for p in &pts[1..last] {
+                    let p = self.sk.add_point(*p, None).map_err(wrong)?;
+                    self.sk.points[p].fixed = true;
+                    at.push(p);
+                }
+                at.push(b);
+                let kind = CurveKind::Spline {
+                    pts: at,
+                    control: true,
+                    degree,
+                    periodic: false,
+                    nurbs,
+                    handles: Vec::new(),
+                };
+                let k = self.sk.add_curve(kind, Some(id)).map_err(wrong)?;
+                self.sk.curves[k].fixed = true;
+                Item::Other(k)
+            }
             Projection::Point(at) => Item::Point(self.point(id, at, true)?),
             Projection::Line(a, b) => {
                 let a = self.point(&end("start"), a, true)?;
@@ -371,7 +436,11 @@ impl Work {
         let along = match id {
             X_AXIS => [100.0, 0.0],
             Y_AXIS => [0.0, 100.0],
-            _ => return Err(Fault::input(format!("there is no `{id}` in the sketch"))),
+            _ => {
+                let unseen = self.outside.unseen(id).cloned();
+                return Err(unseen
+                    .unwrap_or_else(|| Fault::input(format!("there is no `{id}` in the sketch"))));
+            }
         };
         let far = self.sk.add_point(vec2(along), Some(&format!("{id}.far")));
         let far = far.map_err(wrong)?;
@@ -455,6 +524,9 @@ impl Work {
             ("fix", [Item::Line(c) | Item::Round(c) | Item::Other(c)]) => {
                 for p in self.sk.curves[*c].kind.point_ids() {
                     self.put(&clash, K::Fix { p })?;
+                }
+                if !self.sk.curves[*c].fixed || self.held.iter().any(|(_, h)| h == c) {
+                    self.held.push((clash.id, *c));
                 }
                 self.sk.curves[*c].fixed = true;
                 return Ok(());
@@ -540,9 +612,15 @@ impl Work {
                     K::PointLineDistance { p, l: *b, value: v }
                 }
             }
+            // Beyond half a turn the drawn side and the number say two things.
+            ("angle", _) if v > HALF_TURN + NEAR => {
+                let what = "an angle in a sketch is 0 to 180 deg: draw it on the other side";
+                return Err(Fault::new(Code::Value, format!("{what} ({v})")));
+            }
             ("angle", [Item::Line(a), Item::Line(b)]) => {
+                let v = v.min(HALF_TURN);
                 let drawn = angle_between(self.line(*a), self.line(*b));
-                let whole = if d.supplement { 180.0 - v } else { v };
+                let whole = if d.supplement { HALF_TURN - v } else { v };
                 K::Angle {
                     a: *a,
                     b: *b,
@@ -559,15 +637,15 @@ impl Work {
     }
 
     fn line(&self, l: usize) -> (P2, P2) {
-        let at = |i: usize| <P2>::from(self.sk.points[i].pos);
-        match self.sk.curves[l].kind {
-            CurveKind::Line { a, b } => (at(a), at(b)),
-            _ => ([0.0; 2], [0.0; 2]),
-        }
+        line(&self.sk, l)
     }
 
-    fn settle(&mut self) -> Settled {
-        let report = solve_after_value_edit(&mut self.sk, &BTreeMap::new());
+    /// Solves it. Everything that takes part in a conflict is told when `whole`.
+    fn settle(&mut self, whole: bool) -> Settled {
+        let start = self.sk.clone();
+        let mut solved = start.clone();
+        let report = self.solved(&mut solved);
+        self.sk = solved;
         let clashes = |ids: &[String]| {
             let mut out: Vec<Clash> = Vec::new();
             for c in ids.iter().filter_map(|i| self.said.get(i)) {
@@ -577,9 +655,33 @@ impl Work {
             }
             out
         };
-        let parallel = self.check_line_distances();
+        let leaning = self.leaning(&self.sk, &|_| true).err();
+        let mut rules: BTreeMap<String, RuleState> = (self.from.constraints.iter())
+            .map(|c| &c.id)
+            .chain((self.from.dimensions.iter()).filter_map(|d| (!d.is_driven()).then_some(&d.id)))
+            .filter(|id| !self.waiting.contains(*id))
+            .map(|id| (id.clone(), RuleState::Satisfied))
+            .collect();
+        let mut failing = clashes(&report.failing);
+        for (which, how) in [
+            (clashes(&report.redundant), RuleState::Redundant),
+            (failing.clone(), RuleState::Conflicting),
+        ] {
+            rules.extend(which.into_iter().map(|c| (c.id, how)));
+        }
+        if let Some((id, _)) = &leaning {
+            rules.insert(id.clone(), RuleState::Conflicting);
+        }
+        if whole && rules.values().any(|r| *r == RuleState::Conflicting) {
+            let with = self.partners(&start, &rules);
+            // What is said of several parts is one thing.
+            let named = self.said.values().filter(|c| with.contains(&c.id));
+            let named: BTreeMap<&str, &Clash> = named.map(|c| (c.id.as_str(), c)).collect();
+            failing.splice(0..0, named.into_values().cloned());
+            rules.extend(with.into_iter().map(|id| (id, RuleState::Conflicting)));
+        }
         let freedom = if !report.ok() {
-            Freedom::Conflict(clashes(&report.failing))
+            Freedom::Conflict(failing)
         } else if !report.redundant.is_empty() {
             Freedom::Over(clashes(&report.redundant))
         } else if report.shown_dof() > 0 {
@@ -588,7 +690,7 @@ impl Work {
             Freedom::Full
         };
         let fault = if report.keeps_orientation() {
-            parallel.err().map(|(_, e)| e)
+            leaning.map(|(_, e)| e)
         } else {
             let what = report.failure(|_| match &freedom {
                 Freedom::Conflict(c) if !c.is_empty() => {
@@ -602,21 +704,6 @@ impl Work {
             });
             Some(Fault::new(Code::SketchConflict, what))
         };
-
-        let mut rules: BTreeMap<String, RuleState> = (self.from.constraints.iter())
-            .map(|c| &c.id)
-            .chain((self.from.dimensions.iter()).filter_map(|d| (!d.is_driven()).then_some(&d.id)))
-            .map(|id| (id.clone(), RuleState::Satisfied))
-            .collect();
-        for (which, how) in [
-            (clashes(&report.redundant), RuleState::Redundant),
-            (clashes(&report.failing), RuleState::Conflicting),
-        ] {
-            rules.extend(which.into_iter().map(|c| (c.id, how)));
-        }
-        if let Err((id, _)) = self.check_line_distances() {
-            rules.insert(id, RuleState::Conflicting);
-        }
         let clash = rules.values().any(|r| *r == RuleState::Conflicting);
         let status = match (&fault, &freedom) {
             (Some(_), _) | (_, Freedom::Conflict(_)) if clash => SketchStatus::Conflict,
@@ -654,6 +741,9 @@ impl Work {
             drawn: self.drawn(),
             driven: self.driven(),
             turned: self.turned(),
+            unseen: (self.outside.unseen.iter())
+                .map(|(id, why)| (id.clone(), why.message.clone()))
+                .collect(),
             ..SketchState::default()
         }
     }
@@ -664,7 +754,7 @@ impl Work {
         frame: &Frame,
         value: &dyn Fn(&str) -> Result<f64, Fault>,
     ) -> (Option<SketchReport>, Result<Drawing, Fault>) {
-        let settled = self.settle();
+        let settled = self.settle(true);
         let mut said = SketchReport {
             id: id.to_owned(),
             frame: *frame,
@@ -673,6 +763,10 @@ impl Work {
             faults: Vec::new(),
         };
         if let Some(e) = settled.fault {
+            return (Some(said), Err(e));
+        }
+        // What is drawn can be told of; a solid needs all of it.
+        if let Err(e) = each(self.outside.unseen.values(), |e| Err::<(), _>(e.clone())) {
             return (Some(said), Err(e));
         }
         if let Err(e) = self.texts(value) {
@@ -702,15 +796,15 @@ impl Work {
 
     /// A distance between lines holds the first line's start; that it is the
     /// distance all along needs the lines parallel.
-    fn check_line_distances(&self) -> Result<(), (String, Fault)> {
-        for d in self.from.dimensions.iter().filter(|d| !d.is_driven()) {
+    fn leaning(&self, sk: &Sketch, said: &dyn Fn(&str) -> bool) -> Result<(), (String, Fault)> {
+        for d in (self.from.dimensions.iter()).filter(|d| !d.is_driven() && said(&d.id)) {
             let of: Vec<Item> = (d.of.iter())
                 .filter_map(|id| self.items.get(id).copied())
                 .collect();
             let ("distance", [Item::Line(a), Item::Line(b)]) = (d.kind, of.as_slice()) else {
                 continue;
             };
-            let turn = angle_between(self.line(*a), self.line(*b)).to_radians();
+            let turn = angle_between(line(sk, *a), line(sk, *b)).to_radians();
             if turn.sin().abs() > 1e-7 {
                 let what = "a distance between lines needs them parallel";
                 let e = Fault::new(Code::SketchConflict, what);
@@ -764,6 +858,11 @@ impl Work {
                     Item::Other(c) => smooth(joined(self.pieces(*c))),
                     _ => Vec::new(),
                 }),
+                Geometry::Projected { .. }
+                    if let Some(Projection::Curve(c)) = self.outside.projections.get(&e.id) =>
+                {
+                    Some(vec![c.clone()])
+                }
                 Geometry::Projected { .. } => (self.items.get(&e.id)).map(|i| match i {
                     Item::Line(c) | Item::Round(c) | Item::Other(c) => joined(self.pieces(*c)),
                     Item::Point(_) => Vec::new(),
@@ -830,10 +929,12 @@ impl Work {
             CurveKind::Arc { c, a, .. } => Some(distance(at(c), at(a))),
             _ => None,
         };
+        // One whose ends are one point has no direction to measure from.
+        let directed = |l: usize| Some(self.line(l)).filter(|(a, b)| distance(*a, *b) > NEAR);
         let from_line = |p: P2, l: usize| {
-            let (a, b) = self.line(l);
+            let (a, b) = directed(l)?;
             let (u, w) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
-            ((u[0] * w[1] - u[1] * w[0]) / u[0].hypot(u[1])).abs()
+            Some(((u[0] * w[1] - u[1] * w[0]) / u[0].hypot(u[1])).abs())
         };
         Some(match (d.kind, of) {
             ("length", [Item::Line(l)]) => {
@@ -850,11 +951,11 @@ impl Work {
                     _ => distance(p, q),
                 }
             }
-            ("distance", [Item::Point(p), Item::Line(l)]) => from_line(at(*p), *l),
-            ("distance", [Item::Line(a), Item::Line(b)]) => from_line(self.line(*a).0, *b),
+            ("distance", [Item::Point(p), Item::Line(l)]) => from_line(at(*p), *l)?,
+            ("distance", [Item::Line(a), Item::Line(b)]) => from_line(self.line(*a).0, *b)?,
             ("angle", [Item::Line(a), Item::Line(b)]) => {
-                let v = angle_between(self.line(*a), self.line(*b)).abs();
-                if d.supplement { 180.0 - v } else { v }
+                let v = angle_between(directed(*a)?, directed(*b)?).abs();
+                if d.supplement { HALF_TURN - v } else { v }
             }
             _ => return None,
         })
@@ -1092,7 +1193,7 @@ impl Sketcher {
         value: &dyn Fn(&str) -> Result<f64, Fault>,
     ) -> Result<Sketcher, Fault> {
         let mut work = Work::new(from, outside, value)?;
-        let mut settled = work.settle();
+        let mut settled = work.settle(true);
         let rest = work.sk.clone();
         let mut found = None;
         if settled.fault.is_none() {
@@ -1116,7 +1217,8 @@ impl Sketcher {
         })
     }
 
-    /// How `from` stands, without its regions and texts.
+    /// How `from` stands, without its regions and texts. Of a conflict only what
+    /// the solver left unmet is marked.
     ///
     /// # Errors
     /// As for [`Sketcher::new`].
@@ -1125,7 +1227,7 @@ impl Sketcher {
         outside: &Outside,
         value: &dyn Fn(&str) -> Result<f64, Fault>,
     ) -> Result<SketchState, Fault> {
-        Ok(Work::new(from, outside, value)?.settle().state)
+        Ok(Work::new(from, outside, value)?.settle(false).state)
     }
 
     /// The solver's sketch, as it solved.
@@ -1239,6 +1341,14 @@ impl std::fmt::Display for Clash {
         } else {
             write!(f, "\"{}\"", self.name)
         }
+    }
+}
+
+fn line(sk: &Sketch, l: usize) -> (P2, P2) {
+    let at = |i: usize| <P2>::from(sk.points[i].pos);
+    match sk.curves[l].kind {
+        CurveKind::Line { a, b } => (at(a), at(b)),
+        _ => ([0.0; 2], [0.0; 2]),
     }
 }
 

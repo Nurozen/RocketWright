@@ -122,7 +122,7 @@ mirror there are these. Read part_help for the one you use.
 - `thicken`: a wall from the curves of a sketch, or a layer on faces of a body.
 - `offset_face`: moves faces out or in, for a clearance on a part that is drawn.
 - `thread`: cuts a metric or an inch thread on a rod or in a hole. It is in the solid,
-  so it prints and exports. It has 30 turns at most and is slow to build: for a
+  so it prints and exports. It has 60 turns at most and is slow to build: for a
   tapped hole, a die or a long rod set `style` to `cosmetic`. Then the solid stays
   smooth, and part_get and the reply of an export say size, pitch and length. Tell
   the person that such a thread is still to be cut.
@@ -501,8 +501,11 @@ put right or report what you find:
   (`clearance`) and what that is to (`wall`): the tube it is in, or a coupler, a
   shoulder, a ring or another custom part that is around it there. Quote both:
   "10 mm to the payload coupler". `tube_clearance` is the room in the tube alone.
-  `RW-E159` says a part does not go in its tube and by how much. A `clearance`
-  below zero to anything else in the tube is an overlap, listed as one. For a rod
+  `RW-E159` says a part does not go in its tube and by how much. A part that is
+  out through the wall is that too, unless it is mounted on an outer wall. A
+  `clearance` below zero to anything else in the tube is an overlap, listed as
+  one: by how much too wide the part is for the hole it is in, or how deep it is
+  in something without one. For a rod
   in a hole of a part it is mounted on, compare the two yourself with
   part_measure. Inside a nosecone or a transition, where the wall tapers, no room
   is given; an overlap there is still found.
@@ -515,9 +518,15 @@ put right or report what you find:
   whose feature has `keep_clear = true` is looked at every time, and a covered
   one is a warning (`RW-W155`).
 
+A placed part with a feature that does not build is an error (`RW-E160`): the
+part is without it, and looks finished. Mend, suppress or delete the feature;
+until then no export writes the part.
+
 It also says when a wall is thinner than the project prints (`RW-W156`) or a part
 is larger than the printer's bed (`RW-W157`). What it could not work out is a
-warning too (`RW-W158`), never silence. The limits are in `rocketwright.toml`:
+warning too (`RW-W158`), never silence. The next design_check asks it once more,
+but not what ran past its time: that one waits for another `[cad] timeout`, or
+for a person who has the rocket checked. The limits are in `rocketwright.toml`:
 
 ```toml
 [cad]
@@ -531,7 +540,9 @@ Say which of the three you looked at. If one could not be checked, say that
 too.
 
 To print a part, export_file with `"placement": "print"` lays an `stl` or `3mf`
-of it on the bed, the side down that is down in the drawing.
+of it on the bed, the side down that is down in the drawing. The file has the
+values of the document: for a component that gives the part values of its own
+(`params`), name it in `components` beside `part`.
 
 To give all of it to somebody who works in another CAD program, export it as one
 STEP file: export_file with `{"format": "step", "assembly": true, "path":

@@ -2,7 +2,7 @@
 //! takes every solid for the box round it (`double: solids`), so the numbers
 //! here are those of cubes.
 
-use rw_api::DesignCheckIn;
+use rw_api::{DesignCheckIn, ProjectValidateIn};
 use rw_check::{CheckReport, SolidMeets, SolidsState};
 use rw_model::PatchOp;
 use rw_part::worker::SolidAsk;
@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::session::PartFiller;
+use crate::session::parts::fill::fill;
 
 fn patch(s: &mut Session, ops: Value) -> Result<MutationOut, ApiError> {
     patch_as(s, ops, &ctx())
@@ -192,6 +193,128 @@ fn a_part_is_held_to_its_bore_and_to_the_clearance_of_the_project() {
     assert!(got[1].1.starts_with(says), "{got:?}");
 }
 
+/// A part moved on through the wall is no better for it: it is told of as long
+/// as nobody mounted it out there.
+#[test]
+fn a_part_outside_its_tube_does_not_fit_it() {
+    let (_d, _, mut s) = project("so-outside", &[("a", cube("10 mm", ""))]);
+    patch(&mut s, json!([material(), add("one", "a", "60 mm")])).unwrap();
+    let codes = |r: &CheckReport| -> Vec<String> {
+        let all = r.diagnostics.iter().map(|d| d.code.clone());
+        all.filter(|c| ["RW-E159", "RW-W152"].contains(&&**c))
+            .collect()
+    };
+    assert_eq!(codes(&usual(&mut s)), [""; 0]);
+    for (radial, says) in [
+        ("19 mm", &["RW-E159"][..]),
+        ("24 mm", &["RW-E159", "RW-W152"]),
+        ("80 mm", &["RW-E159", "RW-W152"]),
+    ] {
+        let out = json!([{ "op": "add", "path": "/c/one/attach/radial", "value": radial }]);
+        patch(&mut s, out).unwrap();
+        let r = usual(&mut s);
+        let mut got = codes(&r);
+        got.sort();
+        assert_eq!(got, says, "{radial}");
+    }
+    let r = usual(&mut s);
+    let fit = &r.solids.as_ref().unwrap().fits[0];
+    assert!(fit.clearance.unwrap() < -0.06, "{fit:?}");
+
+    // Mounted there it is where it was meant to be, and so is what is on it.
+    let on = |id: &str, on: &str| {
+        json!([
+            { "op": "remove", "path": format!("/c/{id}/attach/radial") },
+            { "op": "add", "path": format!("/c/{id}/mount"), "value": { "on": on } }
+        ])
+    };
+    patch(&mut s, on("one", "body.outer")).unwrap();
+    let mut two = add("two", "a", "60 mm");
+    two["value"]["attach"]["radial"] = json!("0 mm");
+    patch(&mut s, json!([two])).unwrap();
+    patch(&mut s, on("two", "one.fore")).unwrap();
+    let r = usual(&mut s);
+    assert_eq!(codes(&r), ["RW-W152", "RW-W152"]);
+    assert_eq!(r.solids.unwrap().fits, []);
+}
+
+/// The outer wall of a tube in the rocket is not the outside of the rocket. A
+/// part put there is held to the tube around both, however far out it is.
+#[test]
+fn a_part_on_the_wall_of_a_tube_inside_does_not_go_through_the_body() {
+    let (_d, _, mut s) = project("so-through", &[("a", cube("10 mm", ""))]);
+    let on = |mount: Value| {
+        let mut one = add("one", "a", "0 mm");
+        one["value"]["attach"] = json!({ "to": "mount.fore", "at": "fore", "offset": "20 mm" });
+        one["value"]["mount"] = mount;
+        one
+    };
+    let held = |s: &mut Session, what: &str| {
+        let r = usual(s);
+        let codes = || r.diagnostics.iter().map(|d| d.code.as_str());
+        assert!(codes().any(|c| c == "RW-E159"), "{what}: {:?}", found(&r));
+        let fits = &r.solids.as_ref().unwrap().fits;
+        let [fit] = &fits[..] else {
+            panic!("{what}: {fits:?}")
+        };
+        assert_eq!(fit.tube, "body", "{what}");
+        assert!(fit.clearance.unwrap() < 0.0, "{what}: {fit:?}");
+    };
+    let out = |z: &str| json!({ "on": "mount.outer", "offset": { "z": z } });
+    // Its middle is in the bore of the body, then no longer.
+    patch(&mut s, json!([material(), on(out("8 mm"))])).unwrap();
+    held(&mut s, "8 mm");
+    for z in ["12 mm", "30 mm"] {
+        let to = json!([{ "op": "replace", "path": "/c/one/mount", "value": out(z) }]);
+        patch(&mut s, to).unwrap();
+        held(&mut s, z);
+    }
+    // The same on the body is where it was meant to be.
+    let to = json!([{ "op": "replace", "path": "/c/one/mount/on", "value": "body.outer" }]);
+    patch(&mut s, to).unwrap();
+    assert_eq!(usual(&mut s).solids.unwrap().fits, []);
+}
+
+/// The tube in front holds nothing of what is in the one behind it.
+#[test]
+fn a_part_outside_the_second_of_two_tubes_is_held_to_that_one() {
+    let (_d, _, mut s) = project("so-stacked", &[("a", cube("10 mm", ""))]);
+    let second = json!({ "op": "add", "path": "/c/second", "value": {
+        "type": "body_tube", "material": "test_pla", "length": "100 mm", "od": "42 mm", "id": "40 mm",
+        "attach": { "to": "body.aft", "at": "fore" }
+    }});
+    let mut one = add("one", "a", "20 mm");
+    one["value"]["attach"]["to"] = json!("second.fore");
+    one["value"]["mount"] =
+        json!({ "on": "second.axis", "offset": { "x": "30 mm", "y": "60 mm" } });
+    patch(&mut s, json!([material(), second, one])).unwrap();
+    let r = usual(&mut s);
+    assert!(
+        r.diagnostics.iter().any(|d| d.code == "RW-E159"),
+        "{:?}",
+        found(&r)
+    );
+    assert!(!r.diagnostics.iter().any(|d| d.code == "RW-W158"));
+    assert_eq!(r.solids.unwrap().fits[0].tube, "second");
+}
+
+/// What hangs on a motor tube and is beside it is in the tube around both.
+#[test]
+fn a_part_beside_an_inner_tube_is_held_to_the_one_around_it() {
+    let (_d, _, mut s) = project("so-beside", &[("a", cube("10 mm", ""))]);
+    let mut one = add("one", "a", "5 mm");
+    one["value"]["attach"] = json!({ "to": "mount.fore", "at": "fore", "radial": "14 mm" });
+    patch(&mut s, json!([material(), one])).unwrap();
+    let r = usual(&mut s);
+    let fits = &r.solids.as_ref().unwrap().fits;
+    assert_eq!((fits.len(), fits[0].tube.as_str()), (1, "body"));
+    assert!(
+        !r.diagnostics
+            .iter()
+            .any(|d| ["RW-E159", "RW-W152"].contains(&&*d.code))
+    );
+}
+
 /// A coupler in the tube is nearer than the tube, where it is around the part.
 #[test]
 fn the_room_of_a_part_is_told_with_the_wall_it_is_to() {
@@ -333,6 +456,23 @@ fn walls_and_sizes_are_held_to_the_printer() {
     )
     .unwrap();
     assert_eq!(found(&usual(&mut s)), []);
+    // The same part printed next to it is held to the printer, whichever of the
+    // two comes first.
+    let cad = json!({ "bed": ["2 mm", "2 mm", "2 mm"], "min_wall": "3 mm" });
+    for other in ["two", "a_spare"] {
+        let ops = json!([
+            add(other, "a", "90 mm"),
+            { "op": "add", "path": "/project/cad", "value": cad },
+        ]);
+        patch(&mut s, ops).unwrap();
+        let r = usual(&mut s);
+        let codes: Vec<&str> = found(&r).iter().map(|f| f.0).collect();
+        assert_eq!(codes, ["RW-W156", "RW-W157"], "{other}");
+        let walls = r.solids.unwrap().walls;
+        assert_eq!((walls.len(), walls[0].component.as_str()), (1, other));
+        let ops = json!([{ "op": "remove", "path": format!("/c/{other}") }]);
+        patch(&mut s, ops).unwrap();
+    }
 }
 
 #[test]
@@ -372,6 +512,167 @@ fn what_cannot_be_checked_is_told_with_why() {
     assert_eq!(out.delta.new_diagnostics, []);
     cad.gone.store(false, Ordering::SeqCst);
     assert_eq!(found(&usual(&mut s)).len(), 2);
+}
+
+/// One crash is no property of the rocket. Who asks for the check, or for a
+/// build, has asked again what ended in a fault; nobody does on their own.
+#[test]
+fn a_question_that_failed_is_asked_again_when_somebody_asks() {
+    let ui = CallCtx {
+        origin: Origin::Ui,
+        ..ctx()
+    };
+    let by = |s: &mut Session, cmd: Command, who: &CallCtx| {
+        s.execute(&cmd, who).unwrap();
+    };
+    let look = || Command::DesignCheck(DesignCheckIn::default());
+    let build = || Command::PartBuild(rw_api::PartBuildIn {});
+    for how in [CadErrorCode::WorkerDied, CadErrorCode::Deadline] {
+        let (_d, cad, mut s) = project("so-again", &[("a", cube("10 mm", ""))]);
+        *cad.failing.lock().unwrap() = Some(how);
+        patch(&mut s, json!([material(), add("one", "a", "60 mm")])).unwrap();
+        let unchecked = |s: &Session| found(&s.report).iter().all(|f| f.0 == "RW-W158");
+        assert!(unchecked(&s) && found(&s.report).len() == 2, "{how}");
+        let asked = cad.questions().len();
+
+        // The filler does not, and an agent's check not what takes for ever. A
+        // question that fails again is asked once for each time.
+        fill(true, |step| step(&mut s)).unwrap();
+        assert_eq!(cad.questions(), [], "{how}");
+        by(&mut s, look(), &ctx());
+        let again = how == CadErrorCode::WorkerDied;
+        assert_eq!(
+            cad.questions().len(),
+            if again { asked } else { 0 },
+            "{how}"
+        );
+        by(&mut s, look(), &ui);
+        assert_eq!(cad.questions().len(), asked, "{how}");
+        assert_eq!(found(&s.report).len(), 2, "{how}");
+
+        *cad.failing.lock().unwrap() = None;
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.on_event(move |e| {
+            let _ = tx.send(e.uris.clone());
+        });
+        if again {
+            by(&mut s, look(), &ui);
+        } else {
+            // A build asks nothing of the solids; it has the filler do it.
+            by(&mut s, build(), &ctx());
+            let state = s.report.solids.as_ref().unwrap().state;
+            assert_eq!(state, SolidsState::Pending);
+            fill(true, |step| step(&mut s)).unwrap();
+        }
+        assert_eq!(found(&s.report), [], "{how}");
+        assert_eq!(rx.recv().unwrap(), [crate::session::URI_CHECK]);
+    }
+}
+
+/// What ran past the old limit is asked again, and the report is not the one
+/// from before.
+#[test]
+fn another_time_limit_has_the_check_made_again() {
+    let (d, cad, mut s) = project("so-limit", &[("a", cube("10 mm", ""))]);
+    *cad.failing.lock().unwrap() = Some(CadErrorCode::Deadline);
+    patch(&mut s, json!([material(), add("one", "a", "60 mm")])).unwrap();
+    assert_eq!(found(&s.report).len(), 2);
+    *cad.failing.lock().unwrap() = None;
+    let path = d.path().join("rocketwright.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text + "\n[cad]\ntimeout = \"5 min\"\n").unwrap();
+    s.sync_from_disk(Origin::Watcher).unwrap();
+    let pending = |s: &Session| s.report.solids.as_ref().unwrap().state == SolidsState::Pending;
+    assert!(pending(&s), "{:?}", found(&s.report));
+    fill(true, |step| step(&mut s)).unwrap();
+    assert_eq!(found(&s.report), []);
+
+    // The same through a command.
+    *cad.failing.lock().unwrap() = Some(CadErrorCode::Deadline);
+    let on = json!([{ "op": "replace", "path": "/c/one/attach/offset", "value": "70 mm" },
+        { "op": "add", "path": "/c/one/params", "value": { "length": "11 mm" } }]);
+    patch(&mut s, on).unwrap();
+    assert!(!found(&s.report).is_empty());
+    *cad.failing.lock().unwrap() = None;
+    patch(&mut s, setting("timeout", json!("6 min"))).unwrap();
+    assert!(pending(&s), "{:?}", found(&s.report));
+    assert_eq!(found(&usual(&mut s)), []);
+}
+
+/// A part that is without one of its features looks finished and is not: the
+/// check of the rocket says so, also where nobody has built the part yet, and
+/// no export writes it.
+#[test]
+fn a_part_without_one_of_its_features_is_an_error_and_is_not_exported() {
+    use rw_api::{ExportFileIn, ExportFormat};
+    let round = r#"[[features]]
+id = "f2"
+name = "Round"
+kind = "fillet"
+edges = [{ edge = "f1/along" }]
+radius = "60 mm"
+"#;
+    let parts = [("a", cube("10 mm", round)), ("b", cube("10 mm", ""))];
+    let (d, cad, mut s) = project("so-failed", &parts);
+    let ops = json!([
+        material(),
+        add("one", "a", "60 mm"),
+        add("two", "b", "90 mm")
+    ]);
+    let out = patch(&mut s, ops).unwrap();
+    let new = out.delta.new_diagnostics.iter();
+    assert!(new.clone().any(|d| d.code == "RW-E160"), "{new:?}");
+    let told = |r: &CheckReport| {
+        let all = r.diagnostics.iter().filter(|d| d.code == "RW-E160");
+        all.map(|d| (d.path.clone().unwrap(), d.message.clone()))
+            .collect::<Vec<_>>()
+    };
+    let r = usual(&mut s);
+    assert_eq!(r.status, rw_check::CheckStatus::Errors);
+    let all = told(&r);
+    let starts = "`one` places the part `a`, which comes out without `Round`: ";
+    assert!(
+        all.len() == 1 && all[0].0 == "/c/one/document" && all[0].1.starts_with(starts),
+        "{all:?}"
+    );
+
+    let to = |format: &str, more: Value| -> ExportFileIn {
+        let mut i = json!({ "format": format, "path": "out/" });
+        (i.as_object_mut().unwrap()).extend(more.as_object().unwrap().clone());
+        serde_json::from_value(i).unwrap()
+    };
+    let whole = json!({ "assembly": true, "tab_slots": false });
+    let refused = [
+        to("stl", json!({ "part": "a" })),
+        to("3mf", json!({ "part": "a", "dry_run": true })),
+        to("step", json!({ "part": "a" })),
+        to("step", whole.clone()),
+        to("step", json!({ "assembly": true, "components": ["one"] })),
+    ];
+    for i in refused {
+        let e = s.execute(&Command::ExportFile(i), &ctx()).unwrap_err();
+        assert_eq!(e.code, ApiErrorCode::InvalidInput, "{e:?}");
+        assert!(
+            e.message.contains("`a`") && e.message.contains("`Round`"),
+            "{e:?}"
+        );
+        assert_eq!(e.diagnostics[0].code, "RW-E160");
+    }
+    assert!(!d.path().join("out").exists());
+    let preview = to("stl", json!({ "part": "a" }));
+    assert_eq!(preview.format, ExportFormat::Stl);
+    let e = s.part_preview_within(&preview, 1 << 20).unwrap_err();
+    assert_eq!(e.diagnostics[0].code, "RW-E160");
+    let sound = to("step", json!({ "assembly": true, "components": ["two"] }));
+    s.execute(&Command::ExportFile(sound), &ctx()).unwrap();
+
+    // A clone has the row, which says nothing of it, and no answer.
+    drop(s);
+    std::fs::remove_dir_all(d.path().join(".rw")).unwrap();
+    let mut s = open_with(&d, &cad);
+    assert_eq!(told(&usual(&mut s)), all);
+    let e = s.execute(&Command::ExportFile(to("step", whole)), &ctx());
+    assert_eq!(e.unwrap_err().diagnostics[0].code, "RW-E160");
 }
 
 /// A person's edit does not wait; the check follows by itself.
@@ -532,4 +833,124 @@ fn a_dry_run_has_the_words_of_what_stays() {
     let now = met(&out.diagnostics.unwrap());
     assert_eq!(now.len(), 1);
     assert_ne!(now, was);
+}
+
+/// As many parts in a row, each touching the next: more answers than there is
+/// room for.
+fn row_of(n: usize) -> Value {
+    let mut ops = vec![material()];
+    for i in 0..n {
+        let at = format!("{} mm", 20.0 + edge(10.0) * 1000.0 * i as f64);
+        ops.push(add(&format!("p{i:02}"), "a", &at));
+    }
+    json!(ops)
+}
+
+fn leave_room_for(s: &mut Session, n: usize) {
+    let cache = Arc::get_mut(&mut s.parts.cache).unwrap();
+    (cache.in_memory, cache.on_disk) = (n, n);
+}
+
+/// A rocket that needs more answers than are kept is still checked, each asked
+/// for once, and looking at it again asks nothing.
+#[test]
+fn a_rocket_with_more_answers_than_there_is_room_for_is_checked() {
+    for on_disk in [true, false] {
+        let (d, cad, mut s) = project("so-many", &[("a", cube("10 mm", ""))]);
+        leave_room_for(&mut s, 4);
+        if !on_disk {
+            // Nothing can be written there.
+            std::fs::create_dir_all(d.path().join(".rw")).unwrap();
+            let _ = std::fs::remove_dir_all(d.path().join(".rw/parts"));
+            std::fs::write(d.path().join(".rw/parts"), "").unwrap();
+        }
+        patch(&mut s, row_of(6)).unwrap();
+        let asked = cad.questions();
+        let once: BTreeSet<String> = asked.iter().map(|c| format!("{c:?}")).collect();
+        assert!(once.len() > 10);
+        assert_eq!(asked.len(), once.len(), "each once");
+        for _ in 0..2 {
+            let r = usual(&mut s);
+            assert_eq!(r.solids.unwrap().state, SolidsState::Done);
+            assert_eq!(cad.questions(), []);
+        }
+        // The next edit asks only for what is new.
+        let away = json!([{ "op": "replace", "path": "/c/p05/attach/offset", "value": "80 mm" }]);
+        patch(&mut s, away).unwrap();
+        assert!(cad.questions().len() < 4);
+    }
+}
+
+/// The same for the filler, which takes a few at a time.
+#[test]
+fn the_filler_ends_on_a_rocket_with_more_answers_than_there_is_room_for() {
+    let (_d, cad, mut s) = project("so-many-fill", &[("a", cube("10 mm", ""))]);
+    leave_room_for(&mut s, 4);
+    let ui = CallCtx {
+        origin: Origin::Ui,
+        ..ctx()
+    };
+    patch_as(&mut s, row_of(12), &ui).unwrap();
+    assert_ne!(s.report.solids.as_ref().unwrap().state, SolidsState::Done);
+    super::super::fill::fill(true, |step| step(&mut s)).unwrap();
+    assert_eq!(s.report.solids.as_ref().unwrap().state, SolidsState::Done);
+    let asked = cad.questions();
+    let once: BTreeSet<String> = asked.iter().map(|c| format!("{c:?}")).collect();
+    assert_eq!(asked.len(), once.len(), "each once");
+}
+
+/// An answer that is gone as soon as it was given is not asked for for ever.
+#[test]
+fn an_answer_that_is_lost_ends_the_command_and_the_filler() {
+    let (_d, cad, mut s) = project("so-lost", &[("a", cube("10 mm", ""))]);
+    let cache = s.parts.cache.clone();
+    *cad.asking.lock().unwrap() = Some(Box::new(move || cache.lose()));
+    let e = patch(&mut s, row_of(3)).unwrap_err();
+    assert!(e.message.contains("its result was not kept"), "{e:?}");
+    let ui = CallCtx {
+        origin: Origin::Ui,
+        ..ctx()
+    };
+    patch_as(&mut s, row_of(3), &ui).unwrap();
+    super::super::fill::fill(true, |step| step(&mut s)).unwrap();
+    let r = s.report.clone();
+    let why = found(&r);
+    assert!(why.iter().any(|(c, _)| *c == "RW-W158"), "{why:?}");
+}
+
+/// A limit nobody can wait for is said to be wrong, by a check and by the check
+/// of the files, in a project with or without a custom part. It stops nothing.
+#[test]
+fn a_time_limit_past_a_day_is_wrong() {
+    for with_part in [true, false] {
+        let parts = [("a", cube("10 mm", ""))];
+        let (_d, _, mut s) = project("so-timeout", &parts[..usize::from(with_part)]);
+        for (limit, bad) in [
+            ("1e30 s", true),
+            ("1e19 s", true),
+            ("86401 s", true),
+            ("86400 s", false),
+        ] {
+            patch(&mut s, setting("timeout", json!(limit))).unwrap();
+            let r = usual(&mut s);
+            let told = |ds: &[rw_model::diag::Diagnostic]| {
+                let mut of_it = ds
+                    .iter()
+                    .filter(|d| d.path.as_deref() == Some("/project/cad/timeout"));
+                let one = of_it.next().map(|d| d.message.clone());
+                assert!(of_it.next().is_none());
+                assert_eq!(
+                    one.is_some_and(|m| m.contains("longer than a day")),
+                    bad,
+                    "{limit}"
+                );
+            };
+            told(&r.diagnostics);
+            let valid = Command::ProjectValidate(ProjectValidateIn { files: Vec::new() });
+            match s.execute(&valid, &ctx()).unwrap() {
+                Response::ProjectValidate(v) => told(&v.diagnostics),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
 }

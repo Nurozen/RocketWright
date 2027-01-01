@@ -9,6 +9,7 @@
 use std::f64::consts::TAU;
 
 use super::fill::P2;
+use super::near::Near;
 use super::surface::BOTH;
 use crate::vector::{V3, add, cross, dist, dot, len, scale, sub, unit};
 
@@ -70,6 +71,7 @@ pub struct Net {
     axes: [Axis; 2],
     /// Places all over it, to start a search from.
     seen: Vec<(P2, V3)>,
+    near: Near,
     /// It closes in its first number.
     pub closed: bool,
     /// It is a point at the least and at the greatest second number.
@@ -329,6 +331,7 @@ impl Net {
             knots,
             points,
             axes,
+            near: Near::new(seen.iter().map(|(_, at)| *at)),
             seen,
             closed,
             tips,
@@ -382,13 +385,10 @@ impl Net {
                 self.axes[k].from[self.axes[k].from.len() - 1],
             )
         });
-        let mut best = ([ends[0].0, ends[1].0], f64::INFINITY);
-        for (at, q) in &self.seen {
-            let d = away(q);
-            if d < best.1 {
-                best = (*at, d);
-            }
-        }
+        let mut best = match self.near.nearest(p) {
+            Some((i, d)) => (self.seen[i].0, d),
+            None => ([ends[0].0, ends[1].0], f64::INFINITY),
+        };
         let mut at = best.0;
         for _ in 0..40 {
             let l = evaluate(&self.knots, &self.points, at);

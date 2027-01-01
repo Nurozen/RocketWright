@@ -966,6 +966,12 @@ fn a_part_is_previewed_as_it_would_be_written() {
         };
         let p = s.part_preview_within(&i, EXPORT_PREVIEW_MAX_BYTES).unwrap();
         assert!(p.svg.is_none() && !p.coarsened);
+        let whole = ExportFileIn {
+            assembly: true,
+            ..i.clone()
+        };
+        let e = (s.part_preview_within(&whole, EXPORT_PREVIEW_MAX_BYTES)).unwrap_err();
+        assert!(e.message.contains("`assembly` has no preview"), "{e:?}");
         let dry = export(&mut s, i.clone()).unwrap();
         let listed: Vec<_> = (p.solids.iter())
             .map(|s| (s.name.clone(), s.min_mm, s.max_mm))
@@ -1695,5 +1701,162 @@ fn the_page_tests_have_the_forms_as_they_are() {
     assert!(
         is == want,
         "featureDefs.json is not part_help's answer; look at what changed and rerun with RW_BLESS=1"
+    );
+}
+
+/// Parentheses without end are an answer like any other mistake, in a call and
+/// in a file. A program that ran out of stack would end, with every other call.
+#[test]
+fn what_is_nested_too_deep_is_refused() {
+    let (d, _, mut s) = with_shroud("tool-deep");
+    let n = 50_000;
+    let deep = format!("= {}1 mm{}", "(".repeat(n), ")".repeat(n));
+    for op in [
+        json!({ "op": "set_param", "name": "height", "value": deep }),
+        json!({ "op": "set_param", "name": "height", "value": format!("2 {}mm{}", "(".repeat(n), ")".repeat(n)) }),
+        json!({ "op": "change_feature", "feature": "Shell", "set": { "distance": deep } }),
+        json!({ "op": "edit_sketch", "feature": "Outline", "set": { "Bore": deep } }),
+    ] {
+        let out = edit(&mut s, "shroud", json!([op]));
+        let why = out.refused.unwrap().messages.join(" ");
+        assert!(why.len() < 2 * n + 500 && !out.applied, "{}", &why[..200]);
+    }
+    let e = s
+        .execute(&set("/params/span/value", &deep), &ctx())
+        .unwrap();
+    let Response::ModelPatch(out) = e else {
+        panic!("{e:?}")
+    };
+    let new = &out.delta.new_diagnostics;
+    assert!(new.iter().any(|d| d.code == "RW-E040"), "{new:?}");
+
+    // A file that somebody sent: of a part, and of a rocket.
+    let good = disk(&d)[&file("shroud")].clone();
+    for (rel, text) in [
+        (
+            file("shroud"),
+            good.replace("\"20 mm\"", &format!("\"{deep}\"")),
+        ),
+        (
+            file("shroud"),
+            format!("{good}\nmore = {}{}", "[".repeat(n), "]".repeat(n)),
+        ),
+        (
+            "rocket.rw.toml".to_owned(),
+            format!("more = {}{}", "[".repeat(n), "]".repeat(n)),
+        ),
+    ] {
+        write(&d, &rel, &text);
+        let r = s.sync_from_disk(Origin::Watcher).unwrap();
+        assert!(matches!(r, SyncOutcome::ParseError(_)), "{rel}");
+    }
+    Session::open(d.path(), SessionOptions::read_only()).unwrap();
+}
+
+/// What a caller called an item is that item for the rest of the call, also
+/// when another one has got that name as its id.
+#[test]
+fn a_sketch_can_be_given_again_by_the_names_it_was_drawn_with() {
+    let (_d, _, mut s) = project("pt-again", &[]);
+    let sketch = |radius: u32| {
+        json!([
+            { "id": "p3", "type": "point", "at": [0, 0] },
+            { "id": "p2", "type": "point", "at": [10, 0] },
+            { "id": "c", "type": "circle", "center": "p3", "radius": radius }
+        ])
+    };
+    let add = json!([
+        { "op": "create_part", "name": "Plate" },
+        { "op": "add_feature", "name": "S", "feature": {
+            "kind": "sketch", "on": { "plane": "xy" }, "entities": sketch(4) } }
+    ]);
+    done(&mut s, "one", add.clone());
+    let first = get(&mut s, "one").features[0].fields["entities"].clone();
+
+    let mut both = add.as_array().unwrap().clone();
+    both.push(json!({ "op": "change_feature", "feature": "S", "set": { "entities": sketch(5) } }));
+    done(&mut s, "two", both.clone().into());
+    let mut want = first;
+    want[2]["radius"] = json!(5);
+    assert_eq!(get(&mut s, "two").features[0].fields["entities"], want);
+
+    // The same name again is not another item.
+    both[2] = json!({ "op": "edit_sketch", "feature": "S", "entities": [
+        { "id": "c", "type": "circle", "center": "p2", "radius": 1 }] });
+    let out = edit(&mut s, "three", both.clone().into());
+    let why = out.refused.unwrap().messages.join("; ");
+    assert!(why.contains("has an item `c` already"), "{why}");
+    // Unless the first one goes.
+    both[2]["remove"] = json!(["c"]);
+    done(&mut s, "three", both.into());
+}
+
+/// A name that looks like an id goes on meaning the feature that has it.
+#[test]
+fn a_new_feature_never_gets_the_name_of_another_as_its_id() {
+    let (_d, _, mut s) = project("pt-name-id", &[("p", plain("50 mm"))]);
+    let plane = |name: &str| {
+        json!({ "op": "add_feature", "name": name, "feature": {
+            "kind": "plane", "base": { "plane": "xy" }, "offset": "5 mm" } })
+    };
+    done(&mut s, "p", json!([plane("A")]));
+    let a = get(&mut s, "p").features.last().unwrap().id.clone();
+    let n: u32 = a[1..].parse().unwrap();
+    let (next, later) = (format!("f{}", n + 1), format!("f{}", n + 3));
+    done(
+        &mut s,
+        "p",
+        json!([
+            { "op": "rename_feature", "feature": "A", "name": next },
+            plane("B"),
+            { "op": "suppress_feature", "feature": next, "suppressed": true },
+            { "op": "rename_feature", "feature": "B", "name": later }
+        ]),
+    );
+    done(
+        &mut s,
+        "p",
+        json!([plane("C"), { "op": "delete_feature", "feature": later }]),
+    );
+    let all = get(&mut s, "p").features;
+    let of = |name: &str| all.iter().find(|f| f.name == name);
+    assert!(of(&next).is_some_and(|f| f.id == a && f.status == Status::Suppressed));
+    assert!(of(&later).is_none());
+    assert!(of("C").is_some_and(|f| f.status == Status::Ok));
+}
+
+/// A part is changed through ops alone, so what mends an edit is told as one, and
+/// the example in the help is an edit that goes through.
+#[test]
+fn a_parameter_that_is_missing_is_told_as_the_op_that_adds_it() {
+    let (_d, _, mut s) = project("pc-no-param", &[]);
+    let sketch = shroud()[2].clone();
+    done(
+        &mut s,
+        "shroud",
+        json!([{ "op": "create_part", "name": "Shroud" }, sketch]),
+    );
+    let topic = PartHelpIn {
+        topic: Some("add_feature".into()),
+        ..PartHelpIn::default()
+    };
+    let mut ops = part_help(&topic).unwrap().example.unwrap();
+    ops["feature"]["profiles"]["sketch"] = json!("Outline");
+    let whole = edit(&mut s, "shroud", json!([ops.clone()]));
+    assert!(whole.applied, "{}", whole.summary);
+
+    ops["name"] = json!("Second");
+    ops["feature"]["distance"] = json!("= params.depth");
+    let out = edit(&mut s, "shroud", json!([ops]));
+    let refused = out.refused.unwrap();
+    let hint = refused.hint.unwrap();
+    let op = r#"{"op": "set_param", "name": "depth""#;
+    assert!(hint.contains(op) && !hint.contains("[params]"), "{hint}");
+    assert!(
+        out.problems
+            .iter()
+            .all(|d| d.hint.as_deref().is_none_or(|h| !h.contains("[params]"))),
+        "{:?}",
+        out.problems
     );
 }

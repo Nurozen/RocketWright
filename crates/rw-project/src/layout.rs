@@ -35,6 +35,8 @@ use std::path::{Path, PathBuf};
 use rw_model::source::{SourceKind, source_kind};
 use sha2::Digest;
 
+use crate::text;
+
 /// The manifest file name.
 pub const MANIFEST: &str = "rocketwright.toml";
 /// The JSON twin of the manifest.
@@ -285,8 +287,7 @@ pub fn read_project(root: &Path) -> std::io::Result<DiskProject> {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e),
             };
-            out.sources
-                .insert(rel, String::from_utf8_lossy(&bytes).into_owned());
+            out.sources.insert(rel, text::decode(&bytes));
         } else if is_lib_file(&rel) {
             match std::fs::read(root.join(&rel)) {
                 Ok(b) => {

@@ -7,7 +7,8 @@
 //! - **A step per snapshot-tree change** (D3): [`History::record`] returns
 //!   `None` when the tree equals the head's tree, so a no-op mutation, a
 //!   forwarded CLI write and the watcher event it triggers, and a replayed
-//!   FSEvents notification all collapse into at most one step.
+//!   FSEvents notification all collapse into at most one step. A restore that
+//!   moves the history asks for its step all the same ([`StepMeta::same`]).
 //! - **CAS**: every step is a `commit_as` on `refs/rw/history` whose first
 //!   parent must be the current head (`ExistingMustMatch`); a lost race
 //!   re-reads the head and retries, so concurrent writers never lose or
@@ -33,6 +34,8 @@ use gix::refs::transaction::PreviousValue;
 use rw_api::{FileChange, FileStatus, HistoryStep, Origin, PartStepRecord, Revision, StepMetrics};
 use serde::{Deserialize, Serialize};
 
+use crate::text;
+
 /// The linear step ref.
 pub const HISTORY_REF: &str = "refs/rw/history";
 /// Prefix of revision refs (`refs/rw/rev/07`).
@@ -44,9 +47,12 @@ pub const STEPS_JSONL: &str = ".rw/history/steps.jsonl";
 
 const STEP_TRAILER: &str = "Rw-Step: ";
 const REV_TRAILER: &str = "Rw-Rev: ";
+/// The files [`StepMeta::unread`] names, as a JSON list; absent when none.
+const UNREAD_TRAILER: &str = "Rw-Unread: ";
 const CAS_ATTEMPTS: u32 = 50;
 
-/// A snapshot: project-relative path → file text.
+/// A snapshot: project-relative path → file text ([`crate::text`]; the blobs
+/// are the files byte for byte).
 pub type Snapshot = BTreeMap<String, String>;
 
 #[derive(Debug, thiserror::Error)]
@@ -77,6 +83,11 @@ pub struct StepMeta {
     pub parts: Vec<PartStepRecord>,
     pub model_hash: String,
     pub metrics: StepMetrics,
+    /// Files that were there and are not in the step, since they did not parse
+    /// and no step before it has them.
+    pub unread: Vec<String>,
+    /// Record it although the files are the head's.
+    pub same: bool,
     /// Unix seconds and the RFC 3339 form ([`crate::clock`]).
     pub time: (i64, String),
 }
@@ -182,6 +193,16 @@ impl History {
         Ok(step)
     }
 
+    /// The files that were there at commit `id` and are not in it
+    /// ([`StepMeta::unread`]).
+    pub fn unread(&self, id: ObjectId) -> Result<Vec<String>, HistoryError> {
+        let msg = self.commit_message(id)?;
+        let line = (msg.lines().skip(1)).find_map(|l| l.strip_prefix(UNREAD_TRAILER));
+        Ok(line
+            .and_then(|l| serde_json::from_str(l).ok())
+            .unwrap_or_default())
+    }
+
     // ---- trees ------------------------------------------------------------------
 
     fn write_tree(&self, files: &Snapshot) -> Result<ObjectId, HistoryError> {
@@ -197,7 +218,7 @@ impl History {
                         .insert(rest.to_string(), text.clone());
                 }
                 None => {
-                    let id = repo.write_blob(text.as_bytes()).map_err(git)?.detach();
+                    let id = repo.write_blob(text::bytes(text)).map_err(git)?.detach();
                     blobs.insert(path.clone(), id);
                 }
             }
@@ -275,7 +296,7 @@ impl History {
         let mut out = Snapshot::new();
         for (path, oid) in self.tree_blobs(tree)? {
             let blob = repo.find_blob(oid).map_err(git)?;
-            out.insert(path, String::from_utf8_lossy(&blob.data).into_owned());
+            out.insert(path, text::decode(&blob.data));
         }
         Ok(out)
     }
@@ -296,7 +317,8 @@ impl History {
 
     // ---- recording --------------------------------------------------------------
 
-    /// Records `files` as a new step unless the tree equals the head's (D3).
+    /// Records `files` as a new step unless the tree equals the head's (D3) and
+    /// `meta` does not ask for one all the same.
     pub fn record(
         &self,
         files: &Snapshot,
@@ -309,7 +331,7 @@ impl History {
             let head = self.head()?;
             let (seq, prev_blobs) = match head {
                 Some(h) => {
-                    if self.commit_tree(h)? == tree {
+                    if !meta.same && self.commit_tree(h)? == tree {
                         return Ok(None);
                     }
                     let prev = self.step_of(h)?;
@@ -359,7 +381,16 @@ impl History {
             };
             let record =
                 serde_json::to_string(&step).map_err(|e| HistoryError::Invalid(e.to_string()))?;
-            let message = format!("{}\n\n{STEP_TRAILER}{record}\n", one_line(&meta.title));
+            let unread = match meta.unread.is_empty() {
+                true => String::new(),
+                false => serde_json::to_string(&meta.unread)
+                    .map(|l| format!("{UNREAD_TRAILER}{l}\n"))
+                    .map_err(|e| HistoryError::Invalid(e.to_string()))?,
+            };
+            let message = format!(
+                "{}\n\n{unread}{STEP_TRAILER}{record}\n",
+                one_line(&meta.title)
+            );
             let sig = signature_time(meta.time.0);
             let mut buf = gix::date::parse::TimeBuf::default();
             let sref = sig.to_ref(&mut buf);

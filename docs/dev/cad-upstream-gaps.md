@@ -1,6 +1,6 @@
 # Where the CAD kernel falls short
 
-Each entry says what is missing or wrong in SolidCraft v0.77.0, how RocketWright
+Each entry says what is missing or wrong in SolidCraft v0.79.0, how RocketWright
 gets by, and a report for upstream, drafted. None of them is filed: that is the
 owner's to do. Look at each again when the pin moves, and take out the ones that
 are closed.
@@ -9,6 +9,7 @@ are closed.
 | --- | --- | --- |
 | [A pointed nose is not read](#a-pointed-nose-in-a-step-file-is-not-read) | nothing: patched here | a new issue |
 | [A second round that ends on the first](#a-round-that-would-end-on-another-round-is-refused) | a refusal with a smaller radius that works | a comment on their #20515 |
+| [A chamfer longer than the round beside it](#a-chamfer-longer-than-the-round-beside-it-has-unequal-sides) | a refusal with a smaller distance that works | a new issue, not yet tried with their program |
 | [Thickening leaves the surface](#thickening-leaves-the-surface-behind) | nothing | a new issue |
 | [A film too thin for the boolean](#what-two-solids-share-has-no-volume-when-it-is-thinner-than-1e-5-mm) | nothing: it is contact | a new issue, not yet tried with their program |
 | [A null read in an unoptimised program](#a-fillet-reads-through-a-null-pointer-when-the-link-is-not-optimised) | nothing: the worker is optimised | not ready, see there |
@@ -19,13 +20,14 @@ Upstream asks for a script that its own program runs, so each draft has one and
 says what it printed. `solidcraft-cli-<version>-<system>` is attached to each
 release on GitHub; no build is needed:
 
-    gh release download v0.77.0 -R tangency-labs/solidcraft -p 'solidcraft-cli-0.77.0-macos-aarch64.zip'
+    gh release download v0.79.0 -R tangency-labs/solidcraft -p 'solidcraft-cli-0.79.0-macos-aarch64.zip'
     solidcraft-cli eval repro.json
 
 Try a draft that way before it goes into this page, and not only through our
 worker: what looks like the kernel's fault may be ours (the last section has
-three). The first three were also tried with v0.79.0, the newest when this was
-written, and behave the same there. Upstream wants to know that.
+three). The pointed nose, the second round and the thickening were tried with the
+programs of v0.77.0 and v0.79.0 and behave the same in both. Upstream wants to
+know that.
 
 ## A pointed nose in a STEP file is not read
 
@@ -85,8 +87,11 @@ the reader, in the two places the draft names. The test
 
 ## A round that would end on another round is refused
 
-*Here:* the kernel's words and its largest smaller radius are passed on. The app
-says how much of the face the first round leaves.
+*Here:* the kernel's words are passed on with the largest radius that builds. The
+app says how much of the face the first round leaves. From 5.1 mm on, where the
+kernel builds, the adapter refuses (`blend.rs`): the first round would be gone,
+and the top of the wall with it. That is what the radius means and not what
+anybody asked for.
 
 Upstream has it: case c of
 [#20515](https://github.com/tangency-labs/solidcraft/issues/20515), open. There the
@@ -119,6 +124,35 @@ comment and not an issue of its own.
 > In the other order, 1.5 mm first and then 1 mm, the second fails too, with other
 > words: `the blend failed (status 1001): (...) Fillet Surface Computation
 > Failure`.
+
+## A chamfer longer than the round beside it has unequal sides
+
+New in v0.79.0 in this shape. Before, both sides came out far too long.
+
+*Here:* `cad/crates/rw-cad/src/blend.rs`, `cuts_as_asked`. Each side is measured and
+a chamfer that is off by more than a hundredth is refused, with the largest
+distance found that is right (test `a_chamfer_is_as_long_as_was_asked`).
+
+> **Chamfer: past a short arc the second side is longer than the distance**
+>
+> *Reproduce.* Extrude by 10 mm the outline (0, 0), (40, 0), an arc of 2 mm radius
+> about (38.5858, 1.4142) to (40.5858, 1.4142), (40.5858, 30), (0, 30). Chamfer the
+> upright edge at (40, 0), where the line meets the arc at 45°, with an equal
+> distance.
+>
+> *Expected.* The cut ends at the distance from the edge on both sides: for 4 mm at
+> (36, 0) and, along the arc and the flat after it, at (40.5858, 3.84). Or a refusal.
+>
+> *Actual.* The wall's side is right. The other ends at
+>
+> | Distance | Ends at, on x = 40.5858 | From the edge, along the faces |
+> | --- | --- | --- |
+> | 2 mm | 1.98 | 2.14 |
+> | 3 mm | 3.82 | 3.97 |
+> | 4 mm | 11.07 | 11.23 |
+>
+> From 5 mm on it is refused, and the refusal names 4 mm as the distance that
+> builds.
 
 ## Thickening leaves the surface behind
 
@@ -217,15 +251,17 @@ goes.
 
 ## Not upstream's
 
-Three limits of ours that look like the kernel's and are not. v0.77.0 does all of
-this in its own program; each is ours to lift.
+Two limits of ours that look like the kernel's and are not. v0.79.0 does both in
+its own program; each is ours to lift. How long a thread may be was the third, and
+is now mostly the kernel's.
 
-- **A modelled thread has 30 turns at most because we are slow.** The kernel cuts
-  M6 over 30 mm in 1.6 s and over 40 mm in 2.2 s, in step with the length. An
-  edit that makes the first takes 16 s here, and one of 10 mm takes 4 s. Nearly
-  all of it is our mesher: `Net::nearest` (`cad/crates/rw-cad/src/facet/net.rs`)
-  goes through every point it has of a face for each point on the face's edges,
-  and a longer thread has more of both.
+- **A modelled thread has 60 turns at most** (`MAX_THREAD_TURNS`), for a rebuild
+  has 30 s. An edit that makes M6 over 30 mm takes 5 s at a load of 6, over 60 mm
+  13 s (22 s at a load of 20) and over 100 mm 35 s: about nine tenths of it the
+  kernel's, half the sweep and half the cut. The kernel's own program does 30 mm in 1.6 s and looks at
+  less of it. Ours was the mesher, which went through every point of a face for
+  each point on the face's edges; it now looks the nearest up
+  (`cad/crates/rw-cad/src/facet/near.rs`).
 - **A helix that runs into its own next turn is refused**, and need not be. The
   kernel gives the union of the turns: a wire of 2 mm on a 20 mm coil with a pitch
   of 1.9 mm, three turns, is 586.9177 mm³, which is the union by hand, and a

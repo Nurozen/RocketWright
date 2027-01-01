@@ -217,3 +217,28 @@ fn a_new_place_takes_the_old_one_away() {
     let out = place(&mut s, tube).unwrap();
     assert_eq!(out.sits.unwrap().mount, Some(MountStatus::Current));
 }
+
+/// A name the part does not have cannot be built with, and the call that gives
+/// the right one is how it is mended.
+#[test]
+fn a_name_the_part_does_not_have_goes_when_the_right_one_is_given() {
+    let (_d, _cad, mut s) = project("pp-misspelt", &[("a", plain("10 mm"))]);
+    let at = json!({ "to": "body.fore", "at": "fore", "offset": "60 mm" });
+    let first = json!({ "part": "a", "attach": at, "params": { "len": "20 mm" } });
+    let out = place(&mut s, first).unwrap();
+    assert!(!out.sits.unwrap().built);
+    let wrong = (s.report.diagnostics.iter())
+        .find(|d| d.code == "RW-E081")
+        .unwrap();
+    let hint = wrong.hint.as_deref().unwrap();
+    for said in ["`length`", "rw set c.a.params.len --unset", "part_place"] {
+        assert!(hint.contains(said), "{hint}");
+    }
+    let out = place(
+        &mut s,
+        json!({ "part": "a", "params": { "length": "40 mm" } }),
+    );
+    assert!(out.unwrap().sits.unwrap().built);
+    assert_eq!(held(&s, "a")["params"], json!({ "length": "40 mm" }));
+    assert!(!s.report.diagnostics.iter().any(|d| d.code == "RW-E081"));
+}

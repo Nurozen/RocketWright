@@ -5,10 +5,8 @@
 //! The CAD worker builds the component by itself and says what its edges and
 //! faces are called. They are then asked about together, as `projected` entities
 //! of a sketch that has nothing else in it: what comes back is what the person
-//! would get. A projection that cannot be made fails its whole sketch, so a
-//! question that fails is halved until the one at fault stands alone.
+//! would get, and of what cannot be projected why not.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rw_api::{
@@ -16,7 +14,7 @@ use rw_api::{
     ComponentUnseen, PartFrameOut, PartSketchIn,
 };
 use rw_part::document::RefKind;
-use rw_part::worker::{Motion, Named, Output, SketchSolved, SolveSketch};
+use rw_part::worker::{Motion, Named, Output, SolveSketch};
 use serde_json::{Map, Value, json};
 
 use super::axes::Place;
@@ -157,19 +155,11 @@ impl Look {
                 n.kind == RefKind::Edge || matches!(n.shape.as_deref(), Some("plane") | None)
             })
             .collect();
-        let flats = self.flats();
         all.sort_by_key(|n| n.kind == RefKind::Face);
-        let mut outlines = Vec::new();
-        let mut left = Vec::new();
-        let mut can = Vec::new();
-        for n in all {
-            match cannot(n, &flats, frame.normal) {
-                None if can.len() < MOST => can.push(n),
-                None => left.push(self.unseen(n, "the component has too many")),
-                Some(why) => left.push(self.unseen(n, why)),
-            }
-        }
-        self.look(&can, &mut outlines, &mut left)?;
+        let rest = all.split_off(all.len().min(MOST));
+        let (outlines, mut left) = self.look(&all)?;
+        let many = |n: &Named| unseen(n, "the component has too many");
+        left.extend(rest.into_iter().map(many));
         Ok(ComponentOutlinesOut {
             component: self.component,
             part: self.part,
@@ -192,48 +182,30 @@ impl Look {
         ask
     }
 
+    /// What is seen of each, and what is not.
     fn look(
         &self,
         all: &[&Named],
-        out: &mut Vec<ComponentOutline>,
-        left: &mut Vec<ComponentUnseen>,
-    ) -> Result<(), ApiError> {
+    ) -> Result<(Vec<ComponentOutline>, Vec<ComponentUnseen>), ApiError> {
+        let (mut out, mut left) = (Vec::new(), Vec::new());
         if all.is_empty() {
-            return Ok(());
+            return Ok((out, left));
         }
         let entities = all.iter().enumerate();
         let entities = entities.map(|(k, n)| entity(k, n, &self.component));
         let ask = self.asking(entities.collect());
-        match solve(self.cad.as_ref(), &self.cache, ask) {
-            Ok(solved) => self.take(all, &solved, out, left),
-            Err(e) if e.code != ApiErrorCode::InvalidInput => Err(e),
-            Err(e) => match all {
-                [n] => {
-                    let round = n.shape.as_deref() == Some("circle");
-                    left.push(self.unseen(n, if round { ROUND } else { &e.message }));
-                    Ok(())
-                }
-                _ => {
-                    let (a, b) = all.split_at(all.len() / 2);
-                    self.look(a, out, left)?;
-                    self.look(b, out, left)
-                }
-            },
-        }
-    }
-
-    fn take(
-        &self,
-        all: &[&Named],
-        solved: &SketchSolved,
-        out: &mut Vec<ComponentOutline>,
-        left: &mut Vec<ComponentUnseen>,
-    ) -> Result<(), ApiError> {
-        let mut drawn = told(solved)?.drawn;
+        let mut solved = told(&solve(self.cad.as_ref(), &self.cache, ask)?)?;
         for (k, n) in all.iter().enumerate() {
-            let curves = drawn.remove(&format!("j{}", k + 1)).unwrap_or_default();
+            let id = format!("j{}", k + 1);
+            if let Some(whole) = solved.unseen.get(&id) {
+                // Which one it is stands beside it.
+                let why = whole.split_once(" cannot be projected: ");
+                left.push(unseen(n, why.map_or(whole.as_str(), |(_, why)| why)));
+                continue;
+            }
+            let curves = solved.drawn.remove(&id).unwrap_or_default();
             if curves.is_empty() {
-                left.push(self.unseen(n, "it is seen from its end, as a point"));
+                left.push(unseen(n, "it is seen from its end, as a point"));
                 continue;
             }
             out.push(ComponentOutline {
@@ -244,63 +216,15 @@ impl Look {
                 curves,
             });
         }
-        Ok(())
-    }
-
-    /// Which way each flat face looks, in the rocket's axes.
-    fn flats(&self) -> BTreeMap<&str, [f64; 3]> {
-        let Output::ShapeBuilt(built) = &*self.built else {
-            return BTreeMap::new();
-        };
-        let flat = |name: &str| {
-            let of = built.named.iter().find(|n| n.name == name);
-            of.is_some_and(|n| n.shape.as_deref() == Some("plane"))
-        };
-        (built.frames.iter())
-            .filter(|f| flat(&f.face))
-            .map(|f| {
-                let z = f.frame.z;
-                let turned = self.axes.map(|r| r[0] * z[0] + r[1] * z[1] + r[2] * z[2]);
-                (f.face.as_str(), turned)
-            })
-            .collect()
-    }
-
-    fn unseen(&self, n: &Named, why: &str) -> ComponentUnseen {
-        ComponentUnseen {
-            kind: n.kind.key().to_owned(),
-            name: n.name.clone(),
-            label: n.label.clone(),
-            why: why.to_owned(),
-        }
+        Ok((out, left))
     }
 }
 
-/// The faces nothing but their own plane shows, and the edges of them that no
-/// plane does, are known without asking.
-fn cannot(n: &Named, flats: &BTreeMap<&str, [f64; 3]>, normal: [f64; 3]) -> Option<&'static str> {
-    // How far a flat is turned out of the sketch's plane, as the cosine.
-    let level = |face: &str| {
-        let z = flats.get(face)?;
-        Some((z[0] * normal[0] + z[1] * normal[1] + z[2] * normal[2]).abs())
-    };
-    if n.kind == RefKind::Face {
-        return (level(&n.name)? < LEVEL).then_some(FACE);
-    }
-    match n.shape.as_deref() {
-        Some("circle") => {
-            // It lies in the flat it is the rim of.
-            let level = n.name.split('|').find_map(level)?;
-            (level < EDGE_ON).then_some(ROUND)
-        }
-        Some("line") | None => None,
-        _ => Some("only a straight or a round edge can be projected"),
+fn unseen(n: &Named, why: &str) -> ComponentUnseen {
+    ComponentUnseen {
+        kind: n.kind.key().to_owned(),
+        name: n.name.clone(),
+        label: n.label.clone(),
+        why: why.to_owned(),
     }
 }
-
-const FACE: &str = "a face is seen on a plane that is parallel to it";
-const ROUND: &str = "a round edge is seen on a plane square to its axis, or at an angle to it when it goes all the way round";
-/// Well outside what the worker takes for parallel, and well inside what it
-/// takes for seen from the edge: it has the last word on what is between.
-const LEVEL: f64 = 0.999;
-const EDGE_ON: f64 = 1e-9;

@@ -32,7 +32,6 @@ mod check;
 mod edit;
 mod export;
 mod faces;
-mod fights;
 mod fill;
 mod find;
 mod flat;
@@ -55,7 +54,7 @@ mod step_picture;
 #[cfg(test)]
 mod tests;
 mod upgrade;
-mod why;
+mod what_if;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -65,7 +64,7 @@ use rw_model::diag::Diagnostic;
 use rw_model::parts::{self, FaceUse, PartLock, Rocket};
 use rw_model::source::{PART_LOCK, SourceKind, source_kind};
 use rw_model::{EvalOptions, EvalShape, EvaluatedModel, PartStatus, PlacedPart};
-use rw_part::document::path_of;
+use rw_part::document::{PartDoc, path_of};
 use rw_part::worker::{Call, FeatureStatus, PartBuilt};
 use serde_json::Value;
 
@@ -85,9 +84,10 @@ pub use preview::part_preview_shared;
 pub use rocket::{RocketLook, RocketPicture, rocket_look_shared};
 use settle::{Fault, Kernel, Wanted, no_such_face, settle};
 pub use sketch::part_sketch_shared;
-pub(super) use solids::{AskedOpenings, comparable};
+pub(super) use solids::{AskedOpenings, Looked, comparable, wrong_settings};
 pub(super) use step::steps;
 pub use upgrade::Rebuilt;
+pub(super) use what_if::WhatIf;
 
 /// How often a command is worked out again because the project changed while
 /// its parts were built.
@@ -109,6 +109,8 @@ pub(super) struct Parts {
     differs: BTreeMap<String, Rebuilt>,
     /// What was answered about the call that runs now.
     answer: Option<Preflight>,
+    /// The time and the memory the manifest last gave the worker.
+    limits: Option<(Option<std::time::Duration>, Option<u64>)>,
     /// What `part_sketch` was asked about, the newest last.
     drawings: VecDeque<sketch::Drawing>,
 }
@@ -123,6 +125,7 @@ impl Parts {
             drawn: BTreeSet::new(),
             differs: BTreeMap::new(),
             answer: None,
+            limits: None,
             drawings: VecDeque::new(),
         }
     }
@@ -218,6 +221,15 @@ impl std::fmt::Debug for BuildTicket {
 }
 
 impl BuildTicket {
+    /// The names of what is asked. Solids are asked about one by one, and the
+    /// set of what is missing is another one each time.
+    fn names(&self) -> Vec<String> {
+        match &self.task {
+            Task::Solids(questions) => questions.iter().map(|q| q.name().to_owned()).collect(),
+            _ => vec![self.what.clone()],
+        }
+    }
+
     /// Has everything on it answered into the cache. Blocks for as long as the
     /// kernel works.
     fn build(self) -> Result<(), Fault> {
@@ -354,12 +366,16 @@ fn drive<T>(
     let mut asked: BTreeSet<String> = BTreeSet::new();
     let mut moves = 0;
     let mut meshes = true;
+    let mut keep = None;
     loop {
         let ticket = match attempt(Missing::Ask { role, meshes }) {
             Attempt::Done(r) => return r,
             Attempt::Build(t) => t,
         };
-        let again = !asked.insert(ticket.what.clone());
+        let cache = ticket.cache.clone();
+        keep.get_or_insert_with(|| cache.keep_all());
+        let names = ticket.names();
+        let again = names.iter().any(|n| asked.contains(n));
         match planned.replace(ticket.revision.clone()) {
             None => {}
             // One command may need several things, one after another.
@@ -385,11 +401,14 @@ fn drive<T>(
             }
             Some(_) => {
                 moves += 1;
-                asked = BTreeSet::from([ticket.what.clone()]);
+                asked.clear();
             }
         }
         let spare = ticket.spare;
-        let Err(fault) = ticket.build() else { continue };
+        let built = ticket.build();
+        // One that ended in a fault may be tried again.
+        asked.extend(names.into_iter().filter(|n| cache.fault(n).is_none()));
+        let Err(fault) = built else { continue };
         if spare {
             meshes = false;
             continue;
@@ -434,14 +453,17 @@ pub fn execute_answered(
 ) -> Result<Response, ApiError> {
     let _writing = Writing::begin(session, cmd, ctx);
     match replayable(cmd) {
-        Some(f) => drive(f, role_of(ctx), |m| {
-            lock(session).attempt(m, |s| {
-                s.parts.answer = answer.cloned();
-                let r = s.execute_once(cmd, ctx);
-                s.parts.answer = None;
-                r
+        Some(f) => {
+            lock(session).before(cmd, ctx);
+            drive(f, role_of(ctx), |m| {
+                lock(session).attempt(m, |s| {
+                    s.parts.answer = answer.cloned();
+                    let r = s.execute_once(cmd, ctx);
+                    s.parts.answer = None;
+                    r
+                })
             })
-        }),
+        }
         None => lock(session).execute_once(cmd, ctx),
     }
 }
@@ -512,9 +534,12 @@ impl Session {
     /// bodies land later answer `NotImplemented`.
     pub fn execute(&mut self, cmd: &Command, ctx: &CallCtx) -> Result<Response, ApiError> {
         match replayable(cmd) {
-            Some(f) => drive(f, role_of(ctx), |m| {
-                self.attempt(m, |s| s.execute_once(cmd, ctx))
-            }),
+            Some(f) => {
+                self.before(cmd, ctx);
+                drive(f, role_of(ctx), |m| {
+                    self.attempt(m, |s| s.execute_once(cmd, ctx))
+                })
+            }
             None => self.execute_once(cmd, ctx),
         }
     }
@@ -613,7 +638,7 @@ impl Session {
     /// the kernel.
     pub(super) fn give_files(&self, store: &mut TomlStore) {
         store.set_fonts(self.library.fonts.clone());
-        let bodies = store.bodies().map(|(f, text)| (f, text.clone().into()));
+        let bodies = store.bodies().map(|(f, bytes)| (f, bytes.clone()));
         let fonts = store.fonts().values().map(|f| (&f.file, f.bytes.clone()));
         self.parts.cache.hold(bodies.chain(fonts));
     }
@@ -841,13 +866,8 @@ impl Session {
                 let key = p.key.as_ref().filter(|k| !before.contains(k))?;
                 let built =
                     (self.parts.cache).get(&parts::build_key(key, self.cad.kernel_pin()))?;
-                let failed: Vec<String> = (built.features.iter())
-                    .filter(|r| r.status == FeatureStatus::Failed)
-                    .map(|r| {
-                        let doc = self.store.part(&p.document);
-                        let f = doc.and_then(|d| d.features.iter().find(|f| f.id == r.id));
-                        format!("`{}`", f.map_or(&r.id, |f| &f.name))
-                    })
+                let failed: Vec<String> = (failed(self.store.part(&p.document), &built).iter())
+                    .map(|(name, _)| format!("`{name}`"))
                     .collect();
                 (!failed.is_empty()).then(|| {
                     format!(
@@ -965,6 +985,43 @@ fn placed(model: &EvaluatedModel) -> impl Iterator<Item = (&str, &PlacedPart)> {
     })
 }
 
+/// The features `built` is without, each by its name in `doc`, and why.
+fn failed(doc: Option<&PartDoc>, built: &PartBuilt) -> Vec<(String, String)> {
+    (built.features.iter())
+        .filter(|r| r.status == FeatureStatus::Failed)
+        .map(|r| {
+            let f = doc.and_then(|d| d.features.iter().find(|f| f.id == r.id));
+            let why = r.message.as_deref().unwrap_or("it does not build");
+            (f.map_or(&r.id, |f| &f.name).clone(), why.to_owned())
+        })
+        .collect()
+}
+
+/// Refuses to export `built`, the part `id`, when it is without a feature its
+/// document has: nobody is to print what looks finished and is not.
+fn refuse_failed(id: &str, doc: &PartDoc, built: &PartBuilt) -> Result<(), ApiError> {
+    let failed = failed(Some(doc), built);
+    if failed.is_empty() {
+        return Ok(());
+    }
+    let mut d = rw_check::failed_features(None, id, &failed);
+    d.file = Some(path_of(id));
+    let names: Vec<String> = failed.iter().map(|(n, _)| format!("`{n}`")).collect();
+    let mut e = with_hint(
+        err(
+            ApiErrorCode::InvalidInput,
+            format!(
+                "the part `{id}` is not exported, as it comes out without {}",
+                names.join(", ")
+            ),
+        ),
+        "mend or delete what does not build with part_edit, or suppress it if the part is meant \
+         to be without",
+    );
+    e.diagnostics.push(d);
+    Err(e)
+}
+
 /// The parts `id` is made with.
 fn used_parts<'l>(lock: &'l PartLock, id: &str) -> impl Iterator<Item = &'l str> {
     (lock.parts.get(id).into_iter())
@@ -1000,8 +1057,8 @@ fn refreshed(store: &TomlStore, unread: &dyn Fn(&str) -> bool) -> Option<PartLoc
             }
         }
         header.uses.extend(doc.fonts().into_iter().map(|f| {
-            let digest = store.fonts().get(f).map(|x| format!("#{}", x.file.digest));
-            format!("{}{f}{}", parts::USES_FONT, digest.unwrap_or_default())
+            let digest = store.fonts().get(f).map(|x| x.file.digest.as_str());
+            parts::uses_font(f, digest)
         }));
         header.uses.sort();
         if let Some(p) = old.parts.get(id) {

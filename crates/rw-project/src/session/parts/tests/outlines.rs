@@ -1,6 +1,8 @@
 //! `component_outlines`: what of a component a sketch can project.
 
-use rw_api::{ComponentOutlinesIn, ComponentOutlinesOut, PartSketchCurve};
+use rw_api::{
+    ComponentOutline, ComponentOutlinesIn, ComponentOutlinesOut, ComponentUnseen, PartSketchCurve,
+};
 use serde_json::json;
 
 use super::real::with_kernel;
@@ -88,15 +90,33 @@ fn what_a_sketch_can_take_of_a_component_is_listed() {
     };
     assert_eq!(got.solved.drawn["j1"], bore.curves);
 
-    // Along it there is nothing to see, and it says so of each.
+    // Along it the rims are seen on their side, as lines as long as they are
+    // wide. Its ends are not, and it says so of each.
     let out = outlines(&mut s, "body", json!({"plane": "xy"})).unwrap();
-    assert_eq!(names(&out), [""; 0]);
-    assert_eq!(out.left.len(), 6);
-    assert!(out.left[0].why.starts_with("a round edge is seen"));
-    // The fin that lies in the plane, by both its sides.
+    assert_eq!(out.outlines.len(), 4, "{:?}", names(&out));
+    let bore = out.outlines.iter().find(|o| o.name == "bore|fore").unwrap();
+    let [PartSketchCurve::Line { from, to }] = bore.curves[..] else {
+        panic!("{bore:?}");
+    };
+    assert!(((from[1] - to[1]).abs() - 28.2).abs() < 1e-6, "{bore:?}");
+    let left: Vec<&str> = out.left.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(left.len(), 2);
+    assert!(left.contains(&"aft") && left.contains(&"fore"), "{left:?}");
+    assert_eq!(
+        out.left[0].why,
+        "the outline of a face is only seen on a plane parallel to it"
+    );
+    // The fin that lies in the plane: both its sides, and every edge of it, the
+    // root and the tip too.
     let out = outlines(&mut s, "fins", json!({"plane": "xy"})).unwrap();
-    assert_eq!(names(&out), ["face flat_b", "face flat_a"]);
-    assert_eq!(out.outlines[0].curves.len(), 4);
+    println!("{:?}\n{:?}", names(&out), out.left);
+    let sides = out.outlines.iter().filter(|o| o.kind == "face");
+    let sides: Vec<&ComponentOutline> = sides.collect();
+    assert_eq!(sides.len(), 2);
+    assert_eq!(sides[0].curves.len(), 4);
+    assert!(out.outlines.iter().any(|o| o.kind == "edge"));
+    let point = |l: &ComponentUnseen| l.kind == "face" || l.why.contains("as a point");
+    assert!(out.left.iter().all(point), "{:?}", out.left);
 
     let e = outlines(&mut s, "chute", json!({"plane": "xy"})).unwrap_err();
     assert_eq!(e.message, "`chute` has no solid, so it has no faces");

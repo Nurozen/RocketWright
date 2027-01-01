@@ -25,7 +25,7 @@ import { cpus, loadavg } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { REPO_ROOT } from "../../app/e2e/bar/paths.ts";
 import { differences } from "../fixtures/night-launch-lit.ts";
-import { makeProject, namesOf, workerHere, type Named } from "../fixtures/night-launch-parts.ts";
+import { makeProject, namesOf, sourceOf, workerHere, type Named } from "../fixtures/night-launch-parts.ts";
 
 export const PINS = join(REPO_ROOT, "tests/bar/cad/pins");
 /** One density for every part, so that a mass is a number of the part's alone: PETG, kg/m^3. */
@@ -68,6 +68,7 @@ export interface Machine {
 
 export interface Evidence {
   about: string;
+  /** The kernel's source, `<tag>@<commit>` ({@link sourceOf}). */
   kernel_pin: string;
   density_kg_m3: number;
   documents: Record<string, Entry>;
@@ -172,7 +173,7 @@ export async function evidence(rw: string, timed = true): Promise<Evidence> {
   if (doctor.handshake.kernel_pin !== doctor.expected_pin) throw new Error(`the worker has ${doctor.handshake.kernel_pin}, and the product expects ${doctor.expected_pin}`);
   const out: Evidence = {
     about: "Written by `make cad-pin-evidence`. What the kernel of this version makes of the custom parts under fixtures/. `timings` depends on the machine and its load.",
-    kernel_pin: doctor.handshake.kernel_pin,
+    kernel_pin: sourceOf(doctor.handshake.kernel_pin),
     density_kg_m3: DENSITY,
     documents: {},
     locks: locks(),

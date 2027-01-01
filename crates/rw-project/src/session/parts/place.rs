@@ -3,8 +3,11 @@
 //! part, merges with a component that is there, and says where the part came to
 //! sit.
 
+use std::collections::BTreeMap;
+
 use rw_api::{ApiError, ApiErrorCode, CallCtx, PartPlaceIn, PartPlaceOut, PartSits};
 use rw_model::{ComponentType, EvalOptions, EvalShape, EvaluatedModel, PartStatus, PatchOp};
+use rw_part::document::Param;
 use serde_json::{Map, Value, json};
 
 use super::{PartRules, Session, err, with_hint};
@@ -24,7 +27,7 @@ impl Session {
                 path: format!("/c/{id}"),
                 value: self.new_component(i)?,
             }],
-            Some(c) => changes(i, id, c)?,
+            Some(c) => changes(i, id, c, &self.document(&i.part)?.params)?,
         };
         let title = ctx.label.clone().unwrap_or_else(|| {
             let what = if held.is_some() { "Change" } else { "Place" };
@@ -109,7 +112,12 @@ fn fields(i: &PartPlaceIn) -> Result<Map<String, Value>, ApiError> {
 }
 
 /// The edits that make the component `id` as the call says.
-fn changes(i: &PartPlaceIn, id: &str, held: &Value) -> Result<Vec<PatchOp>, ApiError> {
+fn changes(
+    i: &PartPlaceIn,
+    id: &str,
+    held: &Value,
+    known: &BTreeMap<String, Param>,
+) -> Result<Vec<PatchOp>, ApiError> {
     let taken = |what: String| {
         Err(with_hint(
             err(ApiErrorCode::Conflict, what),
@@ -126,6 +134,9 @@ fn changes(i: &PartPlaceIn, id: &str, held: &Value) -> Result<Vec<PatchOp>, ApiE
     let mut set = fields(i)?;
     if !i.params.is_empty() {
         let mut params = held["params"].as_object().cloned().unwrap_or_default();
+        // A name the part does not have keeps it from being built, and a caller
+        // who gives the right one has no other way to say so.
+        params.retain(|name, _| known.contains_key(name));
         for (name, v) in &i.params {
             params.insert(name.clone(), written(v)?);
         }

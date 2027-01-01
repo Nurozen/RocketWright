@@ -415,3 +415,168 @@ fn a_component_without_its_document_builds_nothing_and_says_so() {
     assert_eq!(volume_of(&s, "rail"), Some(21.0));
     assert!(s.model.diagnostics.is_empty(), "{:?}", s.model.diagnostics);
 }
+
+/// A file of the document is not the part that is in the rocket, and says so;
+/// with the component it is.
+#[test]
+fn an_export_has_the_values_of_the_component_it_names() {
+    use rw_api::{ExportFileIn, ExportOut};
+    let (d, _, mut s) = project("pp-export", &[("a", plain("10 mm")), ("b", plain("9 mm"))]);
+    two(&mut s);
+    let export = |s: &mut Session, more: Value| -> Result<ExportOut, ApiError> {
+        let mut i = json!({ "format": "stl", "part": "a", "path": "out/" });
+        (i.as_object_mut().unwrap()).extend(more.as_object().unwrap().clone());
+        let i: ExportFileIn = serde_json::from_value(i).unwrap();
+        let got = s.execute(&Command::ExportFile(i), &ctx())?;
+        let Response::ExportFile(o) = got else {
+            panic!("export_file");
+        };
+        Ok(o)
+    };
+    let volume = |o: &ExportOut| o.solids[0].volume_mm3;
+    let codes =
+        |o: &ExportOut| -> Vec<String> { o.diagnostics.iter().map(|d| d.code.clone()).collect() };
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-3, "{a} {b}");
+    let own = export(&mut s, json!({})).unwrap();
+    near(volume(&own), 21.0);
+    assert_eq!(codes(&own), ["RW-W307"]);
+    let said = &own.diagnostics[0];
+    assert!(
+        said.message.contains("`far` has a (length = 0.03 m)"),
+        "{said:?}"
+    );
+    assert!(!said.message.contains("`near`"), "{said:?}");
+
+    for (format, file) in [("stl", "far.stl"), ("3mf", "far.3mf"), ("step", "far.step")] {
+        let more = json!({ "format": format, "components": ["far"] });
+        let o = export(&mut s, more).unwrap();
+        near(volume(&o), 61.0);
+        assert_eq!(
+            (codes(&o), o.files[0].path.as_str()),
+            (vec![], &*format!("out/{file}"))
+        );
+        assert!(d.path().join("out").join(file).exists());
+    }
+    let preview = json!({ "format": "stl", "part": "a", "components": ["far"] });
+    let preview: ExportFileIn = serde_json::from_value(preview).unwrap();
+    let preview = s.part_preview_within(&preview, 1 << 20).unwrap();
+    assert_eq!(preview.solids[0].name, "far");
+    // The other one is as the document has it.
+    near(
+        volume(&export(&mut s, json!({ "components": ["near"] })).unwrap()),
+        21.0,
+    );
+    for (more, says) in [
+        (json!({ "components": ["near", "far"] }), "several"),
+        (
+            json!({ "components": ["body"] }),
+            "does not place the part `a`",
+        ),
+        (
+            json!({ "part": "b", "components": ["far"] }),
+            "does not place the part `b`",
+        ),
+    ] {
+        let e = export(&mut s, more).unwrap_err();
+        assert!(e.message.contains(says) && e.hint.is_some(), "{e:?}");
+    }
+    // A part nothing gives values to says nothing.
+    assert_eq!(
+        codes(&export(&mut s, json!({ "part": "b" })).unwrap()),
+        [""; 0]
+    );
+}
+
+fn check(s: &mut Session, call: Value) -> rw_check::CheckReport {
+    let cmd = Command::DesignCheck(serde_json::from_value(call).unwrap());
+    match s.execute(&cmd, &ctx()).unwrap() {
+        Response::DesignCheck(r) => r,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What a check says at values that are not in the project is what the project
+/// would be with them, down to what its parts are made with.
+#[test]
+fn a_what_if_builds_the_parts_it_changes() {
+    let (d, cad, mut s) = project("pp-what-if", &[("a", plain("10 mm"))]);
+    patch(
+        &mut s,
+        json!([
+            { "op": "add", "path": "/params/rail", "value": { "value": "30 mm" } },
+            material(),
+            add("rail", component("a", json!({ "length": "= params.rail" }))),
+            add("plain", component("a", json!({}))),
+        ]),
+    )
+    .unwrap();
+    cad.asked();
+    let (was, n, base) = (disk(&d), steps(&s).len(), dry(&s));
+    for set in [
+        json!({ "params.rail": "35 mm" }),
+        json!({ "c.rail.params.length": "35 mm" }),
+    ] {
+        let r = check(&mut s, json!({ "set": set }));
+        assert_near(r.mass.dry - base, 10.0 * 1e-9 * DENSITY);
+        assert!(!r.diagnostics.iter().any(|d| d.code == "RW-W151"));
+    }
+    let asked = std::mem::take(&mut *cad.asked.lock().unwrap());
+    assert_eq!(asked.len(), 1, "the same rail twice");
+    assert_eq!(asked[0].part.values["/params/length/value"], 35.0);
+    // The same paths as `rw set`, a table that is not there yet included.
+    let r = check(
+        &mut s,
+        json!({ "set": { "c.plain.params.length": "12 mm" } }),
+    );
+    assert_near(r.mass.dry - base, 4.0 * 1e-9 * DENSITY);
+    // Nothing of it is in the project, and the edit then finds it built.
+    assert_eq!((disk(&d), steps(&s).len()), (was, n));
+    cad.asked();
+    patched(s.execute(&set("/params/rail/value", "35 mm"), &ctx())).unwrap();
+    assert_eq!(cad.asked(), [""; 0]);
+    assert_near(dry(&s) - base, 10.0 * 1e-9 * DENSITY);
+}
+
+/// The kernel gives up on one of two parts: that is in the report, and the other
+/// one is built.
+#[test]
+fn a_what_if_says_what_could_not_be_built() {
+    let (_d, cad, mut s) = project("pp-what-if-not", &[("a", plain("10 mm"))]);
+    two(&mut s);
+    let base = dry(&s);
+    let set = json!({ "c.near.params.length": "20 mm", "c.far.params.length": "50 mm" });
+    cad.during(|b| {
+        (b.part.values["/params/length/value"] == 20.0).then_some(CadErrorCode::WorkerDied)
+    });
+    let r = check(&mut s, json!({ "set": set }));
+    let missing: Vec<_> = (r.diagnostics.iter().filter(|d| d.code == "RW-W151"))
+        .filter_map(|d| d.path.as_deref())
+        .collect();
+    assert_eq!(missing, ["/c/near/document"]);
+    assert_near(r.mass.dry - base, (40.0 - 21.0) * 1e-9 * DENSITY);
+
+    // With nobody to ask it still answers.
+    cad.unhook();
+    cad.gone.store(true, Ordering::SeqCst);
+    let set = json!({ "c.near.params.length": "21 mm" });
+    let r = check(&mut s, json!({ "set": set }));
+    assert!(r.diagnostics.iter().any(|d| d.code == "RW-W151"));
+}
+
+/// An override that does not take is never only a number beside the part asked
+/// about.
+#[test]
+fn a_check_of_one_part_tells_of_an_override_that_was_not_taken() {
+    let parts = [("a", plain("10 mm")), ("b", plain("15 mm"))];
+    let (_d, _cad, mut s) = project("pp-what-if-part", &parts);
+    two(&mut s);
+    for (set, code) in [
+        (json!({ "c.nobody.params.length": "20 mm" }), "RW-E010"),
+        (json!({ "c.far.params.length": "20 kg" }), "RW-E023"),
+    ] {
+        let r = check(&mut s, json!({ "part": "b", "set": set }));
+        let codes: Vec<&str> = r.diagnostics.iter().map(|d| d.code.as_str()).collect();
+        assert!(codes.contains(&code), "{codes:?}");
+        assert_eq!(r.status, rw_check::CheckStatus::Errors);
+    }
+}

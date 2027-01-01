@@ -252,8 +252,9 @@ enum Cmd {
         #[arg(long = "component", value_name = "ID")]
         components: Vec<String>,
         /// Export this custom part by itself (stl, 3mf, step; dxf and svg when it
-        /// is flat).
-        #[arg(long, value_name = "ID", conflicts_with = "components")]
+        /// is flat), with the values of its document, or those one --component
+        /// that places it gives it.
+        #[arg(long, value_name = "ID")]
         part: Option<String>,
         /// One STEP file of the components, or of the whole rocket: every solid by
         /// name where the rocket has it, custom parts among them (step only).

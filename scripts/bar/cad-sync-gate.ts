@@ -17,7 +17,7 @@
  *
  * Exit 0: all pass. 1: a line fails. 2: it could not start.
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { REPO_ROOT } from "../../app/e2e/bar/paths.ts";
@@ -41,7 +41,7 @@ export interface Line extends Found {
 
 /** In the order they run: what takes seconds first, and the long ones last, so that the timing is not taken beside a build. */
 export const LINES = {
-  programs: "the programs are of this pin",
+  programs: "the programs are of this checkout",
   rust: "the Rust version the kernel needs",
   licence: "licences, and nothing of upstream's brand",
   size: "the worker's size",
@@ -74,6 +74,26 @@ export function previousTag(files: readonly string[], tag: string): string {
   const found = older[0] ?? tags.find((t) => t === tag);
   if (!found) throw new Error(`tests/bar/cad/pins/ has no evidence of a version before ${tag}, nor of ${tag}: run make cad-pin-evidence at the old pin`);
   return found;
+}
+
+// ---- our own part of the name ---------------------------------------------------------------------
+
+/** Where the number is that says what our own code makes of a part, and the code it is of. */
+const REVISION = "cad/RESULT_REVISION";
+const OURS = ["cad/crates/rw-cad/src", "cad/crates/rw-cad-worker/src"];
+
+/** To whoever changed what a part comes out as: nothing else tells an installed RocketWright that what it kept is old. */
+export const RAISE = `if it is our own code that makes another part of it and that is meant, raise result_revision in ${REVISION}, or projects go on with the old one`;
+
+/**
+ * The commits to our own code since somebody last raised the number, newest
+ * first. No gate can say whether one of them changed a part that no test has,
+ * so they are shown. Empty where git does not know: a copy, a shallow clone.
+ */
+export function unraised(root: string): string[] {
+  const git = (...args: string[]) => spawnSync("git", args, { cwd: root, encoding: "utf8" }).stdout?.trim() ?? "";
+  const raised = git("log", "-1", "--format=%H", "-G^result_revision=", "--", REVISION);
+  return raised ? git("log", "--no-merges", "--format=%h %s", `${raised}..HEAD`, "--", ...OURS).split("\n").filter(Boolean) : [];
 }
 
 // ---- the lines, as far as they need no kernel ---------------------------------------------------
@@ -308,6 +328,9 @@ export async function gate({ rw, out, against, only, cadLog }: Asked): Promise<{
   say(`${tag} against the evidence of ${before}${rehearsal ? ", its own: a rehearsal" : ""}; logs in ${out}`);
 
   const make = process.env["MAKE"] ?? "make";
+  // RW_XTASK: the built program, for a copy of the checkout, which would compile it anew.
+  const xtask = process.env["RW_XTASK"];
+  const runXtask = (task: string, log: string) => run(xtask ?? process.env["CARGO"] ?? "cargo", xtask ? [task, "--root", REPO_ROOT] : ["xtask", task], join(out, log));
   const doctor = () => rwJson<{ worker: string; expected_pin: string; handshake?: { kernel_pin: string } }>(rw, ["cad", "doctor", "--json"]);
   const own = (name: string, id: string) => {
     const project = join(out, "projects", name);
@@ -320,18 +343,22 @@ export async function gate({ rw, out, against, only, cadLog }: Asked): Promise<{
   const cadTest = () => (tested ??= cadLog ? Promise.resolve({ status: 0, text: readFileSync(cadLog, "utf8") }) : run(make, ["cad-test"], join(out, "cad-test.log")));
 
   const lines: Record<LineId, () => Found | Promise<Found>> = {
-    programs: () => {
+    programs: async () => {
+      // Our patches and our own revision are in it as well (cad/identity.rs).
+      const asked = await runXtask("cad-identity", "identity.log");
+      const want = /^v\S+@\S+\+\S+$/m.exec(asked.text)?.[0];
+      if (asked.status !== 0 || !want) throw new Error(`cargo xtask cad-identity did not run: ${tail(asked.text)}`);
       const d = doctor();
       const problems = [];
-      if (d.expected_pin !== pin) problems.push(`${rw} was built for ${d.expected_pin}, and PIN has ${pin}: build it again`);
-      if (d.handshake?.kernel_pin !== pin) problems.push(`${d.worker} has the kernel ${d.handshake?.kernel_pin ?? "(no answer)"}, and PIN has ${pin}: make cad-worker`);
-      return { said: d.handshake?.kernel_pin ?? "no worker", problems };
+      if (d.expected_pin !== want) problems.push(`${rw} was built for ${d.expected_pin}, and this checkout is ${want}: build it again`);
+      if (d.handshake?.kernel_pin !== want) problems.push(`${d.worker} is ${d.handshake?.kernel_pin ?? "(no answer)"}, and this checkout is ${want}: make cad-worker`);
+      const since = unraised(REPO_ROOT);
+      const open = since.length ? `; ${since.length} commits to our own code since result_revision was raised, none of which may change a part: ${more(since)}` : "";
+      return { said: `${d.handshake?.kernel_pin ?? "no worker"}${open}`, problems };
     },
     rust: () => rustFound(REPO_ROOT, tag),
     licence: async () => {
-      // RW_XTASK: the built program, for a copy of the checkout, which would compile it anew.
-      const xtask = process.env["RW_XTASK"];
-      const r = await run(xtask ?? process.env["CARGO"] ?? "cargo", xtask ? ["audit", "--root", REPO_ROOT] : ["xtask", "audit"], join(out, "audit.log"));
+      const r = await runXtask("audit", "audit.log");
       const [a, b] = [auditFound(r.status, r.text), brandFound(REPO_ROOT)];
       return { said: `${a.said}; ${b.said}`, problems: [...a.problems, ...b.problems] };
     },
@@ -351,13 +378,14 @@ export async function gate({ rw, out, against, only, cadLog }: Asked): Promise<{
         const fixture = file.split("/")[1]!;
         const project = join(out, "projects", `saved-${fixture}`);
         cpSync(join(REPO_ROOT, "fixtures", fixture), project, { recursive: true, filter: (p) => !/\/(\.rw|renders|runs|out)$/.test(p) });
-        // The rows as that version saved them. In a rehearsal they are this
-        // kernel's, which are not looked at again, so they get another's name.
+        // The rows as that version saved them. In a rehearsal they may be this
+        // build's, which are not looked at again, so they get another's name.
+        const this_build = `pin = "${doctor().expected_pin}"`;
         const other = "v0.0.0@0000000000000000000000000000000000000000";
         const lock = text.map((l) => {
           if (!l.startsWith("pin = ")) return l;
           rows++;
-          if (!l.includes(pin)) return l;
+          if (l !== this_build) return l;
           relabelled++;
           return `pin = "${other}"`;
         });
@@ -367,7 +395,7 @@ export async function gate({ rw, out, against, only, cadLog }: Asked): Promise<{
         problems.push(...upgradeProblems(fixture, rwJson<{ parts: Listed[] }>(rw, ["-C", project, "part", "build", "--json"], [0, 1]).parts));
         if (readFileSync(at, "utf8") !== lock.join("\n")) problems.push(`${fixture}: the saved numbers were written over before anybody accepted others`);
       }
-      const of = relabelled ? `, ${relabelled} of them this pin's under another name` : "";
+      const of = relabelled ? `, ${relabelled} of them this build's under another name` : "";
       return { said: `${rows} saved rows in ${Object.keys(saved).length} projects${of}`, problems };
     },
     rebuild: async () => {
@@ -489,6 +517,7 @@ export async function gate({ rw, out, against, only, cadLog }: Asked): Promise<{
     done.push(line);
     say(`${line.pass ? "pass" : "FAIL"}  ${id.padEnd(10)} ${LINES[id]}: ${line.said} (${line.seconds} s)`);
     for (const p of line.problems) say(`        ${p}`);
+    if (!line.pass && (id === "agreement" || id === "upgrade" || id === "gold")) say(`        ${RAISE}`);
   }
   const ok = done.every((l) => l.pass);
   const whole = !only && !cadLog;

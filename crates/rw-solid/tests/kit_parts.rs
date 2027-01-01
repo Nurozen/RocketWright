@@ -613,7 +613,8 @@ fn produce_a_custom_part_points_to_its_document() {
         "type": "part", "document": "rail_strip", "status": "pending"
     }))
     .unwrap();
-    let said = "a custom part is exported by itself (`rw export step <path> --part rail_strip`)";
+    let said =
+        "a custom part is exported by itself (`rw export <format> <path> --part rail_strip`)";
     let e = produce(&ctx(&model), component(&model, "chute")).unwrap_err();
     assert_eq!(e.kind, SolidErrorKind::NotExportable);
     assert_eq!(e.to_string(), format!("chute: {said}"));

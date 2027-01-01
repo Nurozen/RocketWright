@@ -9,9 +9,9 @@ use super::mount::own_axes;
 use super::placed::{look_in, shape_digest, solid_digest};
 use super::{
     KEY_DIGITS, LockedParam, LockedPart, PartLock, USES_BODY, USES_COMPONENT, USES_FONT, USES_PART,
-    body_used, digest,
+    body_used, digest, font_used,
 };
-use crate::eval::eval_with_parts;
+use crate::eval::{eval_with_parts, overridden};
 use crate::expr::{self, ExprError, ExprErrorKind, Resolve, Roots, Scope, Val};
 use crate::patch::merge;
 use crate::types::{
@@ -79,6 +79,7 @@ impl PartUse {
 #[derive(Debug, Clone)]
 pub struct Rocket {
     sources: SourceSet,
+    options: EvalOptions,
     value: Value,
     components: Vec<EvalComponent>,
 }
@@ -87,9 +88,16 @@ impl Rocket {
     /// `model` is `sources`, evaluated with no options.
     #[must_use]
     pub fn new(sources: SourceSet, model: &EvaluatedModel) -> Self {
+        Rocket::with_options(sources, EvalOptions::default(), model)
+    }
+
+    /// `model` is `sources`, evaluated with `options`.
+    #[must_use]
+    pub fn with_options(sources: SourceSet, options: EvalOptions, model: &EvaluatedModel) -> Self {
         Rocket {
-            value: merge(&sources).0.0,
+            value: overridden(merge(&sources).0.0, &options, &mut Vec::new()).0,
             components: model.components.clone(),
+            options,
             sources,
         }
     }
@@ -99,8 +107,7 @@ impl Rocket {
     /// made with. Costs nothing when no part is placed.
     pub fn refresh(&mut self, lock: &PartLock) {
         if self.placed().next().is_some() {
-            self.components =
-                eval_with_parts(&self.sources, lock, &EvalOptions::default()).components;
+            self.components = self.model(lock).components;
         }
     }
 
@@ -108,7 +115,7 @@ impl Rocket {
     /// components.
     #[must_use]
     pub fn model(&self, lock: &PartLock) -> EvaluatedModel {
-        eval_with_parts(&self.sources, lock, &EvalOptions::default())
+        eval_with_parts(&self.sources, lock, &self.options)
     }
 
     /// Where the axes a row of `[[faces]]` is told in lie in the rocket.
@@ -370,9 +377,9 @@ impl<'l, 's, 'a> Resolver<'l, 's, 'a> {
                 }
             } else if let Some(component) = u.strip_prefix(USES_COMPONENT) {
                 (self.shape)(component).unwrap_or_else(|| UNRESOLVED.to_owned())
-            } else if u.starts_with(USES_FONT) {
-                let (font, digest) = u.split_once('#').unwrap_or((u, UNRESOLVED));
-                out.insert(font.to_owned(), digest.to_owned());
+            } else if let Some((font, digest)) = font_used(u) {
+                let digest = digest.unwrap_or(UNRESOLVED);
+                out.insert(format!("{USES_FONT}{font}"), digest.to_owned());
                 continue;
             } else {
                 value_text(PartValues::new(&part.params, overrides, self.rocket).resolve(u))
@@ -473,7 +480,7 @@ impl<'p, 's, 'a> PartValues<'p, 's, 'a> {
     fn read(&mut self, text: &str) -> Result<Val, ExprError> {
         if expr::is_expr(text) {
             let e = expr::parse_in(text, Roots::Part)?;
-            return expr::evaluate(&e, self);
+            return expr::evaluate_in(&e, text, self, |s| s.rocket.open());
         }
         parse_quantity(text)
             .map(|q| Val {

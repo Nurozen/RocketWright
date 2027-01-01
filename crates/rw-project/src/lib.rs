@@ -35,6 +35,7 @@ mod step_dispatch;
 pub mod store;
 #[doc(hidden)]
 pub mod testutil;
+mod text;
 pub mod tomlpatch;
 pub mod visual;
 pub mod watch;

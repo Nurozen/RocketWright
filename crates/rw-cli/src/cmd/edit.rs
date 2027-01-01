@@ -91,18 +91,14 @@ fn nest(op: &mut Value) -> bool {
     let Some(path) = op["path"].as_str().map(str::to_string) else {
         return false;
     };
-    let toks: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    if op["op"] != "add" || toks.len() <= 3 {
+    if op["op"] != "add" {
         return false;
     }
-    let (last, parent) = toks.split_last().unwrap_or((&"", &[]));
-    let mut wrapped = serde_json::Map::new();
-    wrapped.insert(
-        last.replace("~1", "/").replace("~0", "~"),
-        op["value"].take(),
-    );
-    op["path"] = json!(format!("/{}", parent.join("/")));
-    op["value"] = Value::Object(wrapped);
+    let Some((path, value)) = rw_model::patch::nested(&path, op["value"].clone()) else {
+        return false;
+    };
+    op["path"] = json!(path);
+    op["value"] = value;
     true
 }
 

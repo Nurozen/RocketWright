@@ -333,7 +333,7 @@ fn more(name: &str) -> (Vec<String>, Vec<String>, Value) {
                 .collect(),
             vec![
                 "Each is {\"name\", \"type\", \"of\", \"value\"}. The name is how edit_sketch's `set` and the person refer to it.".to_owned(),
-                format!("Values: {}, {}, not below 0.", unit(QuantityKind::Length).1, unit(QuantityKind::Angle).1),
+                format!("Values: {}, {}, not below 0; an angle is at most 180 deg.", unit(QuantityKind::Length).1, unit(QuantityKind::Angle).1),
                 EXPRESSION.to_owned(),
                 format!("A distance takes \"along\" (default shortest). {}", choices(ALONG)),
                 "An angle takes \"supplement\": true for the other angle the two lines make. \"driven\": true with no value only shows what it measures.".to_owned(),

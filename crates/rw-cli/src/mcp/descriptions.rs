@@ -170,7 +170,7 @@ fn when(name: &str) -> &'static str {
              one: one fin of a set, and the solid's instance_count says how many the set has. With \
              no components, stl and 3mf hold the whole rocket: every part a closed solid in mm where \
              the model puts it, cuts and fin-tab slots applied, parts with no solid listed in \
-             skipped. A custom part (the part_list tool) is exported by itself with part (its id) and no \
+             skipped; a glb lists its custom parts there, which are not in it. A custom part (the part_list tool) is exported by itself with part (its id) and no \
              components, as stl, 3mf or step, or dxf or svg when it is flat, in the rocket or not. It is \
              written where it was drawn; placement: print lays it on the printer's bed for stl and 3mf \
              and warns when it is larger than bed. assembly: true writes one step \

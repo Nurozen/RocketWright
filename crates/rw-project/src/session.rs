@@ -21,6 +21,7 @@
 //! [`Session::sync_from_disk`]: a file that does not parse keeps the last
 //! good model and reports `RW-E001` until it is fixed.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -54,7 +55,7 @@ use crate::library::{Library, manifest_lib};
 use crate::lock::{LockError, ProjectLock};
 use crate::runs::RunStore;
 use crate::store::TomlStore;
-use crate::{clock, fsutil};
+use crate::{clock, fsutil, text};
 
 /// Resources a recorded mutation changes (`rw://project/*`).
 pub const URI_MODEL: &str = "rw://project/model";
@@ -219,6 +220,12 @@ pub struct Session {
     known: Edition<BTreeMap<String, String>>,
     /// Files on disk that do not parse (kept out of the store), by path.
     external: BTreeMap<String, Vec<Diagnostic>>,
+    /// Those of `external` that did not parse when the project was opened, as the
+    /// head step has them: they go into every step until they are mended.
+    last_good: BTreeMap<String, String>,
+    /// Files that changed on disk and are not read while one of `external`
+    /// keeps the last good model: what the session has of them is old.
+    held_back: BTreeSet<String>,
     library: Edition<Library>,
     lib_hashes: BTreeMap<String, String>,
     model: EvaluatedModel,
@@ -257,6 +264,8 @@ pub(crate) struct CommitOptions {
     pub solids: bool,
     /// Go through the journal even for one file (several always do).
     pub journal: bool,
+    /// Record a step even when no file changes.
+    pub same: bool,
     /// The step's kind ([`rw_api::HistoryStep::kind`]).
     pub kind: Option<String>,
     pub parts: parts::PartRules,
@@ -269,6 +278,8 @@ pub(crate) struct CommitOptions {
 struct StepWords<'a> {
     tool: Option<&'a str>,
     title: String,
+    /// [`CommitOptions::same`].
+    same: bool,
     kind: Option<String>,
     parts: Vec<rw_api::PartStepRecord>,
 }
@@ -279,6 +290,7 @@ impl StepWords<'_> {
         Self {
             tool: None,
             title,
+            same: false,
             kind: None,
             parts,
         }
@@ -350,6 +362,18 @@ pub fn locked_error(e: &LockError) -> ApiError {
     }
 }
 
+/// A conflict as the log and the answer of a command say it.
+fn in_words(c: &ConflictCopy) -> String {
+    let kept = c.copy.as_deref().map_or_else(
+        || "a folder is in its place".to_string(),
+        |copy| format!("a copy is in `{copy}`"),
+    );
+    format!(
+        "{} was changed by another program during a commit and is left as that program wrote it ({kept}); the committed text is in the history",
+        c.path
+    )
+}
+
 fn journal_err(e: JournalError) -> ApiError {
     match e {
         JournalError::File(path, e) => io_err(&path, e),
@@ -367,8 +391,9 @@ fn patch_error(e: PatchError) -> ApiError {
     )
 }
 
+/// Of the file `s` is the text of.
 fn blake3_hex(s: &str) -> String {
-    blake3::hash(s.as_bytes()).to_hex().to_string()
+    blake3::hash(&text::bytes(s)).to_hex().to_string()
 }
 
 // ---- session ------------------------------------------------------------------
@@ -436,6 +461,11 @@ impl Session {
                 }
             }
         }
+        let mut last_good = BTreeMap::new();
+        if let (false, Some(h)) = (external.is_empty(), &history) {
+            last_good = h.head_snapshot().map_err(history_err)?;
+            last_good.retain(|p, _| external.contains_key(p));
+        }
         let library = Library::load(&disk.lib, manifest_lib(store.sources()));
         let lib_hashes = lib_hash_map(&disk.lib);
         let checker = opts.checker;
@@ -456,6 +486,8 @@ impl Session {
             store,
             known: Edition::new(known),
             external,
+            last_good,
+            held_back: BTreeSet::new(),
             library: Edition::new(library),
             lib_hashes,
             model: placeholder,
@@ -545,14 +577,7 @@ impl Session {
 
     fn note_conflicts(&mut self, conflicts: Vec<ConflictCopy>) {
         for c in &conflicts {
-            let kept = c.copy.as_deref().map_or_else(
-                || "a folder is in its place".to_string(),
-                |copy| format!("a copy is in {copy}"),
-            );
-            eprintln!(
-                "rocketwright: {} was changed by another program during a commit and is left as that program wrote it ({kept}); the committed text is in the history",
-                c.path
-            );
+            eprintln!("rocketwright: {}", in_words(c));
         }
         if !conflicts.is_empty() {
             // The next command looks at the disk, whatever the times say.
@@ -648,9 +673,27 @@ impl Session {
     }
 
     fn check(&self, model: &EvaluatedModel, known: &BTreeMap<String, String>) -> CheckReport {
+        let solids = self.solids(model, known, &AskedOpenings::default());
+        self.check_with(model, known, solids)
+    }
+
+    /// [`Session::check`] of a rocket that is not the one in the files.
+    fn check_what_if(&self, what: &parts::WhatIf) -> CheckReport {
+        let solids = self.solids_of(what, &AskedOpenings::default());
+        let mut report = self.check_with(&what.model, &self.known, solids);
+        self.say_what_was_not_built(what, &mut report);
+        report
+    }
+
+    fn check_with(
+        &self,
+        model: &EvaluatedModel,
+        known: &BTreeMap<String, String>,
+        solids: Option<parts::Looked>,
+    ) -> CheckReport {
         let resolve = self.motor_resolver(model);
         let mut extra = self.external_diags();
-        let solids = self.solids(model, known, &AskedOpenings::default());
+        extra.append(&mut self.wrong_cad_settings(known));
         let solids = solids.map(|mut l| {
             extra.append(&mut l.diagnostics);
             l.report
@@ -755,7 +798,7 @@ impl Session {
             Command::PartHelp(i) => Response::PartHelp(parts::part_help(i)?),
             Command::PartBuild(_) => {
                 self.require_writable()?;
-                self.fill_parts()?;
+                self.build_again()?;
                 Response::PartBuild(self.part_list())
             }
             Command::PartDraft(i) => Response::PartDraft(self.part_draft(i)),
@@ -822,12 +865,30 @@ impl Session {
     // ---- reads --------------------------------------------------------------------
 
     fn store_at(&self, version: &str) -> Result<(TomlStore, BTreeMap<String, String>), ApiError> {
+        let (Some(id), Some(h)) = (self.commit_at(version)?, &self.history) else {
+            return Ok((self.store.clone(), self.known.clone()));
+        };
+        let snap = h.snapshot(id).map_err(history_err)?;
+        let store =
+            TomlStore::load(snap.iter().map(|(p, t)| (p.clone(), t.as_str()))).map_err(|ds| {
+                let mut e = err(
+                    ApiErrorCode::Internal,
+                    format!("version `{}` does not parse", version.trim()),
+                );
+                e.diagnostics = ds;
+                e
+            })?;
+        Ok((store, snap))
+    }
+
+    /// The commit of a version; `None`: the live files.
+    fn commit_at(&self, version: &str) -> Result<Option<gix::ObjectId>, ApiError> {
         let v = version.trim();
         if v.starts_with("run:") || v.starts_with("rw:run/") {
-            return self.store_at(&self.version_of_run(v)?);
+            return self.commit_at(&self.version_of_run(v)?);
         }
         if v.is_empty() || v.eq_ignore_ascii_case("live") {
-            return Ok((self.store.clone(), self.known.clone()));
+            return Ok(None);
         }
         let h = self.history.as_ref().ok_or_else(|| {
             err(
@@ -835,18 +896,16 @@ impl Session {
                 format!("unknown version `{v}`: the project has no history yet"),
             )
         })?;
-        let id = h.resolve(v).map_err(history_err)?;
-        let snap = h.snapshot(id).map_err(history_err)?;
-        let store =
-            TomlStore::load(snap.iter().map(|(p, t)| (p.clone(), t.as_str()))).map_err(|ds| {
-                let mut e = err(
-                    ApiErrorCode::Internal,
-                    format!("version `{v}` does not parse"),
-                );
-                e.diagnostics = ds;
-                e
-            })?;
-        Ok((store, snap))
+        h.resolve(v).map(Some).map_err(history_err)
+    }
+
+    /// The files that were there at a version and are not in it
+    /// ([`StepMeta::unread`]).
+    fn unread_at(&self, version: &str) -> Result<Vec<String>, ApiError> {
+        match (self.commit_at(version)?, &self.history) {
+            (Some(id), Some(h)) => h.unread(id).map_err(history_err),
+            _ => Ok(Vec::new()),
+        }
     }
 
     fn model_get(&self, i: &ModelGetIn) -> Result<ModelGetOut, ApiError> {
@@ -895,16 +954,15 @@ impl Session {
 
     fn design_check(&mut self, i: &DesignCheckIn) -> Result<CheckReport, ApiError> {
         let openings = self.asked_openings(i.part.as_deref(), &i.openings)?;
-        let (opts, asked) = (check_options(i), !i.openings.is_empty());
-        let model = if opts == EvalOptions::default() {
-            self.model.clone()
-        } else {
-            self.evaluate(&self.store, &opts)
+        let asked = !i.openings.is_empty();
+        let what = self.what_if(&check_options(i))?;
+        let look = |s: &Session| match &what {
+            Some(w) => s.solids_of(w, &openings),
+            None => s.solids(&s.model, &s.known, &openings),
         };
-        let known = self.known.clone();
-        self.wait_for_solids(&model, &known, &openings)?;
-        let mut report = self.design_check_sim(i)?;
-        if asked && let Some(looked) = self.solids(&model, &known, &openings) {
+        self.wait_for_solids(look)?;
+        let mut report = self.design_check_sim(i, what.as_ref())?;
+        if asked && let Some(looked) = look(self) {
             if let ([first, ..], Some(part)) = (&looked.unknown[..], &i.part) {
                 return Err(with_hint(
                     err(
@@ -918,7 +976,7 @@ impl Session {
             report.solids = Some(looked.report);
         }
         match &i.part {
-            Some(part) => self.check_of_part(report, part),
+            Some(part) => self.check_of_part(report, part, &i.set),
             None => Ok(report),
         }
     }
@@ -942,7 +1000,11 @@ impl Session {
                 Some(SourceKind::Body) => rw_part::bodies::named(path).err().unwrap_or_default(),
                 Some(SourceKind::Rocket(..)) | None => {
                     match parse_source_with_warnings(path, text) {
-                        Ok((_, warnings)) => warnings,
+                        Ok((doc, mut found)) => {
+                            found.extend(parts::wrong_settings(path, &doc));
+                            found.extend(rw_model::patch::wrong_ids(path, &doc));
+                            found
+                        }
                         Err(ds) => ds,
                     }
                 }
@@ -1212,16 +1274,32 @@ impl Session {
         self.patch(&ops, i.dry_run, ctx, "component_move", title)
     }
 
-    /// What has to be written for the sources to be `snap`. It is compared with
-    /// the disk, not the last good text: a corrupted file the session still
-    /// knows as good is repaired by a restore.
-    fn writes_to(&self, snap: &BTreeMap<String, String>) -> Vec<(String, Option<String>)> {
+    /// What has to be written for the sources to be `snap`, which `next` was
+    /// read from. It is compared with the disk, not the last good text: a
+    /// corrupted file the session still knows as good is repaired by a restore.
+    fn writes_to(
+        &self,
+        snap: &BTreeMap<String, String>,
+        next: &mut TomlStore,
+    ) -> Vec<(String, Option<String>)> {
         let mut writes = Vec::new();
         for (p, t) in snap {
-            let on_disk = std::fs::read_to_string(self.root.join(p)).ok();
-            if on_disk.as_ref() != Some(t) {
-                writes.push((p.clone(), Some(t.clone())));
+            let on_disk = std::fs::read(self.root.join(p)).ok();
+            let now = on_disk.as_deref().map(text::decode);
+            if now.as_ref() == Some(t) {
+                continue;
             }
+            // A step or a copy from before they held every byte: it has this
+            // very file, as far as it could say it.
+            if let (Some(b), Some(now)) = (&on_disk, &now)
+                && t.contains(char::REPLACEMENT_CHARACTER)
+                && String::from_utf8_lossy(b) == *t
+                && self.known.get(p) == Some(now)
+                && next.insert(p.clone(), now).is_ok()
+            {
+                continue;
+            }
+            writes.push((p.clone(), Some(t.clone())));
         }
         for p in self.known.keys() {
             if !snap.contains_key(p) {
@@ -1231,13 +1309,40 @@ impl Session {
         writes
     }
 
+    /// Whether a restore of `version` moves the history, also where it changes no
+    /// file: between two steps there may be only what the engine works out again
+    /// (the headers and the rows of the part lock). Undo goes back over the steps
+    /// one by one and finds where it is from them, so it would stay at such a
+    /// step for ever if going over it left no step. Not when the history stands
+    /// at that version already, or came back to it with the last edit.
+    fn goes_back(&self, version: &str, title: &str) -> Result<bool, ApiError> {
+        let Some(to) = self.commit_at(version)? else {
+            return Ok(false);
+        };
+        let (to, steps) = (to.to_string(), self.steps()?);
+        let fills = |s: &&rw_api::HistoryStep| s.kind.as_deref() == Some(rw_api::STEP_FILL);
+        let Some(last) = steps.iter().rev().find(|s| !fills(s)) else {
+            return Ok(false);
+        };
+        let again = last.tool.as_deref() == Some("history_restore") && last.title == title;
+        Ok(!again && last.id != to && steps.last().is_some_and(|s| s.id != to))
+    }
+
     fn history_restore(
         &mut self,
         version: &str,
         dry_run: bool,
         ctx: &CallCtx,
     ) -> Result<MutationOut, ApiError> {
-        let (next, snap) = self.store_at(version)?;
+        let (mut next, mut snap) = self.store_at(version)?;
+        // A file the step could not have is left as it is.
+        for p in self.unread_at(version)? {
+            if let (false, Some(t)) = (snap.contains_key(&p), self.known.get(&p))
+                && next.insert(p.clone(), t).is_ok()
+            {
+                snap.insert(p, t.clone());
+            }
+        }
         if let Some(bad) = snap.keys().find(|p| !layout::is_safe_rel(p)) {
             return Err(err(
                 ApiErrorCode::InvalidInput,
@@ -1246,13 +1351,16 @@ impl Session {
                 ),
             ));
         }
-        let writes = self.writes_to(&snap);
+        let writes = self.writes_to(&snap, &mut next);
         let title = ctx
             .label
             .clone()
             .unwrap_or_else(|| format!("Restore {version}"));
         let options = CommitOptions {
             dry_run,
+            // So that a save somebody makes meanwhile is met.
+            journal: true,
+            same: self.goes_back(version, &title)?,
             parts: parts::PartRules::Restore,
             ..CommitOptions::default()
         };
@@ -1294,6 +1402,7 @@ impl Session {
             dry_run,
             solids,
             journal,
+            same,
             kind,
             parts: rules,
             edited,
@@ -1301,6 +1410,11 @@ impl Session {
         let mut model = self.evaluate(&next, &EvalOptions::default());
         let mut warnings =
             self.settle_parts(&mut next, &mut writes, &mut model, &rules, dry_run)?;
+        // A restore is how a broken file is mended.
+        let restores = rules == parts::PartRules::Restore;
+        if !restores {
+            self.refuse_unread(&writes)?;
+        }
         let journal = journal || writes.iter().any(|(p, _)| parts::is_part_file(p));
         let files: Vec<FileChange> = writes
             .iter()
@@ -1323,9 +1437,9 @@ impl Session {
         let solids = solids && dry_run;
         let waits = solids || Self::waits_for_solids(ctx.origin, tool);
         if rules == parts::PartRules::Edit && waits {
-            self.wait_for_solids(&model, &next_known, &AskedOpenings::default())?;
+            self.wait_for_solids(|s| s.solids(&model, &next_known, &AskedOpenings::default()))?;
         }
-        if dry_run || writes.is_empty() {
+        if dry_run || (writes.is_empty() && !same) {
             let report = self.check(&model, &next_known);
             let delta = self.delta(&self.report, &report, None);
             return Ok(MutationOut {
@@ -1358,10 +1472,19 @@ impl Session {
                 "look at history_list and the model, then try again",
             ));
         }
+        if writes.is_empty() {
+            warnings.push(
+                "no file is changed: what that version has otherwise, the engine works out again"
+                    .to_owned(),
+            );
+        }
         warnings.extend(self.copy_before_turn(ctx));
+        warnings.extend(self.keep_unrecorded(&writes, restores)?);
+        let met = self.conflicts.len();
         let done = StepWords {
             tool,
             title,
+            same,
             kind,
             parts: parts::steps(Some(&self.store), &next, &model, edited),
         };
@@ -1379,7 +1502,7 @@ impl Session {
                 let abs = self.root.join(p);
                 match t {
                     Some(t) => {
-                        fsutil::write_atomic(&abs, t.as_bytes()).map_err(|e| io_err(p, e))?;
+                        fsutil::write_atomic(&abs, &text::bytes(t)).map_err(|e| io_err(p, e))?;
                         self.own_writes.insert(p.clone(), Some(blake3_hex(t)));
                     }
                     None => {
@@ -1400,6 +1523,8 @@ impl Session {
         if writes.iter().any(|(p, _)| p == PART_LOCK) {
             self.lock_on_disk = None;
         }
+        warnings.extend(self.conflicts.iter().skip(met).map(in_words));
+        self.limit_worker();
         let step_ref = step.as_ref().map(|s| format!("step:{}", s.seq));
         let delta = self.delta(&before, &self.report, step_ref.clone());
         self.emit(SessionEvent {
@@ -1423,6 +1548,90 @@ impl Session {
         })
     }
 
+    /// Refuses to write a file whose text on disk the session has not taken in:
+    /// one that does not parse, or that waits for one that does not. What the
+    /// command was worked out from is not what somebody typed there. The part
+    /// lock is nobody's typing: one that does not parse is made again.
+    fn refuse_unread(&self, writes: &[(String, Option<String>)]) -> Result<(), ApiError> {
+        for (p, _) in writes {
+            if p != PART_LOCK && self.external.contains_key(p) {
+                return Err(self.has_errors(p, "it cannot be changed; nothing is written"));
+            }
+            if self.held_back.contains(p) {
+                let broken: Vec<String> = self.external.keys().map(|b| format!("`{b}`")).collect();
+                let broken = broken.join(", ");
+                return Err(with_hint(
+                    err(
+                        ApiErrorCode::Conflict,
+                        format!(
+                            "`{p}` was changed on disk and is not read yet, because {broken} has errors; nothing is written"
+                        ),
+                    ),
+                    format!(
+                        "mend {broken} first (project_validate lists what is wrong and where), then read the project again"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The error about a file on disk that does not parse. `so`: what follows.
+    fn has_errors(&self, path: &str, so: &str) -> ApiError {
+        let mut e = with_hint(
+            err(
+                ApiErrorCode::InvalidInput,
+                format!("{path} has errors, so {so}"),
+            ),
+            "mend the file; project_validate lists what is wrong and where",
+        );
+        e.diagnostics = self.external.get(path).cloned().unwrap_or_default();
+        e
+    }
+
+    /// Copies what is about to be replaced and is in no step of the history: text
+    /// that does not parse, that waits for such a file ([`Session::held_back`]),
+    /// or that was read when the project was opened beside one. An edit goes on
+    /// from the text it changes and its step has that; a restore (`restores`) and
+    /// a removal do not. Says where each copy is.
+    fn keep_unrecorded(
+        &self,
+        writes: &[(String, Option<String>)],
+        restores: bool,
+    ) -> Result<Vec<String>, ApiError> {
+        let now = clock::now().1;
+        let goes = |p: &str, t: &Option<String>| {
+            let typed = p != PART_LOCK && (restores || t.is_none());
+            typed || self.external.contains_key(p)
+        };
+        let head = match &self.history {
+            Some(h) if writes.iter().any(|(p, t)| goes(p, t)) => {
+                h.head_snapshot().map_err(history_err)?
+            }
+            _ => Snapshot::new(),
+        };
+        let mut out = Vec::new();
+        for (p, t) in writes.iter().filter(|(p, t)| goes(p, t)) {
+            let broken = self.external.contains_key(p);
+            if !broken && !self.held_back.contains(p) && self.known.get(p) == head.get(p) {
+                continue;
+            }
+            let what = match broken {
+                true => "had errors",
+                false => "was changed by hand, which no step of the history has,",
+            };
+            let goes = match t {
+                Some(_) => "replaced",
+                None => "removed",
+            };
+            let kept = journal::keep_found(&self.root, p, &now).map_err(journal_err)?;
+            out.extend(kept.map(|copy| {
+                format!("{p} {what} and is {goes}; what was in it is kept in `{copy}`")
+            }));
+        }
+        Ok(out)
+    }
+
     /// Writes `writes` all or none and records the step. The report and the
     /// step are made first: from the journal on, a crash must leave
     /// everything the step needs on disk.
@@ -1442,14 +1651,17 @@ impl Session {
             })
             .collect();
         // A file we write is good again.
-        let external = self.external.clone();
+        let (external, held_back) = (self.external.clone(), self.held_back.clone());
         for (p, _) in writes {
             self.external.remove(p);
+            self.held_back.remove(p);
         }
         let report = self.check(model, next_known);
-        let meta = meta(self, &report);
+        let mut meta = meta(self, &report);
+        let (files, unread) = self.to_record(next_known);
+        meta.unread = unread;
         let history = self.require_writable()?;
-        match journal::commit(&self.root, history, &changes, next_known, &meta) {
+        match journal::commit(&self.root, history, &changes, &files, &meta) {
             Ok(done) => {
                 for (p, t) in writes {
                     self.own_writes
@@ -1459,11 +1671,11 @@ impl Session {
                 Ok((report, done.step))
             }
             Err(journal::Failed::Before(e)) => {
-                self.external = external;
+                (self.external, self.held_back) = (external, held_back);
                 Err(journal_err(e))
             }
             Err(journal::Failed::After(e)) => {
-                self.external = external;
+                (self.external, self.held_back) = (external, held_back);
                 self.unfinished = true;
                 self.disk_stamp = None;
                 let mut e = with_hint(
@@ -1478,18 +1690,16 @@ impl Session {
 
     /// Hash of what a commit may replace at `path`: the text the session
     /// knows is there, so an edit it has not seen yet is not taken for it.
-    /// A file it has seen and could not parse counts as it is now, so that a
-    /// restore can repair it.
+    /// A file it has seen and not taken in counts as it is now, so that a
+    /// restore can replace it ([`Session::keep_unrecorded`] has copied it).
     fn held(&self, path: &str) -> Option<String> {
-        let known = self.known_on_disk(path);
-        if let Ok(b) = std::fs::read(self.root.join(path))
-            && (self.external.contains_key(path)
-                // The text of a file that is not UTF-8 is not its bytes.
-                || known.is_some_and(|k| *k == String::from_utf8_lossy(&b)))
+        if (self.external.contains_key(path) || self.held_back.contains(path))
+            && let Ok(b) = std::fs::read(self.root.join(path))
         {
             return Some(journal::content_hash(&b));
         }
-        known.map(|k| journal::content_hash(k.as_bytes()))
+        let known = self.known_on_disk(path);
+        known.map(|k| journal::content_hash(&text::bytes(k)))
     }
 
     /// Finishes a commit that failed after its journal was written. The
@@ -1527,6 +1737,8 @@ impl Session {
             parts: done.parts,
             model_hash: model.model_hash.clone(),
             metrics: self.checker.metrics(report),
+            unread: Vec::new(),
+            same: done.same,
             time: clock::now(),
         }
     }
@@ -1539,8 +1751,27 @@ impl Session {
         let (Some(h), true) = (&self.history, self.writable) else {
             return Ok(None);
         };
-        let meta = self.step_meta(&self.model, &self.report, ctx, done);
-        h.record(&self.known, &meta).map_err(history_err)
+        let mut meta = self.step_meta(&self.model, &self.report, ctx, done);
+        let (files, unread) = self.to_record(&self.known);
+        meta.unread = unread;
+        h.record(&files, &meta).map_err(history_err)
+    }
+
+    /// What a step records when the session has `known`, and the files it cannot
+    /// have. A file that does not parse is there all the same: the step has the
+    /// text it last had, and where there is none says that it was there. It is
+    /// not to look deleted.
+    fn to_record<'a>(&self, known: &'a Snapshot) -> (Cow<'a, Snapshot>, Vec<String>) {
+        let (mut files, mut unread) = (Cow::Borrowed(known), Vec::new());
+        for p in self.external.keys().filter(|p| !known.contains_key(*p)) {
+            match self.last_good.get(p) {
+                Some(t) => {
+                    files.to_mut().insert(p.clone(), t.clone());
+                }
+                None => unread.push(p.clone()),
+            }
+        }
+        (files, unread)
     }
 
     // ---- external edits -----------------------------------------------------------
@@ -1559,6 +1790,7 @@ impl Session {
         let mut store = std::mem::take(&mut self.store);
         self.give_files(&mut store);
         self.store = store;
+        self.take_limits();
         let lock = self.refreshed(&self.store);
         let Some(lock) = lock else {
             self.model = self.evaluate(&self.store, &EvalOptions::default());
@@ -1701,11 +1933,15 @@ impl Session {
                 cleared = true;
             }
         }
+        self.last_good.retain(|p, _| self.external.contains_key(p));
         // A lock that was held back by such a file, or still speaks of it.
         let lock_behind = cleared
             && self.external.is_empty()
             && (self.refreshed(&self.store).is_some()
                 || (self.writable && self.lock_on_disk.is_some()));
+        if changed.is_empty() {
+            self.held_back.clear();
+        }
         if changed.is_empty() && !lib_changed && !lock_behind {
             if cleared {
                 self.report = self.check(&self.model, &self.known);
@@ -1739,6 +1975,8 @@ impl Session {
         }
         if !failed.is_empty() {
             let diags: Vec<Diagnostic> = failed.values().flatten().cloned().collect();
+            let good = changed.iter().filter(|(p, _)| !failed.contains_key(p));
+            self.held_back = good.map(|(p, _)| p.clone()).collect();
             let before = self.external.clone();
             self.external.extend(failed);
             if before != self.external || cleared {
@@ -1751,6 +1989,7 @@ impl Session {
             }
             return Ok((SyncOutcome::ParseError(diags), None));
         }
+        self.held_back.clear();
         for (p, _) in &changed {
             self.external.remove(p);
         }

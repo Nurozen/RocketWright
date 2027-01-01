@@ -16,9 +16,9 @@ checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 
 [[package]]
 name = "arrayvec"
-version = "0.7.9"
+version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
+checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 
 [[package]]
 name = "autocfg"
@@ -130,9 +130,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.16.0"
+version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4"
+checksum = "f74872d07caf508b30a21f6836e7d7016a2eaf7d9ff4f48deaa58cd8a0407630"
 dependencies = [
  "find-msvc-tools",
  "shlex",
@@ -286,9 +286,9 @@ dependencies = [
 
 [[package]]
 name = "find-msvc-tools"
-version = "0.1.18"
+version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
+checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
 
 [[package]]
 name = "flate2"
@@ -763,6 +763,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "scx-cadir-model"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f7474d58a106c866093b0f541965c220cfccd4dfa86588f7e93aacf05f11dccf"
+
+[[package]]
 name = "serde"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -820,9 +826,9 @@ dependencies = [
 
 [[package]]
 name = "serde_spanned"
-version = "1.1.3"
+version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
+checksum = "4e7523beb55eece201a2356bee0bbca0d1ab466c14c07703b2e0ee6d42cb0c2c"
 dependencies = [
  "serde_core",
 ]
@@ -1094,11 +1100,11 @@ version = "0.1.0"
 
 [[package]]
 name = "solidcraft-color"
-version = "0.77.0"
+version = "0.79.0"
 
 [[package]]
 name = "solidcraft-derive"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1107,7 +1113,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-doc"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1144,7 +1150,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-cell-grid"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1156,7 +1162,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-drawing"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1168,7 +1174,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-fabrication"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1181,7 +1187,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-forms"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1194,7 +1200,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-frames"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1207,7 +1213,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-holes"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1220,7 +1226,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-mesh-fit"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1232,7 +1238,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-plastic"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1244,7 +1250,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-route"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1253,7 +1259,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-shaft-spline"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1265,7 +1271,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-sheet-metal"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1277,7 +1283,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-weld"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1295,7 +1301,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-format"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "crc32fast",
  "serde_json",
@@ -1305,7 +1311,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-geom"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-mesh",
@@ -1320,7 +1326,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-image-orientation"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "image",
  "png",
@@ -1328,7 +1334,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-kernel"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1341,12 +1347,13 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-kernel-api"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-mesh",
  "cad-refusals",
  "cad-values",
+ "scx-cadir-model",
  "serde",
  "solidcore-failure",
  "solidcore-nurbs",
@@ -1357,7 +1364,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-kernel-services"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-mesh",
@@ -1372,7 +1379,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-kernel-solidcore"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "flate2",
@@ -1400,7 +1407,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-math"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1415,7 +1422,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-profile"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "serde_json",
  "web-time",
@@ -1423,7 +1430,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-render"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-values",
  "image",
@@ -1444,7 +1451,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-sketch"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -1461,7 +1468,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-smlib"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "log",
@@ -1476,7 +1483,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-viewport"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "cad-mesh",
@@ -1489,7 +1496,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-weld-curved"
-version = "0.77.0"
+version = "0.79.0"
 dependencies = [
  "cad-geom",
  "solidcraft-geom",
@@ -1567,9 +1574,9 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "1.2.3+spec-1.1.0"
+version = "1.1.8+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
+checksum = "20489e00e4d8741d6be680764cc12e270655e375a20d1011e844a9c3379e678d"
 dependencies = [
  "indexmap",
  "serde_core",
@@ -1582,18 +1589,18 @@ dependencies = [
 
 [[package]]
 name = "toml_datetime"
-version = "1.1.3+spec-1.1.0"
+version = "1.1.2+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
+checksum = "2b86d767906c6c42421dcba507eb9d203e779497710a47782a224bb871653053"
 dependencies = [
  "serde_core",
 ]
 
 [[package]]
 name = "toml_edit"
-version = "0.25.22+spec-1.1.0"
+version = "0.25.17+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79"
+checksum = "e3641d5bbb5349a79e1020a242d251efbc546ad8048d133958323ce9c40a9c9c"
 dependencies = [
  "indexmap",
  "toml_datetime",
@@ -1604,18 +1611,18 @@ dependencies = [
 
 [[package]]
 name = "toml_parser"
-version = "1.1.7+spec-1.1.0"
+version = "1.1.5+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
+checksum = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c"
 dependencies = [
  "winnow",
 ]
 
 [[package]]
 name = "toml_writer"
-version = "1.2.0+spec-1.1.0"
+version = "1.1.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
+checksum = "06bdbd8cfc056b8d2e2e85f29b56a3bdbecb527cef81eb39e3e7b98af4652770"
 
 [[package]]
 name = "ttf-parser"
@@ -1869,9 +1876,9 @@ dependencies = [
 
 [[package]]
 name = "winnow"
-version = "1.0.5"
+version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
+checksum = "23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81"
 dependencies = [
  "memchr",
 ]

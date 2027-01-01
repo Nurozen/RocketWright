@@ -10,7 +10,7 @@ use super::commands::{done, edit};
 use super::*;
 use crate::session::{URI_HISTORY, URI_WRITING};
 
-fn last_step(s: &Session) -> rw_api::HistoryStep {
+pub(super) fn last_step(s: &Session) -> rw_api::HistoryStep {
     s.steps().unwrap().pop().unwrap()
 }
 
@@ -273,7 +273,7 @@ pub(super) fn copies(s: &mut Session) -> Vec<ProjectCopy> {
     }
 }
 
-fn put_back(
+pub(super) fn put_back(
     s: &mut Session,
     id: &str,
     by: Origin,

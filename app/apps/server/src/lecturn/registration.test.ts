@@ -128,6 +128,13 @@ describe("Lecturn registration (B8, W2.1)", () => {
       expect(text).toMatch(/check for interference, for fit, and that wire holes, vent holes and the way to fasteners stay clear/);
     });
 
+    it.each([
+      ["registration.ts", RW_LECTURN_INSTRUCTIONS],
+      ["SKILL.md", flat],
+    ])("%s says how a custom part is exported", (_where, text) => {
+      expect(text).toMatch(/A custom part is exported in a call of its own: pass part \(its id\) in place of components/);
+    });
+
     // The tools for custom parts as the sidecar lists them (`crates/rw-cli/tests/golden/cli/schema.names.txt` holds the
     // contract's names, checked against the binary): one that is added and not explained here is one no agent will use.
     const partTools = readFileSync(join(REPO, "crates/rw-cli/tests/golden/cli/schema.names.txt"), "utf8")

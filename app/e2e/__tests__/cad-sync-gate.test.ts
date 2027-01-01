@@ -2,12 +2,13 @@
  * The rules of `make cad-sync-gate`, each with a fault planted. What needs the
  * kernel, the judge or cargo is tried by scripts/bar/cad-sync-gate-selftest.ts.
  */
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { least, pinned, type Evidence, type Machine } from "../../../scripts/bar/cad-pins.ts";
-import { agreement, auditFound, brandFound, failedTests, featuresFound, goldGaps, judgedFound, previousTag, rebuildFound, rustFound, sizeFound, upgradeProblems } from "../../../scripts/bar/cad-sync-gate.ts";
+import { agreement, auditFound, brandFound, failedTests, featuresFound, goldGaps, judgedFound, previousTag, rebuildFound, rustFound, sizeFound, unraised, upgradeProblems } from "../../../scripts/bar/cad-sync-gate.ts";
 import { REPO_ROOT } from "../bar/paths.ts";
 
 const evidence = (): Evidence => JSON.parse(readFileSync(pinned().file, "utf8")) as Evidence;
@@ -34,6 +35,27 @@ it("holds a pin against the newest evidence before it, and against its own when 
   expect(previousTag(files, "v0.77.0")).toBe("v0.9.0");
   expect(previousTag(["v0.77.0.json"], "v0.77.0")).toBe("v0.77.0");
   expect(() => previousTag(["v0.79.0.json"], "v0.78.0")).toThrow("no evidence");
+});
+
+it("lists what was done to our own code since its revision was raised", () => {
+  const revision = (n: number) => `# the history\n${Array.from({ length: n }, (_, i) => `# ${i + 1}  what changed\n`).join("")}result_revision=${n}\n`;
+  const root = checkout({ "cad/RESULT_REVISION": revision(1), "cad/crates/rw-cad/src/lib.rs": "// 1\n", "docs/a.md": "a\n" });
+  expect(unraised(root)).toEqual([]); // no git
+  const git = (...args: string[]) => expect(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: root }).status).toBe(0);
+  const commit = (subject: string, files: Record<string, string>) => {
+    for (const [f, text] of Object.entries(files)) writeFileSync(join(root, f), text);
+    git("add", "-A");
+    git("commit", "-q", "-m", subject);
+  };
+  git("init", "-q");
+  commit("first", {});
+  expect(unraised(root)).toEqual([]);
+  commit("another volume", { "cad/crates/rw-cad/src/lib.rs": "// 2\n" });
+  commit("a page", { "docs/a.md": "b\n" });
+  commit("a word about the number", { "cad/RESULT_REVISION": `# more\n${revision(1)}` });
+  expect(unraised(root).map((l) => l.replace(/^\S+ /, ""))).toEqual(["another volume"]);
+  commit("raised with the change", { "cad/crates/rw-cad/src/lib.rs": "// 3\n", "cad/RESULT_REVISION": revision(2) });
+  expect(unraised(root)).toEqual([]);
 });
 
 describe("agreement", () => {

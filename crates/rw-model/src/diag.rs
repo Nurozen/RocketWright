@@ -87,6 +87,7 @@ codes! {
     E_LIB_HASH = "RW-E006", "lib-hash", Error, "A file under `lib/` does not match the sha256 recorded in `rocketwright.toml [lib]`, or a recorded file is missing.";
     E_LOCKED = "RW-E007", "locked-by", Error, "Another live process owns the project (`.rw/lock`); mutating calls go through its sidecar.";
     E_MOTOR_DIALECT = "RW-E008", "motor-dialect", Error, "An imported motor file is neither a RASP `.eng` nor a RockSim `.rse` file, or does not parse as one.";
+    E_ID = "RW-E009", "id-invalid", Error, "A component id is not lowercase letters, digits and `_`, starting with a letter.";
     E_SET = "RW-E010", "bad-override", Error, "A variant or `--set` override names an unknown param or field, or gives an invalid value.";
     E_PARAM_RANGE = "RW-E011", "param-out-of-range", Error, "A param value lies outside its `min`/`max`.";
     E_PARAM_CHOICE = "RW-E012", "param-not-a-choice", Error, "A param value is not one of its `choices`.";
@@ -106,6 +107,7 @@ codes! {
     E_EXPR_DIM = "RW-E043", "expr-dimension", Error, "An expression mixes dimensions or has the wrong dimension for its field.";
     E_EXPR_NOT_NUMERIC = "RW-E044", "expr-not-numeric", Error, "An expression refers to a value that is not a number or quantity.";
     E_EXPR_DOMAIN = "RW-E045", "expr-domain", Error, "An expression divides by zero or leaves the domain of a function.";
+    E_EXPR_DEEP = "RW-E046", "expr-chain-too-long", Error, "Expressions read one another in a chain too long to follow.";
     E_ATTACH_MISSING = "RW-E050", "attach-missing", Error, "A component other than the first body component has no `attach`.";
     E_ATTACH_TARGET = "RW-E051", "attach-unknown-target", Error, "`attach.to` names a component that does not exist.";
     E_ATTACH_ANCHOR = "RW-E052", "attach-unknown-anchor", Error, "`attach.to` names an anchor the target component does not have.";

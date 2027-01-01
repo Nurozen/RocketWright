@@ -18,7 +18,7 @@ use rw_part::worker::{
 use rw_solid::tree::compose;
 
 use super::shapes::{self, Taken};
-use super::{refreshed, unavailable, used_bodies, used_parts, why};
+use super::{refreshed, unavailable, used_bodies, used_parts};
 use crate::cad::cache::PartCache;
 use crate::cad::{CadError, CadErrorCode, CadRole, CadService};
 use crate::store::TomlStore;
@@ -75,9 +75,8 @@ impl Kernel<'_> {
                 _ => Err(bad_reply("the worker answered a build with something else")),
             }
         };
-        let answer = build(request.clone()).and_then(|(mut b, payload)| {
+        let answer = build(request).and_then(|(b, payload)| {
             self.cache.meshes.put(&b.meshes, &payload)?;
-            why::explain(&request, self.pin, &mut b, |r| Some(build(r).ok()?.0));
             Ok(Arc::new(b))
         });
         match answer {
@@ -87,7 +86,7 @@ impl Kernel<'_> {
             }
             Err(e) => {
                 if !unavailable(&e) {
-                    self.cache.note_fault(&key, e.to_string());
+                    self.cache.note_error(&key, &e, e.to_string());
                 }
                 Err(e)
             }
@@ -119,7 +118,7 @@ impl Kernel<'_> {
             }
             Err(e) => {
                 if !unavailable(&e) {
-                    self.cache.note_fault(key, e.message.clone());
+                    self.cache.note_error(key, &e, e.message.clone());
                 }
                 Err(e)
             }
@@ -299,6 +298,17 @@ fn measured(
             "the worker answered a component with something else",
         )),
     })
+}
+
+/// The name of the question [`measured`] asks about the component of `u`.
+pub(super) fn face_question(
+    lock: &PartLock,
+    rocket: &Rocket,
+    u: &FaceUse,
+    pin: &str,
+) -> Option<String> {
+    let shape = component_shape(lock, rocket, &u.component)?;
+    Some(asked(&BuildShape { shape }, pin))
 }
 
 /// Why the face `u` is not one a part can be mounted on, when that is known: a

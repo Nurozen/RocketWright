@@ -869,7 +869,7 @@
           "items": {
             "type": "string"
           },
-          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
         },
         "solids": {
           "anyOf": [
@@ -1220,7 +1220,7 @@
             "null"
           ],
           "format": "double",
-          "description": "The least that is left between the part and any wall around it, over its\nwhole length: the bore of `tube`, and every coupler, shoulder, ring and\nother custom part around the part there. `wall` says which. Below zero\nthe part does not fit: by how much too far out it reaches, or how deep it\nis in something that has no bore around it. A wall that tapers, as\ninside a nose cone, is not counted. Absent when it was not checked.",
+          "description": "The least that is left between the part and any wall around it, over its\nwhole length: the bore of `tube`, and every coupler, shoulder, ring and\nother custom part around the part there. `wall` says which. Below zero\nthe part does not fit: by how much too far out it reaches, by how much it\nor the other part is too wide for a hole of the two, or how deep it is in\nsomething that has no bore around it. A wall that tapers, as\ninside a nose cone, is not counted. Absent when it was not checked.",
           "x-unit-dimension": "length"
         },
         "wall": {
@@ -7582,7 +7582,7 @@
           "items": {
             "type": "string"
           },
-          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
         },
         "solids": {
           "anyOf": [
@@ -7640,7 +7640,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Ids of components the format could not represent and the file leaves\nout (`.ork` has no tank or feed parts)."
+          "description": "Ids of components the format could not represent and the file leaves\nout (`.ork` has no tank or feed parts, `.glb` no custom parts)."
         },
         "approximated": {
           "type": "array",
@@ -7686,7 +7686,7 @@
           "items": {
             "$ref": "#/$defs/ExportSkipped"
           },
-          "description": "Why each part in `skipped` was left out of a part export."
+          "description": "Why each part in `skipped` was left out of a part export or a `.glb`."
         },
         "options": {
           "anyOf": [
@@ -8932,7 +8932,7 @@
         },
         "applied": {
           "type": "boolean",
-          "description": "Whether the edit was written. False for a dry run and a refused edit."
+          "description": "Whether the edit was written. False for a dry run, a refused edit, and\none whose file another program saved in the same moment: the file is\nleft as that program wrote it."
         },
         "refused": {
           "anyOf": [
@@ -9049,7 +9049,7 @@
           "items": {
             "type": "string"
           },
-          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
         },
         "solids": {
           "anyOf": [
@@ -9378,6 +9378,13 @@
             "type": "string"
           },
           "description": "The arcs that now run counter-clockwise from their `end` to their\n`start`. Exchange the two when the positions are written down."
+        },
+        "unseen": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The `projected` entities that cannot be projected, and why, for people.\nThe rest is solved without them and without the constraints and\ndimensions on them, which are not in `rules`. The part does not build\nuntil they are gone or refer to something else."
         },
         "message": {
           "type": [
@@ -10433,7 +10440,7 @@
           "items": {
             "type": "string"
           },
-          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
         },
         "solids": {
           "anyOf": [
@@ -10622,7 +10629,7 @@
           "items": {
             "type": "string"
           },
-          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
         },
         "solids": {
           "anyOf": [
@@ -11920,7 +11927,7 @@
           "items": {
             "type": "string"
           },
-          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
         },
         "solids": {
           "anyOf": [
@@ -12209,7 +12216,7 @@
           "items": {
             "type": "string"
           },
-          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
         },
         "solids": {
           "anyOf": [

@@ -1,5 +1,7 @@
 //! Document to text: one text for one document.
 
+use std::collections::BTreeSet;
+
 use rw_model::diag::Diagnostic;
 use serde_json::{Map, Value as Json};
 
@@ -33,7 +35,7 @@ pub fn to_json(doc: &PartDoc) -> Json {
         .map(|k| (k.as_str(), table(param(doc, k))))
         .collect();
     let features = doc.features.iter().map(|f| {
-        let mut entries = feature(f);
+        let mut entries = feature(f, &|_| false);
         entries.extend(record(f).map(|r| ("record", r)));
         table(entries)
     });
@@ -51,7 +53,7 @@ pub fn to_json(doc: &PartDoc) -> Json {
 #[must_use]
 pub fn feature_to_json(f: &Feature) -> Json {
     let mut out = vec![("kind", said(f.kind.name()))];
-    out.extend(fields(f));
+    out.extend(fields(f, &|_| false));
     Node::from(table(out)).to_json()
 }
 
@@ -91,12 +93,16 @@ struct Out<'d> {
     text: String,
     /// `None` leaves out comments and records.
     doc: Option<&'d PartDoc>,
+    /// Places whose comments are written: two things with one place, such as an
+    /// edge that is listed twice, share them.
+    said: BTreeSet<String>,
 }
 
 fn text(doc: &PartDoc, all: bool) -> String {
     let mut out = Out {
         text: String::new(),
         doc: all.then_some(doc),
+        said: BTreeSet::new(),
     };
     let top = out.note("");
     out.lines(&top.before, "");
@@ -113,7 +119,10 @@ fn text(doc: &PartDoc, all: bool) -> String {
     for f in &doc.features {
         let place = format!("/features/{}", f.id);
         out.header(&place, "[[features]]");
-        for (key, v) in feature(f) {
+        // A field that is left out at its default is written when something is
+        // said of it.
+        let noted = |name: &str| all && doc.comments.contains_key(&format!("{place}/{name}"));
+        for (key, v) in feature(f, &noted) {
             out.entry(&place, key, &v);
         }
         if let (true, Some(Val::Table(entries))) = (all, record(f)) {
@@ -139,7 +148,10 @@ fn text(doc: &PartDoc, all: bool) -> String {
 }
 
 impl Out<'_> {
-    fn note(&self, place: &str) -> Note {
+    fn note(&mut self, place: &str) -> Note {
+        if !self.said.insert(place.to_owned()) {
+            return Note::default();
+        }
         self.doc
             .and_then(|d| d.comments.get(place))
             .cloned()
@@ -260,25 +272,27 @@ fn param(doc: &PartDoc, name: &str) -> Entries<'static> {
     ]
 }
 
-fn feature(f: &Feature) -> Entries<'static> {
+/// `noted`: whether to write a field that could be left out.
+fn feature(f: &Feature, noted: &dyn Fn(&str) -> bool) -> Entries<'static> {
     let mut out = vec![
         ("id", said(&f.id)),
         ("name", said(&f.name)),
         ("kind", said(f.kind.name())),
         ("suppressed", Val::Bool(f.suppressed)),
     ];
-    out.extend(fields(f));
+    out.extend(fields(f, noted));
     out
 }
 
 /// The fields of a feature in the order of its definition, then its drawing.
-fn fields(f: &Feature) -> Entries<'static> {
+fn fields(f: &Feature, noted: &dyn Fn(&str) -> bool) -> Entries<'static> {
     let mut out: Entries<'static> = Vec::new();
     for d in f.kind.def().fields {
         let Some(v) = f.fields.get(d.name) else {
             continue;
         };
-        if d.later && d.default.is_some_and(|p| FieldValue::from(p) == *v) {
+        let default = || d.default.is_some_and(|p| FieldValue::from(p) == *v);
+        if d.later && default() && !noted(d.name) {
             continue;
         }
         let single = matches!(d.ty, FieldType::Reference { max: Some(1), .. });

@@ -5019,7 +5019,7 @@
             "string",
             "null"
           ],
-          "description": "A custom part of the project (`part_list`) to export by itself, whether\nor not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when\nit is flat, with no component selected. It is written where it was drawn\nunless `placement` is `print`. A STEP file has the part's exact surfaces,\nalso where this build cannot write STEP for components."
+          "description": "A custom part of the project (`part_list`) to export by itself, whether\nor not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when\nit is flat. It has the values of its document; with the id of one component\nthat places it in `components`, those the component gives it. It is\nwritten where it was drawn unless `placement` is `print`. A STEP file has the part's exact surfaces,\nalso where this build cannot write STEP for components."
         },
         "assembly": {
           "type": "boolean",
@@ -6256,7 +6256,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/ParamValue"
           },
-          "description": "Values for the part's parameters here, by name; those not named keep\nwhat they have."
+          "description": "Values for the part's parameters here, by name; those not named keep\nwhat they have, but for a name the part does not have, which goes."
         },
         "instances": {
           "anyOf": [

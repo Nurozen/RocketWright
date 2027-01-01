@@ -364,6 +364,22 @@ fn a_part_on_the_outside_has_no_drag_and_says_so() {
     );
 }
 
+/// Attached inside and put further out than the tube is wide: as much on the
+/// outside as one on the surface.
+#[test]
+fn a_part_moved_out_of_its_tube_has_no_drag_and_says_so() {
+    let told = |radial: f64, roll: f64| {
+        let r = with_part(|p| {
+            p["radial"] = json!(radial);
+            p["roll"] = json!(roll);
+        });
+        codes(&r).contains(&"RW-W152")
+    };
+    assert!(!told(0.0, 0.0));
+    assert!(!told(0.015, 1.0), "it is in the wall");
+    assert!(told(0.05, 0.0) && told(0.05, 2.0));
+}
+
 #[test]
 fn a_stated_mass_needs_no_material() {
     let missing = |r: &CheckReport| {

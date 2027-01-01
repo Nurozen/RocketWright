@@ -460,6 +460,9 @@ fn a_thread_that_is_not_in_the_shape_is_told() {
 #[test]
 fn parts_of_another_cad_version_are_compared_by_a_build() {
     let p = project_with_tube();
+    // The stand-in is both kernels here; what it makes up is compared with nothing.
+    let plays = r#"[{"op":"describe_part","description":"double: kernel"}]"#;
+    rw_ok(&p.0, &["part", "edit", "tube", plays]);
     let path = p.0.join("parts/parts.lock.toml");
     let text = std::fs::read_to_string(&path).unwrap();
     let pin = text.lines().find(|l| l.starts_with("pin = ")).unwrap();

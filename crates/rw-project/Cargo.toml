@@ -53,6 +53,9 @@ unicode-normalization = "0.1.25"
 zip.workspace = true
 flate2.workspace = true
 
+[build-dependencies]
+blake3.workspace = true
+
 [features]
 # The stand-in CAD worker and its fault requests. Test builds only: enabled
 # through the dev-dependency below; `xtask audit` fails if a non-test build

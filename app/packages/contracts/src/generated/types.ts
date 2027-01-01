@@ -516,7 +516,8 @@ export interface CfdImportOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -2460,8 +2461,9 @@ export interface ExportFileIn {
   /**
    * A custom part of the project (`part_list`) to export by itself, whether
    * or not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when
-   * it is flat, with no component selected. It is written where it was drawn
-   * unless `placement` is `print`. A STEP file has the part's exact surfaces,
+   * it is flat. It has the values of its document; with the id of one component
+   * that places it in `components`, those the component gives it. It is
+   * written where it was drawn unless `placement` is `print`. A STEP file has the part's exact surfaces,
    * also where this build cannot write STEP for components.
    */
   part?: string | null;
@@ -2601,7 +2603,7 @@ export interface ExportOut {
   sha256: string;
   /**
    * Ids of components the format could not represent and the file leaves
-   * out (`.ork` has no tank or feed parts).
+   * out (`.ork` has no tank or feed parts, `.glb` no custom parts).
    */
   skipped?: string[];
   /**
@@ -2637,7 +2639,7 @@ export interface ExportOut {
    */
   diagnostics?: Diagnostic[];
   /**
-   * Why each part in `skipped` was left out of a part export.
+   * Why each part in `skipped` was left out of a part export or a `.glb`.
    */
   skipped_reasons?: ExportSkipped[];
   /**
@@ -3247,7 +3249,8 @@ export interface ImportOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -4062,7 +4065,8 @@ export interface MutationOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -4553,7 +4557,9 @@ export interface PartEditOut {
    */
   summary: string;
   /**
-   * Whether the edit was written. False for a dry run and a refused edit.
+   * Whether the edit was written. False for a dry run, a refused edit, and
+   * one whose file another program saved in the same moment: the file is
+   * left as that program wrote it.
    */
   applied: boolean;
   refused?: PartRefusal | null;
@@ -4610,7 +4616,8 @@ export interface PartEditOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -5132,7 +5139,8 @@ export interface PartImportBodyOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -5586,7 +5594,7 @@ export interface PartPlaceIn {
   mount?: Mount | null;
   /**
    * Values for the part's parameters here, by name; those not named keep
-   * what they have.
+   * what they have, but for a name the part does not have, which goes.
    */
   params?: {
     [k: string]: ParamValue | undefined;
@@ -5643,7 +5651,8 @@ export interface PartPlaceOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -6271,6 +6280,15 @@ export interface PartSketchSolved {
    * `start`. Exchange the two when the positions are written down.
    */
   turned?: string[];
+  /**
+   * The `projected` entities that cannot be projected, and why, for people.
+   * The rest is solved without them and without the constraints and
+   * dimensions on them, which are not in `rules`. The part does not build
+   * until they are gone or refer to something else.
+   */
+  unseen?: {
+    [k: string]: string | undefined;
+  };
   /**
    * For people: why it cannot be solved.
    */
@@ -7598,8 +7616,9 @@ export interface SolidFit {
    * The least that is left between the part and any wall around it, over its
    * whole length: the bore of `tube`, and every coupler, shoulder, ring and
    * other custom part around the part there. `wall` says which. Below zero
-   * the part does not fit: by how much too far out it reaches, or how deep it
-   * is in something that has no bore around it. A wall that tapers, as
+   * the part does not fit: by how much too far out it reaches, by how much it
+   * or the other part is too wide for a hole of the two, or how deep it is in
+   * something that has no bore around it. A wall that tapers, as
    * inside a nose cone, is not counted. Absent when it was not checked.
    */
   clearance?: number | null;
@@ -7961,7 +7980,8 @@ export interface ThrustcurveFetchOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**

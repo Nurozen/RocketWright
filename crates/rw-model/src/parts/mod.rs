@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 
 pub use lock::{HEADER, LOCK_FORMAT, LockedFace, LockedParam, LockedPart, PartLock};
 pub(crate) use mount::{Attached, mount};
-pub(crate) use placed::{Known, Look, place, place_order};
+pub(crate) use placed::{Known, Look, ground, place, place_order};
 pub use resolve::{
     FaceUse, Order, Overrides, PartUse, PartValues, Resolver, Rocket, evaluate, order, used_by,
 };
@@ -58,10 +58,32 @@ pub fn body_used(entry: &str) -> Option<(&str, &str)> {
     entry.strip_prefix(USES_BODY)?.split_once('@')
 }
 
+/// The entry of [`LockedPart::uses`] for the font file at `path`; no digest when
+/// there is no such file.
+#[must_use]
+pub fn uses_font(path: &str, digest: Option<&str>) -> String {
+    let digest = digest.map(|d| format!("#{d}")).unwrap_or_default();
+    format!("{USES_FONT}{path}{digest}")
+}
+
+/// The path and the digest in an entry that [`uses_font`] made. A path can have
+/// a `#` in it too.
+#[must_use]
+pub fn font_used(entry: &str) -> Option<(&str, Option<&str>)> {
+    let font = entry.strip_prefix(USES_FONT)?;
+    let is_digest = |d: &str| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit());
+    Some(match font.rsplit_once('#') {
+        Some((path, digest)) if is_digest(digest) => (path, Some(digest)),
+        _ => (font, None),
+    })
+}
+
 /// Significant digits of a number in a key.
 pub const KEY_DIGITS: usize = 12;
 
-/// Names what one kernel makes of one set of inputs: the row key and the pin.
+/// Names what one kernel makes of one set of inputs: the row key and the pin. The
+/// pin has in it all that the inputs do not say, our patches to the kernel and our
+/// own code around it included (`cad/identity.rs`).
 #[must_use]
 pub fn build_key(row_key: &str, pin: &str) -> String {
     digest("rw-part-build", [row_key, pin])

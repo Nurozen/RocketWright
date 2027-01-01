@@ -33,7 +33,8 @@ pub struct MutationOut {
     pub files: Vec<FileChange>,
     pub delta: CheckDelta,
     /// What the change left undone, in words: custom parts it affects that are
-    /// not rebuilt yet, so that their numbers read as pending.
+    /// not rebuilt yet, so that their numbers read as pending, and files that
+    /// another program saved in the same moment and that are left as they are.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
     /// For a dry run that asked with `solids`: how custom parts would fit their
@@ -845,8 +846,9 @@ pub struct ExportFileIn {
     pub components: Vec<String>,
     /// A custom part of the project (`part_list`) to export by itself, whether
     /// or not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when
-    /// it is flat, with no component selected. It is written where it was drawn
-    /// unless `placement` is `print`. A STEP file has the part's exact surfaces,
+    /// it is flat. It has the values of its document; with the id of one component
+    /// that places it in `components`, those the component gives it. It is
+    /// written where it was drawn unless `placement` is `print`. A STEP file has the part's exact surfaces,
     /// also where this build cannot write STEP for components.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
@@ -1080,7 +1082,7 @@ pub struct ExportOut {
     #[schemars(extend("pattern" = "^[0-9a-f]{64}$"))]
     pub sha256: String,
     /// Ids of components the format could not represent and the file leaves
-    /// out (`.ork` has no tank or feed parts).
+    /// out (`.ork` has no tank or feed parts, `.glb` no custom parts).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<String>,
     /// What the format could not hold exactly and the file carries as the
@@ -1109,7 +1111,7 @@ pub struct ExportOut {
     /// export.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diagnostics: Vec<Diagnostic>,
-    /// Why each part in `skipped` was left out of a part export.
+    /// Why each part in `skipped` was left out of a part export or a `.glb`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_reasons: Vec<ExportSkipped>,
     /// Part exports: the options used, defaults filled in.
