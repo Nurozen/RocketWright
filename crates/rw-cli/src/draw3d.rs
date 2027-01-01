@@ -41,6 +41,8 @@ const MARGIN: usize = 2;
 /// Steps of a vertex between two samples, so that triangles with a common
 /// edge share it to the last bit.
 const GRID: f64 = 256.0;
+/// Beyond so many samples from the picture the arithmetic is no longer exact.
+const FAR: f64 = 1e12;
 /// How far the plane is moved to the side that goes, mm: a face in the plane
 /// is then a face and no speckle.
 const OFF: f64 = 1e-3;
@@ -413,9 +415,7 @@ impl<'n> Band<'n> {
         mut each: impl FnMut(&mut Band, usize, (f64, f64), [f64; 3], bool),
     ) {
         let grid = |v: f64| (v * GRID).round();
-        // Beyond this the arithmetic below would no longer be exact.
-        let far = 1e12;
-        if p.iter().any(|v| !(v[0].abs() < far && v[1].abs() < far)) {
+        if p.iter().any(|v| !(v[0].abs() < FAR && v[1].abs() < FAR)) {
             return;
         }
         let mut q = p.map(|v| [grid(v[0]) as i64, grid(v[1]) as i64]);
@@ -625,6 +625,50 @@ impl<'n> Band<'n> {
         }
     }
 
+    /// Calls `each` with the points of the line from `a` to `b`, one to a sample,
+    /// that are on the band or less than `around` samples from it. They are the
+    /// same ones for every band, so a line goes through all of them without a
+    /// break; what is far outside, which at a close look is nearly all of a line,
+    /// costs nothing.
+    fn along(
+        &mut self,
+        a: [f64; 3],
+        b: [f64; 3],
+        around: i64,
+        mut each: impl FnMut(&mut Band, [f64; 3]),
+    ) {
+        let long = (b[0] - a[0]).abs().max((b[1] - a[1]).abs());
+        if long.is_nan() || long >= FAR {
+            return;
+        }
+        let steps = long.ceil().max(1.0);
+        let around = around as f64 + 1.0;
+        let top = self.top as f64;
+        let held = [(0.0, self.wide as f64), (top, top + self.rows as f64)];
+        let (mut from, mut to) = (0.0_f64, 1.0_f64);
+        for (k, (lo, hi)) in held.into_iter().enumerate() {
+            let (lo, hi, d) = (lo - around - a[k], hi + around - a[k], b[k] - a[k]);
+            if d == 0.0 {
+                if lo > 0.0 || hi < 0.0 {
+                    return;
+                }
+                continue;
+            }
+            let (t, u) = (lo / d, hi / d);
+            (from, to) = (from.max(t.min(u)), to.min(t.max(u)));
+        }
+        if from > to {
+            return;
+        }
+        // One more at each end, for what the divisions round away.
+        let first = (from * steps).floor() as i64 - 1;
+        let last = (to * steps).ceil() as i64 + 1;
+        for i in first.max(0)..=last.min(steps as i64) {
+            let t = i as f64 / steps;
+            each(self, [0, 1, 2].map(|k| a[k] + t * (b[k] - a[k])));
+        }
+    }
+
     /// Draws the edges of the shape that nothing hides.
     fn edges(&mut self, s: &Seen<'_>, cut: Option<&Cut>, scale: f64, line: &mut [f32]) {
         let clear = s.looks[0].cover < 1.0 || s.looks[0].style == SceneStyle::StandIn;
@@ -633,15 +677,7 @@ impl<'n> Band<'n> {
         let mut hit: Vec<usize> = Vec::new();
         for points in &s.lines {
             for ends in points.windows(2) {
-                let [a, b] = [ends[0], ends[1]];
-                let long = (b[0] - a[0]).abs().max((b[1] - a[1]).abs());
-                if long.is_nan() || long >= 1e6 {
-                    continue;
-                }
-                let steps = long.ceil().max(1.0) as usize;
-                for i in 0..=steps {
-                    let t = i as f64 / steps as f64;
-                    let p = [0, 1, 2].map(|k| a[k] + t * (b[k] - a[k]));
+                self.along(ends[0], ends[1], 1, |band, p| {
                     if let Some(c) = cut {
                         let gone = match &c.edge_on {
                             Some(stays) => !stays(p[0], p[1]),
@@ -655,18 +691,18 @@ impl<'n> Band<'n> {
                             }
                         };
                         if gone {
-                            continue;
+                            return;
                         }
                     }
-                    let (col, row) = (p[0].floor() as i64, p[1].floor() as i64 - self.top);
+                    let (col, row) = (p[0].floor() as i64, p[1].floor() as i64 - band.top);
                     let z = (p[2] + lift) as f32;
                     for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
                         let (c, r) = (col + dx, row + dy);
-                        if c < 0 || r < 0 || c >= self.wide as i64 || r >= self.rows as i64 {
+                        if c < 0 || r < 0 || c >= band.wide as i64 || r >= band.rows as i64 {
                             continue;
                         }
-                        let at = r as usize * self.wide + c as usize;
-                        if z <= self.depth[at] || z <= line[at] {
+                        let at = r as usize * band.wide + c as usize;
+                        if z <= band.depth[at] || z <= line[at] {
                             continue;
                         }
                         if line[at] == f32::NEG_INFINITY {
@@ -674,7 +710,7 @@ impl<'n> Band<'n> {
                         }
                         line[at] = z;
                     }
-                }
+                });
             }
         }
         for at in hit {
@@ -693,15 +729,8 @@ impl<'n> Band<'n> {
         let near = 1.0 / scale;
         for ([a, b], color, wide) in &s.marks {
             let wide = *wide;
-            let long = (b[0] - a[0]).abs().max((b[1] - a[1]).abs());
-            if long.is_nan() || long >= 1e6 {
-                continue;
-            }
-            let steps = long.ceil().max(1.0) as usize;
-            for i in 0..=steps {
-                let t = i as f64 / steps as f64;
-                let p = [0, 1, 2].map(|k| a[k] + t * (b[k] - a[k]));
-                let (col, row) = (p[0].floor() as i64, p[1].floor() as i64 - self.top);
+            self.along(*a, *b, wide, |band, p| {
+                let (col, row) = (p[0].floor() as i64, p[1].floor() as i64 - band.top);
                 for dy in -wide..=wide {
                     for dx in -wide..=wide {
                         let (c, r) = (col + dx, row + dy);
@@ -709,18 +738,18 @@ impl<'n> Band<'n> {
                         if !round
                             || c < 0
                             || r < 0
-                            || c >= self.wide as i64
-                            || r >= self.rows as i64
+                            || c >= band.wide as i64
+                            || r >= band.rows as i64
                         {
                             continue;
                         }
-                        let at = r as usize * self.wide + c as usize;
-                        if (p[2] + near) as f32 >= self.depth[at] {
-                            self.color[at] = *color;
+                        let at = r as usize * band.wide + c as usize;
+                        if (p[2] + near) as f32 >= band.depth[at] {
+                            band.color[at] = *color;
                         }
                     }
                 }
-            }
+            });
         }
     }
 
@@ -1085,6 +1114,68 @@ mod tests {
         );
         assert!(draw(&a, &BTreeMap::new()).unwrap_err().contains("box"));
     }
+    /// However close the look, a band goes only through what of a line is on it,
+    /// and through the same points as the band above it.
+    #[test]
+    fn a_line_costs_what_is_seen_of_it() {
+        let (a, b) = ([-3e5, -1.7e5, 0.0], [5e5, 2.3e5, 8.0]);
+        let whole: Vec<[f64; 3]> = (0..=800_000)
+            .map(|i| f64::from(i) / 800_000.0)
+            .map(|t| [0, 1, 2].map(|k| a[k] + t * (b[k] - a[k])))
+            .collect();
+        for rows in [0..64_u32, 64..128, 640..700] {
+            let mut band = Band::new((3600, 2400), &rows, None, false);
+            let (top, high) = (band.top as f64, band.rows as f64);
+            let mut got = Vec::new();
+            band.along(a, b, 1, |_, p| got.push(p));
+            let near = |p: &&[f64; 3]| {
+                (-1.0..3601.0).contains(&p[0]) && (top - 1.0..top + high + 1.0).contains(&p[1])
+            };
+            let wanted: Vec<&[f64; 3]> = whole.iter().filter(near).collect();
+            assert!(wanted.iter().all(|p| got.contains(p)), "{rows:?}");
+            assert!(
+                got.len() <= wanted.len() + 8,
+                "{} {}",
+                got.len(),
+                wanted.len()
+            );
+        }
+        // One that passes by is not gone through at all.
+        let mut band = Band::new((3600, 2400), &(0..64), None, false);
+        band.along([-9e9, -50.0, 0.0], [9e9, -50.0, 0.0], 1, |_, p| {
+            panic!("{p:?}");
+        });
+    }
+
+    #[test]
+    fn an_edge_is_drawn_at_the_closest_look() {
+        let mut meshes = hollow();
+        for m in meshes.values_mut() {
+            m.edges = cube_edges();
+        }
+        for height in [0.1, 0.001] {
+            let mut r = scene(vec![item("box", SceneStyle::Solid)], None);
+            r.camera.height = height;
+            r.camera.center = [4.0, 0.0, 0.0];
+            let p = draw(&r, &meshes).unwrap();
+            let [paper, edge, face] = [5.0, -0.05, -5.0].map(|x| at(&p, x, 0.0));
+            assert!(edge[0] < face[0] && edge[0] < paper[0], "{edge:?} {face:?}");
+        }
+    }
+
+    /// The edges of the outer box of [`hollow`], each from corner to corner.
+    fn cube_edges() -> Vec<rw_part::mesh::Edge> {
+        let corner = |n: usize| [0, 1, 2].map(|k| if n >> k & 1 == 0 { -4.0_f32 } else { 4.0 });
+        let pairs = (0..8).flat_map(|a| [1, 2, 4].map(|k| (a, a | k)));
+        let pairs = pairs.filter(|(a, b)| a != b);
+        pairs
+            .map(|(a, b)| rw_part::mesh::Edge {
+                name: format!("{a}-{b}"),
+                points: vec![corner(a), corner(b)],
+            })
+            .collect()
+    }
+
     /// Looked at squarely, a cut wall is a line: where it is marked, the line
     /// has its colour, and what is not cut has only its own.
     #[test]
