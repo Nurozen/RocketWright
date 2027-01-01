@@ -60,7 +60,9 @@ export function createDraftSlice(ctx: SliceCtx): DraftSlice {
   const landed = (sent: readonly PatchOp[], out: MutationOut): void => {
     const now = ctx.get().draft;
     noteLanded(ctx, out);
-    if (now.ops === sent) ctx.patch("draft", { ...EMPTY_DRAFT, ops: [] });
+    // The answer comes before the push: what was written stays in view until the mirror has it (`afterMirrorChange`), or the model would go back for a moment.
+    const shown = ctx.landed === null ? {} : { preview: now.preview, previewCheck: now.previewCheck, previewDeferred: now.previewDeferred };
+    if (now.ops === sent) ctx.patch("draft", { ...EMPTY_DRAFT, ops: [], ...shown });
     else if (now.ops.length > 0) ctx.patch("draft", { ops: now.ops.filter((op) => !sent.includes(op)), baseHash: out.model_hash });
   };
 
