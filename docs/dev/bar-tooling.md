@@ -163,7 +163,7 @@ the payload section, which the scorer exports as one STEP. The rest, one line ea
 
 - `interference` and `bore_fit` want an answer for every pair that can touch and for every copy in its tube. The pairs are
   worked out from the boxes in the evaluated model, so a pair the design check leaves out is missed as well as one it
-  could not check.
+  could not check. The room `bore_fit` prints is the least over the length of the part, with the wall it is to.
 - `mass` and `centre` compare with the gold volumes at the brief's densities; a strip is its length at 0.03 kg/m. The
   station of the sled is the project's, for the brief leaves it open.
 - `emission` finds each face that gives off light in the exported solid (`judge.sh --faces`) and asks whether it is the
