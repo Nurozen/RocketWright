@@ -3,6 +3,8 @@ import type { EvaluatedModel, PatchOp, schema } from "@rw/contracts";
 import { beforeAll, describe, expect, it } from "vitest";
 import { componentDoc } from "../components/source.ts";
 import { componentIdFor, documentWords, firstPlacement, followers, mateChoices, mateWords, newPartOps, ownFrames, placementOps, readPlacement, sourceOf, type Component, type Placement } from "./placement.ts";
+import { copyMatrices } from "../../viewport/placed-parts.ts";
+import type { EvalComponent, PartBox } from "../../viewport/part-shapes.ts";
 import { litCore, litFiles, written, type Files } from "./placementFixture.ts";
 
 let core: Awaited<ReturnType<typeof litCore>>;
@@ -19,11 +21,11 @@ beforeAll(async () => {
 function place(files: Files, id: string, change: Partial<Placement>) {
   const before = read(files);
   const c = find(before, id);
-  const want: Placement = { ...readPlacement(files, c)!, ...change };
+  const want: Placement = { ...readPlacement(files, c, before.components)!, ...change };
   const ops = placementOps(files, before.components, c, want);
   const after = written(files, ops);
   const model = read(after);
-  expect(readPlacement(after, find(model, id))).toEqual(want);
+  expect(readPlacement(after, find(model, id), model.components)).toEqual(want);
   expect(placementOps(after, model.components, find(model, id), want)).toEqual([]);
   return { ops, files: after, model, doc: componentDoc(after, id)! };
 }
@@ -31,9 +33,9 @@ function place(files: Files, id: string, change: Partial<Placement>) {
 describe("a placement that is read", () => {
   it("is the attachment where there is no mount, and the mount where there is one", () => {
     const m = read(lit);
-    expect(readPlacement(lit, find(m, "carrier"))).toEqual({ frame: "mid", on: { component: "payload_tube", frame: "mid" }, x: "", y: "", z: "", spin: "", turn: "", flip: false });
-    expect(readPlacement(lit, find(m, "light_strip"))).toMatchObject({ frame: "mid", on: { component: "carrier", frame: "f45" } });
-    expect(readPlacement(lit, find(m, "nose"))).toBeNull();
+    expect(readPlacement(lit, find(m, "carrier"), m.components)).toEqual({ frame: "mid", on: { component: "payload_tube", frame: "mid" }, x: "", y: "", z: "", spin: "", turn: "", flip: false });
+    expect(readPlacement(lit, find(m, "light_strip"), m.components)).toMatchObject({ frame: "mid", on: { component: "carrier", frame: "f45" } });
+    expect(readPlacement(lit, find(m, "nose"), m.components)).toBeNull();
   });
 
   it("keeps an expression as it was written, and adds up what a mount without a target starts from", () => {
@@ -41,7 +43,7 @@ describe("a placement that is read", () => {
       { op: "add", path: "/c/carrier/attach", value: { to: "payload_tube.mid", at: "mid", offset: "= payload_tube.length / 10", spin: "15 deg" } as never },
       { op: "add", path: "/c/carrier/mount", value: { offset: { x: "2 mm", z: "1 mm" } } as never },
     ]);
-    expect(readPlacement(files, find(read(files), "carrier"))).toMatchObject({ frame: "mid", on: { component: "payload_tube", frame: "mid" }, x: "= payload_tube.length / 10 + (2 mm)", z: "1 mm", spin: "15 deg" });
+    expect(readPlacement(files, find(read(files), "carrier"), read(files).components)).toMatchObject({ frame: "mid", on: { component: "payload_tube", frame: "mid" }, x: "= payload_tube.length / 10 + (2 mm)", z: "1 mm", spin: "15 deg" });
   });
 });
 
@@ -79,7 +81,7 @@ describe("a placement that is written", () => {
   it("is nothing where nothing changed, whatever a zero is written as", () => {
     const m = read(lit);
     const c = find(m, "carrier");
-    expect(placementOps(lit, m.components, c, { ...readPlacement(lit, c)!, x: "0 mm", spin: "0 deg" })).toEqual([]);
+    expect(placementOps(lit, m.components, c, { ...readPlacement(lit, c, m.components)!, x: "0 mm", spin: "0 deg" })).toEqual([]);
   });
 
   it("keeps what it is attached to while it stays on the face it is on, and takes another with another", () => {
@@ -87,7 +89,7 @@ describe("a placement that is written", () => {
     const files = written(lit, [{ op: "add", path: "/c/light_strip/mount", value: { frame: "mid", on: target } as never }]);
     const m = read(files);
     const c = find(m, "light_strip");
-    const now = readPlacement(files, c)!;
+    const now = readPlacement(files, c, m.components)!;
     expect(now.on).toEqual({ component: "carrier", frame: "f1:face.x", face: "a rail" });
     const ops = placementOps(files, m.components, c, { ...now, x: "3 mm" });
     expect(ops.at(-1)).toEqual({ op: "add", path: "/c/light_strip/mount", value: { frame: "mid", on: target, offset: { x: "3 mm" } } });
@@ -104,6 +106,60 @@ describe("a placement that is written", () => {
     for (const c of ["fins", "button_fore"]) expect(place(lit, "sled", { on: on(c, c === "fins" ? "flat_a.2" : "aft") }).doc["attach"]).toEqual({ to: "airframe.outer" });
     const again = place(inside.files, "carrier", { on: { component: "payload_tube", frame: "mid" }, x: "" });
     expect(again.doc["mount"]).toBeUndefined();
+  });
+});
+
+describe("a part that is only attached", () => {
+  /** Where the part lies, in the rocket's axes: the matrix the view draws it by. */
+  const lies = (m: EvaluatedModel, id: string) => {
+    const c = find(m, id) as EvalComponent;
+    const shape = placed(m, id);
+    return copyMatrices(c, shape, shape.solid as PartBox)[0]!.toArray();
+  };
+  const attached = (attach: Record<string, unknown>) => written(lit, [{ op: "add", path: "/c/sled/attach", value: attach as never }, { op: "remove", path: "/c/sled/mount" }]);
+  const WAYS = [
+    { to: "airframe.outer", at: "mid" },
+    { to: "airframe.outer", at: "fore", offset: "= c.airframe.length / 4", spin: "30 deg" },
+    { to: "airframe.inner", at: "fore", offset: "40 mm" },
+    { to: "airframe.mid", at: "mid", radial: "7 mm", spin: "-45 deg" },
+    { to: "airframe.mid", at: "mid", radial: "outer" },
+    { to: "nose.base", at: "aft" },
+    { to: "nose.tip", at: "fore", offset: "90 mm" },
+    { to: "nose.shoulder_aft", at: "aft" },
+  ];
+
+  it.each(WAYS)("stays where it is when a turn of nearly nothing makes a mount of %o", (attach) => {
+    const files = attached(attach);
+    const before = read(files);
+    const { model, doc } = place(files, "sled", { turn: "0.000001 deg" });
+    expect(model.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    expect(placed(model, "sled").mount!.status).toBe("current");
+    const was = lies(before, "sled");
+    lies(model, "sled").forEach((v, i) => expect(v, `element ${i}`).toBeCloseTo(was[i]!, 6));
+    // It is still inside or outside of what it was.
+    expect((doc["attach"] as Record<string, unknown>)["to"]).toBe(attach.to);
+  });
+
+  it.each(WAYS)("keeps the words it was attached in when it is only moved along or turned about the rocket: %o", (attach) => {
+    const files = attached(attach);
+    expect(place(files, "sled", { spin: "10 deg" }).doc["attach"]).toEqual({ ...attach, spin: "10 deg" });
+    const { doc, model } = place(files, "sled", { x: "12 mm" });
+    expect(doc["mount"]).toBeUndefined();
+    const [was, now] = [lies(read(files), "sled"), lies(model, "sled")];
+    for (const i of [13, 14]) expect(now[i]).toBeCloseTo(was[i]!, 9);
+  });
+
+  it("can be taken off the outside, and back onto it, from what the panel shows", () => {
+    const files = attached({ to: "airframe.outer", at: "mid" });
+    const m = read(files);
+    expect(readPlacement(files, find(m, "sled"), m.components)).toMatchObject({ on: { component: "airframe", frame: "fore" }, y: "= c.airframe.od / 2" });
+    const inside = place(files, "sled", { y: "" });
+    expect(inside.doc["attach"]).toEqual({ to: "airframe.fore", at: "mid" });
+    const wall = place(files, "sled", { on: { component: "airframe", frame: "outer" }, y: "" });
+    expect(wall.doc).toMatchObject({ attach: { to: "airframe.outer" }, mount: { on: "airframe.outer" } });
+    // A mount that is moved again stays outside as well.
+    const higher = place(files, "sled", { y: "40 mm" });
+    expect(place(higher.files, "sled", { y: "41 mm" }).doc["attach"]).toEqual({ to: "airframe.outer" });
   });
 });
 

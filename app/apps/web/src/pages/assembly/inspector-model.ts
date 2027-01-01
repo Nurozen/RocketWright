@@ -11,7 +11,7 @@ import { LENGTH_UNITS } from "../../state/displayUnits.ts";
 import type { DeepReadonly, Units } from "../../state/index.ts";
 import { parseLiteral } from "../../ui/fields/units.ts";
 import type { SourceFilesLike } from "../components/source.ts";
-import { isZero, mateWords, ownFrames, readPlacement } from "./placement.ts";
+import { isZero, mateWords, ownFrames, writtenPlacement } from "./placement.ts";
 import { partResults, type Verdict } from "./placementCheck.ts";
 
 type Clearance = schema.Clearance;
@@ -147,7 +147,7 @@ function attachmentRows(c: Comp, model: DeepReadonly<EvaluatedModel>, byId: Map<
 
 /** A custom part's placement: what it is on, and how far off, in the words the Placement panel uses. */
 function partAttachmentRows(c: Comp, model: DeepReadonly<EvaluatedModel>, files: SourceFilesLike, units: Units): InspectorRow[] {
-  const p = readPlacement(files, c);
+  const p = writtenPlacement(files, c);
   if (p === null) return [];
   const on = mateWords(files, model.components, p.on);
   const length = (v: string) => {

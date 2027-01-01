@@ -66,8 +66,8 @@ function sum(a: string, b: string): string {
   return `= ${bare(a)} + (${bare(b)})`;
 }
 
-/** The placement the sources give `c`; null when `c` is no custom part. */
-export function readPlacement(files: SourceFilesLike, c: Component): Placement | null {
+/** What the sources say about `c`, in their own words: an attachment can name an anchor that is no frame. Null when `c` is no custom part. */
+export function writtenPlacement(files: SourceFilesLike, c: Component): Placement | null {
   if (c.shape.type !== "part") return null;
   const doc = componentDoc(files, c.id) ?? {};
   const attach = record(doc["attach"]);
@@ -92,6 +92,44 @@ export function readPlacement(files: SourceFilesLike, c: Component): Placement |
     turn: text(mount["turn"]),
     flip: mount["flip"] === true,
   };
+}
+
+/** A length of the model as the sources write one, to the nanometre. */
+const mm = (m: number): string => `${Number((m * 1000).toFixed(6))} mm`;
+
+/** How far off the axis an attachment alone puts `c`, and where it can be, in words that follow the tube. */
+function offAxis(files: SourceFilesLike, c: Component, target: Component, anchor: string): string {
+  if (Math.abs(c.radial) < 1e-9) return "";
+  const radial = record(componentDoc(files, c.id)?.["attach"])["radial"];
+  if (typeof radial === "string" && radial !== "outer" && radial !== "inner") return radial;
+  const wall = target.anchors.find((a) => a.name === anchor)?.r;
+  return anchor === "outer" && wall === c.radial && componentDoc(files, target.id)?.["od"] !== undefined ? `= c.${target.id}.od / 2` : mm(c.radial);
+}
+
+/** How far an anchor lies behind the frame that stands for it, and which one that is. */
+function frameFor(target: Component, anchor: string): { frame: string; behind: number } {
+  const x = target.anchors.find((a) => a.name === anchor)?.x;
+  if (ENDS.has(anchor) || x === undefined) return { frame: anchor, behind: 0 };
+  const [fore, aft] = [x - target.x_fore, x - target.x_aft];
+  const end = Math.abs(aft) < Math.abs(fore) ? { frame: "aft", behind: aft } : { frame: "fore", behind: fore };
+  return Math.abs(end.behind) < 1e-9 ? { ...end, behind: 0 } : end;
+}
+
+/**
+ * The placement the sources give `c`, by frames a mount has too; null when `c`
+ * is no custom part. An attachment names anchors, and some of those are no
+ * frames (a nose cone's base, a tube's bore as `inner`), or turn a part
+ * differently: one attached to the outside of a tube keeps its own axes, one
+ * mounted there has its z axis outward. Those are told as an end and the
+ * distance from the axis, which is the same pose, so that the next edit starts
+ * from where the part is.
+ */
+export function readPlacement(files: SourceFilesLike, c: Component, components: readonly Component[]): Placement | null {
+  const p = writtenPlacement(files, c);
+  const target = components.find((o) => o.id === p?.on.component);
+  if (p === null || target === undefined || componentDoc(files, c.id)?.["mount"] !== undefined) return p;
+  const { frame, behind } = frameFor(target, p.on.frame);
+  return { ...p, on: { ...p.on, frame }, x: behind === 0 ? p.x : sum(p.x, mm(behind)), y: offAxis(files, c, target, p.on.frame) };
 }
 
 // ---- what there is to choose --------------------------------------------------------
@@ -198,24 +236,33 @@ function anchorOf(c: Component, frame: string): string | null {
 }
 
 /**
- * The two tables that say `p`. `had` is the component's own `attach`, whose
- * other keys stay; `stays` is true while the part has no mount and is still on
- * what that names, which then keeps the words it was written in.
+ * The two tables that say `p`. `was` is the component's own `attach`, whose
+ * other keys stay, and `now` what the sources say so far (null for a part that
+ * is not in the rocket): on what it is on already, the part keeps the words it
+ * was attached in. `mounted` is whether it has a mount.
  */
-function tables(components: readonly Component[], p: Placement, was: Readonly<Record<string, unknown>>, stays: boolean): { attach: Record<string, unknown>; mount: Record<string, unknown> | null } {
+function tables(components: readonly Component[], p: Placement, was: Readonly<Record<string, unknown>>, now: Placement | null, mounted: boolean): { attach: Record<string, unknown>; mount: Record<string, unknown> | null } {
   const target = components.find((c) => c.id === p.on.component);
-  const { to: had, at: _at, offset: _offset, spin: _spin, radial, ...rest } = was;
-  if (p.on.face === undefined && ENDS.has(p.frame) && isZero(p.y) && isZero(p.z) && isZero(p.turn) && !p.flip) {
-    const to = stays && typeof had === "string" ? had : target !== undefined && attachmentFor("part", target) !== null ? anchorOf(target, p.on.frame) : null;
+  const { to: had, at: _at, offset: along, spin: _spin, radial, ...rest } = was;
+  const stays = now !== null && same(now.on, p.on);
+  // Attached as it is, and as far from the axis: only what `attach` has words for is different.
+  const attached = stays && !mounted && typeof had === "string" && (now.y === p.y || (isZero(now.y) && isZero(p.y)));
+  if (p.on.face === undefined && ENDS.has(p.frame) && (attached || isZero(p.y)) && isZero(p.z) && isZero(p.turn) && !p.flip) {
+    const [, anchor = ""] = typeof had === "string" ? had.split(".") : [];
+    const behind = target === undefined ? 0 : frameFor(target, anchor).behind;
+    // An anchor that is not where its frame is can only be kept with the offset it was written with.
+    const keeps = attached && (behind === 0 || now.x === p.x);
+    const to = keeps ? had : target !== undefined && attachmentFor("part", target) !== null ? anchorOf(target, p.on.frame) : null;
     if (to !== null) {
-      const attach: Record<string, unknown> = { ...rest, to, at: p.frame, ...(stays && radial !== undefined ? { radial } : {}) };
-      put(attach, "offset", p.x);
+      const attach: Record<string, unknown> = { ...rest, to, at: p.frame, ...(attached && radial !== undefined ? { radial } : {}) };
+      put(attach, "offset", keeps && behind !== 0 ? text(along) : p.x);
       put(attach, "spin", p.spin);
       return { attach, mount: null };
     }
   }
-  // On the face it is on already, what it is attached to was somebody's choice.
-  const host = p.on.face !== undefined && stays && typeof had === "string" ? had : hostAnchor(components, p.on);
+  // On what it is on already, what it is attached to was somebody's choice: a part on the outside of a tube stays outside.
+  const chosen = stays && typeof had === "string" && (p.on.face !== undefined || had.split(".")[0] === p.on.component);
+  const host = chosen ? had : hostAnchor(components, p.on);
   if (host === null) throw new Error("Nothing there can hold a part.");
   const outside = (ref: string) => ref.endsWith(".outer");
   // Attached to the same thing already: the anchor it names stays as it was written.
@@ -238,10 +285,10 @@ const equal = (a: Placement, b: Placement): boolean =>
 
 /** The edits that place `c` as `p`; none when it is there already. */
 export function placementOps(files: SourceFilesLike, components: readonly Component[], c: Component, p: Placement): PatchOp[] {
-  const now = readPlacement(files, c);
+  const now = readPlacement(files, c, components);
   if (now !== null && equal(now, p)) return [];
   const doc = componentDoc(files, c.id) ?? {};
-  const { attach, mount } = tables(components, p, record(doc["attach"]), (doc["mount"] === undefined || p.on.face !== undefined) && now !== null && same(now.on, p.on));
+  const { attach, mount } = tables(components, p, record(doc["attach"]), now, doc["mount"] !== undefined);
   return [
     { op: "add", path: `/c/${c.id}/attach`, value: attach as never },
     ...(mount !== null ? [{ op: "add" as const, path: `/c/${c.id}/mount`, value: mount as never }] : doc["mount"] !== undefined ? [{ op: "remove" as const, path: `/c/${c.id}/mount` }] : []),
@@ -262,7 +309,7 @@ export function componentIdFor(components: readonly Component[], document: strin
 
 /** The edit that puts `document` into the rocket as `id`. */
 export function newPartOps(components: readonly Component[], id: string, document: string, material: string | null, p: Placement): PatchOp[] {
-  const { attach, mount } = tables(components, p, {}, false);
+  const { attach, mount } = tables(components, p, {}, null, false);
   return [{ op: "add", path: `/c/${id}`, value: { type: "part", document, attach, ...(material !== null ? { material } : {}), ...(mount !== null ? { mount } : {}) } as never }];
 }
 

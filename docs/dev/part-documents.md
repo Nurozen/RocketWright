@@ -730,6 +730,11 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
   `attach` alone where that says the same, and a `mount` beside it otherwise.
   What a mounted part is attached to decides what it is inside of, so it
   follows from what it is mounted on (`hostAnchor`).
+  An attachment names anchors, and not all of those are frames (`nose.base`,
+  `<tube>.inner`), and a part attached to a tube's outside keeps its own axes
+  where one mounted there is turned a quarter about them. So the panel shows an
+  attachment as an end and the distance from the axis, which a mount can say
+  with the same pose.
 - **What can be picked** (`viewport/mates.ts`): the computed frames of every
   component (ends, middle, axis, bore, outside) and the mate frames of placed
   parts. Each frame has to lie where the model puts a part mounted on it; the

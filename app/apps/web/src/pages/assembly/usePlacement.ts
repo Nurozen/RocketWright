@@ -72,7 +72,7 @@ export function usePlacement(store: AppStore, source: ComponentFaces | null = nu
     if (placing === null) return null;
     if ("id" in placing) {
       const c = components.find((o) => o.id === placing.id);
-      const value = c === undefined ? null : readPlacement(files, c);
+      const value = c === undefined ? null : readPlacement(files, c, components);
       return c === undefined || value === null || c.shape.type !== "part" ? null : { id: c.id, document: c.shape.document, name: c.name, isNew: false, value, component: c };
     }
     const value = firstPlacement(components, []);
