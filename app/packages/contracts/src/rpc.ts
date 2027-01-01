@@ -319,7 +319,9 @@ export interface RpcMethods {
   /**
    * The sidecar's `component_faces`: the faces of one of the rocket's own
    * components, by the names a mount may use, with their frames and a mesh to
-   * pick on (`PART_MESH_PATH`), in the rocket's axes. A custom part has
+   * pick on (`PART_MESH_PATH`), in the rocket's axes. `measured` is for the
+   * in-page core: `applyAndEval` takes it as `faces`, and a mount on any of
+   * these faces is then placed before it is written. A custom part has
    * `part.get` and `part.names`. No tool of an agent's.
    */
   "component.faces": { params: P & ComponentFacesIn; result: ComponentFacesOut };

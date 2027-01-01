@@ -1081,6 +1081,13 @@ export interface ComponentFacesOut {
    * why.
    */
   mesh?: PartMesh | null;
+  /**
+   * Each face with a `frame` as the project keeps it once a part is mounted
+   * on it. Given to the in-page evaluation with the sources, they have a part
+   * that is only being placed there go where it will be. They hold for the
+   * component as it is: a draft that changes its shape has the part wait.
+   */
+  measured?: LockedFace[];
   note?: string | null;
 }
 
@@ -3617,6 +3624,32 @@ export interface LiquidEngineDesign {
    * Modelling assumptions shown with the results (page 06 Assumptions).
    */
   assumptions: string[];
+}
+
+/**
+ * Where a face of a component that is no custom part is: what a mount onto it
+ * needs, and an evaluator, which has no solid, cannot work out.
+ */
+export interface LockedFace {
+  component: string;
+  /**
+   * The face's lasting name.
+   */
+  face: string;
+  /**
+   * The solid it was measured on ([`super::FaceUse::key`]). On another one
+   * the row says nothing.
+   */
+  key: string;
+  /**
+   * The kernel source that measured it.
+   */
+  pin: string;
+  /**
+   * In the component's own axes, from its fore end: x aft, z out of the
+   * solid.
+   */
+  frame: PartFrame;
 }
 
 export interface ManifestMotor {

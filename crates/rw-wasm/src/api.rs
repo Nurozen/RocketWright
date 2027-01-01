@@ -209,10 +209,20 @@ pub fn eval_model(sources_json: &str) -> Result<EvaluatedModel, ApiError> {
 /// each source text (blake3, as the sidecar does); a file the ops changed is
 /// hashed from its patched document's JSON, because the WASM core has no
 /// format-preserving writer (preview only; the sidecar's dry run is authoritative).
-pub fn apply_and_eval(sources_json: &str, patch_json: &str) -> Result<DraftEval, ApiError> {
+/// `faces_json` has the faces `component.faces` measured (`measured` of its
+/// reply), or is empty: with them a part goes onto a face nothing was mounted
+/// on before.
+pub fn apply_and_eval(
+    sources_json: &str,
+    patch_json: &str,
+    faces_json: &str,
+) -> Result<DraftEval, ApiError> {
     let texts = texts(sources_json)?;
     let ops: Vec<PatchOp> = parse_json("the patch (PatchOp[])", patch_json)?;
-    let (base, lock) = parse_all(&texts)?;
+    let (base, mut lock) = parse_all(&texts)?;
+    if !faces_json.is_empty() {
+        lock.lend_faces(parse_json("the faces (LockedFace[])", faces_json)?);
+    }
     let set = if ops.is_empty() {
         base.clone()
     } else {
@@ -470,7 +480,7 @@ mod tests {
 
     #[test]
     fn apply_and_eval_with_no_ops_equals_eval() {
-        let d = apply_and_eval(&mini(), "[]").unwrap();
+        let d = apply_and_eval(&mini(), "[]", "").unwrap();
         assert_eq!(d.evaluated, eval_model(&mini()).unwrap());
         assert_eq!(d.check.model_hash, d.evaluated.model_hash);
         assert_eq!(d.check.inputs.len(), 2);
@@ -484,7 +494,7 @@ mod tests {
         files.insert(PART_LOCK.into(), "format = 1\n".into());
         let with = serde_json::to_string(&files).unwrap();
         assert_eq!(eval_model(&with).unwrap(), eval_model(&mini()).unwrap());
-        let d = apply_and_eval(&with, "[]").unwrap();
+        let d = apply_and_eval(&with, "[]", "").unwrap();
         let named: Vec<&String> = d.check.inputs.keys().collect();
         assert_eq!(named, [PART_LOCK, "rocket.rw.toml", "rocketwright.toml"]);
         assert_eq!(d.check.inputs[PART_LOCK], blake3_hex("format = 1\n"));
@@ -493,7 +503,7 @@ mod tests {
     #[test]
     fn apply_and_eval_applies_ops() {
         let ops = r#"[{"op":"replace","path":"/c/body/length","value":"400 mm"}]"#;
-        let d = apply_and_eval(&mini(), ops).unwrap();
+        let d = apply_and_eval(&mini(), ops, "").unwrap();
         let body = d
             .evaluated
             .components
@@ -504,6 +514,7 @@ mod tests {
         let bad = apply_and_eval(
             &mini(),
             r#"[{"op":"replace","path":"/c/nope/length","value":1}]"#,
+            "",
         );
         assert_eq!(bad.unwrap_err().code, ApiErrorCode::InvalidInput);
     }

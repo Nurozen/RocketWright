@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use rw_units::DimKind;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::types::{Appearance, PartFrame, PartRow};
@@ -32,7 +33,7 @@ pub struct PartLock {
 
 /// Where a face of a component that is no custom part is: what a mount onto it
 /// needs, and an evaluator, which has no solid, cannot work out.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct LockedFace {
     pub component: String,
     /// The face's lasting name.
@@ -116,6 +117,16 @@ impl PartLock {
     #[must_use]
     pub fn face(&self, component: &str, face: &str, key: &str) -> Option<&LockedFace> {
         (self.faces.iter()).find(|f| f.component == component && f.face == face && f.key == key)
+    }
+
+    /// Adds what was measured of faces no part is mounted on yet, for a preview
+    /// of one that is. A row that is here stays.
+    pub fn lend_faces(&mut self, rows: Vec<LockedFace>) {
+        for r in rows {
+            if self.face(&r.component, &r.face, &r.key).is_none() {
+                self.faces.push(r);
+            }
+        }
     }
 
     /// Adds `row`, in the place of every other row of its face.

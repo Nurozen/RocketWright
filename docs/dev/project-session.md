@@ -306,7 +306,11 @@ that is being made (`making`), so that none is built twice.
   shape, split where it has edges and where a flat runs into a round. A piece
   gets the name of the one face that has its point there and the same area;
   otherwise it has none, and the face says `drawn: false`. The two sides of an
-  airfoil are such faces.
+  airfoil are such faces. `measured` has each face a mount can use as the row the
+  lock gets once a part is mounted there. The in-page core takes the rows beside
+  the sources (`faces` of `applyAndEval`), and so puts a part that is being
+  placed on such a face where the written one goes, to the bit. A row names the
+  solid it was measured on: a draft that changes the component has the part wait.
 - **`component_outlines`** (`outlines.rs`) says what of such a component a sketch
   can project, as curves in the sketch's axes, for the app's Project tool: an
   agent uses the names it knows. All of the component's edges and flat faces go

@@ -190,6 +190,12 @@ impl Rocket {
         scope
     }
 
+    /// Names the solid of `component` as it is now ([`FaceUse::key`]).
+    #[must_use]
+    pub fn solid_key(&self, component: &str) -> Option<String> {
+        solid_digest(&|id| look_in(&self.components, id), component)
+    }
+
     /// The faces parts are mounted on, each once.
     #[must_use]
     pub fn faces(&self) -> Vec<FaceUse> {
@@ -199,7 +205,7 @@ impl Rocket {
                 Some(FaceUse {
                     component: m.on.clone(),
                     face: m.at.clone(),
-                    key: solid_digest(&|id| look_in(&self.components, id), &m.on)?,
+                    key: self.solid_key(&m.on)?,
                 })
             })
             .collect();

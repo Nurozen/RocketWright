@@ -16,14 +16,14 @@ use rw_api::{
     ApiError, ApiErrorCode, CallCtx, ComponentFace, ComponentFacesIn, ComponentFacesOut,
     PartFrameOut, PartMesh,
 };
-use rw_model::parts::Rocket;
+use rw_model::parts::{LockedFace, Rocket};
 use rw_model::{EvalShape, EvaluatedModel};
 use rw_part::document::RefKind;
 use rw_part::mesh::{Face, MeshFile};
 use rw_part::worker::{BodyMesh, BuildShape, Call, Motion, Output, ShapeBuilt};
 
 use super::rocket::{CHORD, creased_stretches, first_of, options};
-use super::settle::{asked, component_shape};
+use super::settle::{asked, component_shape, in_si};
 use super::shapes::{self, Taken};
 use super::solids::apply;
 use super::{
@@ -46,6 +46,9 @@ pub struct FacesLook {
     built: Arc<Output>,
     /// From the axes the worker was asked in to the rocket's.
     axes: Motion,
+    /// Names the component's solid, for a row of its faces.
+    solid: Option<String>,
+    pin: String,
     cache: Arc<PartCache>,
 }
 
@@ -75,7 +78,10 @@ impl Session {
 
     fn faces_look(&mut self, i: &ComponentFacesIn) -> Result<FacesLook, ApiError> {
         let (built, axes) = self.component_built(&i.component)?;
+        let rocket = Rocket::new(self.library.eval_sources(self.store.sources()), &self.model);
         Ok(FacesLook {
+            solid: rocket.solid_key(&i.component),
+            pin: self.cad.kernel_pin().to_owned(),
             component: i.component.clone(),
             model: self.model.clone(),
             built,
@@ -135,6 +141,7 @@ impl FacesLook {
             ));
         };
         let mut faces = faces(built, &self.axes);
+        let measured = self.measured(built, &faces);
         let made = catch_unwind(AssertUnwindSafe(|| self.mesh(&mut faces)));
         let made = made.unwrap_or_else(|_| Err("the geometry kernel stopped unexpectedly".into()));
         let (mesh, note) = match made {
@@ -150,8 +157,27 @@ impl FacesLook {
             component: self.component,
             faces,
             mesh,
+            measured,
             note,
         })
+    }
+
+    /// The rows the lock would have of these faces.
+    fn measured(&self, built: &ShapeBuilt, faces: &[ComponentFace]) -> Vec<LockedFace> {
+        let Some(key) = &self.solid else {
+            return Vec::new();
+        };
+        let told = |name: &str| (faces.iter()).any(|f| f.name == name && f.frame.is_some());
+        (built.frames.iter())
+            .filter(|f| told(&f.face))
+            .map(|f| LockedFace {
+                component: self.component.clone(),
+                face: f.face.clone(),
+                key: key.clone(),
+                pin: self.pin.clone(),
+                frame: in_si(&f.frame),
+            })
+            .collect()
     }
 
     /// The mesh of every copy, its stretches named after `faces`, in the store

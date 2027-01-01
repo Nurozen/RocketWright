@@ -44,9 +44,11 @@ pub fn eval_model(sources_json: &str) -> String {
 
 /// Applies `patch_json` (`PatchOp[]`) to the sources, then evaluates and runs
 /// the static check. Returns `{"ok": {"evaluated": EvaluatedModel, "check": CheckReport}}`.
+/// `faces_json`: measured faces a part may be placed on (`LockedFace[]`), or
+/// empty.
 #[wasm_bindgen]
-pub fn apply_and_eval(sources_json: &str, patch_json: &str) -> String {
-    api::envelope(api::apply_and_eval(sources_json, patch_json))
+pub fn apply_and_eval(sources_json: &str, patch_json: &str, faces_json: &str) -> String {
+    api::envelope(api::apply_and_eval(sources_json, patch_json, faces_json))
 }
 
 /// Static check tier on an evaluated model. Returns `{"ok": CheckReport}`.

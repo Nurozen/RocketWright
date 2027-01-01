@@ -10097,6 +10097,13 @@
           ],
           "description": "The component's mesh, for a program that lets a person pick on it: a file\nlike those of a custom part's bodies, whose faces have the names here.\n`body` is the component. Absent when it could not be made; `note` says\nwhy."
         },
+        "measured": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LockedFace"
+          },
+          "description": "Each face with a `frame` as the project keeps it once a part is mounted\non it. Given to the in-page evaluation with the sources, they have a part\nthat is only being placed there go where it will be. They hold for the\ncomponent as it is: a draft that changes its shape has the part wait."
+        },
         "note": {
           "type": [
             "string",
@@ -10173,6 +10180,38 @@
         "exact",
         "drawn"
       ]
+    },
+    "LockedFace": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "face": {
+          "type": "string",
+          "description": "The face's lasting name."
+        },
+        "key": {
+          "type": "string",
+          "description": "The solid it was measured on ([`super::FaceUse::key`]). On another one\nthe row says nothing."
+        },
+        "pin": {
+          "type": "string",
+          "description": "The kernel source that measured it."
+        },
+        "frame": {
+          "$ref": "#/$defs/PartFrame",
+          "description": "In the component's own axes, from its fore end: x aft, z out of the\nsolid."
+        }
+      },
+      "required": [
+        "component",
+        "face",
+        "key",
+        "pin",
+        "frame"
+      ],
+      "description": "Where a face of a component that is no custom part is: what a mount onto it\nneeds, and an evaluator, which has no solid, cannot work out."
     },
     "ComponentOutlinesOut": {
       "type": "object",

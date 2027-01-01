@@ -9,7 +9,7 @@
  */
 // Contract types by path: the package takes no workspace dependency (SRV owns the lock).
 import type { CheckReport, EvaluatedModel, PatchOp } from "../../contracts/src/types.ts";
-import type { ThrustCurve } from "../../contracts/src/generated/types.ts";
+import type { LockedFace, ThrustCurve } from "../../contracts/src/generated/types.ts";
 import init, { apply_and_eval, check_static, content_hash, core_version, eval_model, mesh_glb, motor_library, profile_svg, thermo_lookup } from "../pkg/rw_wasm.js";
 import type { InitInput } from "../pkg/rw_wasm.js";
 
@@ -130,8 +130,12 @@ export interface RwWasm {
   contentHash(bytes: Uint8Array): string;
   /** `eval_model`: the evaluated model of the sources (default config). */
   evalModel(files: SourceFiles): EvaluatedModel;
-  /** `apply_and_eval`: a draft preview (ops applied, evaluated, checked). */
-  applyAndEval(req: { files: SourceFiles; ops: readonly PatchOp[] }): DraftEval;
+  /**
+   * `apply_and_eval`: a draft preview (ops applied, evaluated, checked). With
+   * `faces`, the `measured` of `component.faces` replies, a part that is being
+   * placed on a face nothing was mounted on before goes where it will be.
+   */
+  applyAndEval(req: { files: SourceFiles; ops: readonly PatchOp[]; faces?: readonly LockedFace[] }): DraftEval;
   /** `check_static`: the static check (inputs list only the mounted motors). */
   checkStatic(evaluated: EvaluatedModel): CheckReport;
   /** `mesh_glb`: binary glTF, node name = component id, instances `<id>/<n>`. */
@@ -155,7 +159,7 @@ const api: RwWasm = {
   coreVersion: () => core_version(),
   contentHash: (bytes) => content_hash(bytes),
   evalModel: (files) => unwrap<EvaluatedModel>(eval_model(JSON.stringify(files))),
-  applyAndEval: ({ files, ops }) => unwrap<DraftEval>(apply_and_eval(JSON.stringify(files), JSON.stringify(ops))),
+  applyAndEval: ({ files, ops, faces }) => unwrap<DraftEval>(apply_and_eval(JSON.stringify(files), JSON.stringify(ops), faces === undefined ? "" : JSON.stringify(faces))),
   checkStatic: (evaluated) => unwrap<CheckReport>(check_static(JSON.stringify(evaluated))),
   meshModelGlb: (evaluated, opts = {}) => mesh_glb(JSON.stringify(evaluated), JSON.stringify(opts)),
   profileSvg: (evaluated, check, opts = {}) => unwrap<string>(profile_svg(JSON.stringify(evaluated), JSON.stringify(check), JSON.stringify(opts))),

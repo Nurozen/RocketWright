@@ -338,7 +338,7 @@ pub(super) fn no_such_face(
 }
 
 /// A frame of the worker as the lock has it.
-fn in_si(f: &PartFrame) -> PartFrame {
+pub(super) fn in_si(f: &PartFrame) -> PartFrame {
     PartFrame {
         origin: f.origin.map(|x| decimals(x / 1000.0, DECIMALS)),
         x: f.x.map(|x| decimals(x, DECIMALS)),

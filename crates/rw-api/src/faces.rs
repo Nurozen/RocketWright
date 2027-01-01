@@ -3,6 +3,7 @@
 //! sketch of a custom part can project.
 
 use rw_model::ID_PATTERN;
+use rw_model::parts::LockedFace;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -31,6 +32,12 @@ pub struct ComponentFacesOut {
     /// why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh: Option<PartMesh>,
+    /// Each face with a `frame` as the project keeps it once a part is mounted
+    /// on it. Given to the in-page evaluation with the sources, they have a part
+    /// that is only being placed there go where it will be. They hold for the
+    /// component as it is: a draft that changes its shape has the part wait.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub measured: Vec<LockedFace>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }

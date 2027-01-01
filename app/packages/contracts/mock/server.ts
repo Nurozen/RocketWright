@@ -737,7 +737,7 @@ export class MockRpc {
 
     "component.faces": (_c, params): ComponentFacesOut => {
       this.project(str(params, "projectId")!);
-      return { component: str(params, "component")!, faces: [], note: "there is no mesh to pick on: this is a mock" };
+      return { component: str(params, "component")!, faces: [], measured: [], note: "there is no mesh to pick on: this is a mock" };
     },
 
     // The fore end of a tube, across it.
