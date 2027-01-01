@@ -23,6 +23,8 @@ export interface Verdict {
 const INTERFERENCE = "RW-E158";
 const NO_FIT = "RW-E159";
 const NOT_CHECKED = "RW-W158";
+/** Less than this is contact (m). */
+const TOUCH = 1e-6;
 
 const mm = (m: number, units: Units) => lengthText(m * 1000, units);
 const mm3 = (m3: number, units: Units) => volumeText(m3 * 1e9, units);
@@ -98,13 +100,19 @@ export function partResults(id: string, components: readonly Component[], check:
   const refused = diagnostics.find((d) => d.code === NO_FIT);
   const skipped = fits.find((f) => f.clearance == null);
   const tube = (f: (typeof fits)[number]) => name({ component: f.tube });
+  const wall = tight === undefined ? "" : name(tight.wall ?? { component: tight.tube });
+  // The tube's own wall is often not the nearest: a coupler reaches in, or a ring is in the way.
+  const bare = tight?.tube_clearance != null && tight.wall != null && tight.wall.component !== tight.tube ? ` ${mm(tight.tube_clearance, units)} to the bare ${tube(tight)}.` : "";
+  const wide = Math.min(0, tight?.tube_clearance ?? tight?.clearance ?? 0);
   const fit: Verdict =
     refused !== undefined
-      ? { tone: "bad", text: tight !== undefined && tight.clearance! < 0 ? `Too wide by ${mm(-tight.clearance!, units)}` : "Does not fit", detail: refused.message }
+      ? { tone: "bad", text: wide < 0 ? `Too wide by ${mm(-wide, units)}` : "Does not fit", detail: refused.message }
       : skipped !== undefined
         ? { tone: "unknown", text: "Not checked", detail: `In ${tube(skipped)}: ${skipped.why ?? "no reason given"}.` }
+        : tight !== undefined && tight.clearance! < -TOUCH
+          ? { tone: "bad", text: `Runs into ${wall}`, detail: `It is in the way inside ${tube(tight)}.${bare}` }
         : tight !== undefined
-          ? { tone: diagnostics.some((d) => d.code === "RW-W154") ? "warn" : "good", text: `Fits, ${mm(tight.clearance!, units)} to the wall`, detail: `From the part to the bore wall of ${tube(tight)}, where it is closest.` }
+          ? { tone: diagnostics.some((d) => d.code === "RW-W154") ? "warn" : "good", text: `Fits, ${mm(Math.max(0, tight.clearance!), units)} to ${wall}`, detail: `From the part to ${wall}, where it is closest along its whole length.${bare}` }
           : { tone: "unknown", text: "Not inside a tube", detail: "It is in no bore that it could be too wide for." };
 
   const met = (solids.meetings ?? []).flatMap((m) => (m.a.component === id ? [{ ...m, other: m.b }] : m.b.component === id ? [{ ...m, other: m.a }] : []));

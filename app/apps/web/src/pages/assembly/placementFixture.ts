@@ -58,7 +58,7 @@ export const DONE: schema.SolidsReport = {
     { a: { component: "carrier" }, b: { component: "light_strip", copy: 1 }, how: "contact" },
     { a: { component: "carrier" }, b: { component: "nose" }, how: "apart" },
   ],
-  fits: [{ a: { component: "carrier" }, tube: "payload_tube", clearance: 0.0125 }],
+  fits: [{ a: { component: "carrier" }, tube: "payload_tube", clearance: 0.01, wall: { component: "payload_coupler" }, tube_clearance: 0.0125 }],
 };
 
 export interface LitSession {

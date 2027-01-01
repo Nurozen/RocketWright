@@ -95,7 +95,7 @@ describe("the placement of a part", () => {
     expect(q("placement")!.dataset).toMatchObject({ part: "carrier", on: "payload_tube.mid", state: "saved" });
     expect(text("placement.on")).toBe("Clear payload tube · middle");
     expect(field("x").value).toBe("0 mm");
-    expect(text("placement.fit")).toContain("Fits, 12.5 mm to the wall");
+    expect(text("placement.fit")).toContain("Fits, 10 mm to Payload coupler");
     expect(text("placement.interference")).toContain("None");
     expect(text("assembly.interference")).toBe("No interference");
     expect(text("assembly.mass")).toMatch(/^Mass [\d,.]+ g$/);
@@ -157,7 +157,7 @@ describe("the placement of a part", () => {
     expect(s.asked).toHaveLength(1);
     expect(s.asked[0]!.ops.at(-1)).toMatchObject({ value: { to: "airframe.mid", offset: "-20 mm" } });
     await act(async () => s.asked[0]!.answer({ ...DONE, meetings: [{ a: { component: "sled" }, b: { component: "chute" }, how: "overlap", volume: 4e-6 }], fits: [{ a: { component: "sled" }, tube: "airframe", clearance: 0.002 }] }));
-    expect(text("placement.fit")).toContain("Fits, 2 mm to the wall");
+    expect(text("placement.fit")).toContain("Fits, 2 mm to Airframe");
     expect(text("placement.interference")).toContain("Overlaps Parachute");
     expect(q("assembly.interference")!.dataset["tone"]).toBe("bad");
     expect(s.steps).toEqual([]);
@@ -272,7 +272,7 @@ describe("the comparison before the tick", () => {
     expect(s.asked[1]!.ops.at(-1)).toMatchObject({ value: { offset: "8 mm" } });
     await act(async () => s.asked[1]!.answer(DONE));
     await settle(20);
-    expect(text("placement.fit")).toContain("Fits, 12.5 mm to the wall");
+    expect(text("placement.fit")).toContain("Fits, 10 mm to Payload coupler");
   });
 
   it("is not asked of a placement that does not work", async () => {
@@ -326,7 +326,7 @@ describe("the rest of the page", () => {
     await act(async () => s.store.getState().selection.select([componentRef("carrier")], "tree"));
     const said = text("inspector")!;
     expect(said).toContain("OnClear payload tube · middle");
-    expect(said).toContain("Fit in bore12.5 mm to the wall");
+    expect(said).toContain("Fit in bore10 mm to Payload coupler");
     expect(q("insp.placement")).not.toBeNull();
     await act(async () => s.store.getState().selection.select([componentRef("nose")], "tree"));
     expect(q("insp.placement")).toBeNull();

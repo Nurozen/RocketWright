@@ -25,7 +25,7 @@ const met = (how: schema.SolidMeets, over: Partial<schema.SolidMeeting> = {}): s
 
 describe("a part's results", () => {
   it("say it fits with what is to spare, and what it touches", () => {
-    expect(of(with_(DONE))).toMatchObject({ fit: { tone: "good", text: "Fits, 12.5 mm to the wall" }, interference: { tone: "good", text: "None", detail: "Touches Light strip (4)." }, findings: [] });
+    expect(of(with_(DONE))).toMatchObject({ fit: { tone: "good", text: "Fits, 10 mm to Payload coupler", detail: "From the part to Payload coupler, where it is closest along its whole length. 12.5 mm to the bare Clear payload tube." }, interference: { tone: "good", text: "None", detail: "Touches Light strip (4)." }, findings: [] });
   });
 
   it("say what it cuts into and by how much, and that it is too wide", () => {
@@ -39,6 +39,21 @@ describe("a part's results", () => {
     const more = (b: string, a = "carrier") => ({ a: { component: a }, b: { component: b }, how: "overlap" as const });
     expect(rocketVerdict(all, with_({ state: "done", meetings: [more("payload_coupler"), more("nose")] }), "mm").text).toBe("Light carrier overlaps 2 parts");
     expect(rocketVerdict(all, with_({ state: "done", meetings: [more("payload_coupler"), more("bay_coupler", "sled")] }), "mm").text).toBe("2 overlaps");
+  });
+
+  it("name the nearest wall: that of the tube where nothing is nearer, or what the part runs into inside it", () => {
+    const fit = (over: Partial<schema.SolidFit>, found: schema.Diagnostic[] = []) => of(with_({ state: "done", meetings: [], fits: [{ a: { component: "carrier" }, tube: "payload_tube", ...over }] }, found)).fit;
+    expect(fit({ clearance: 0.0125, wall: { component: "payload_tube" }, tube_clearance: 0.0125 })).toMatchObject({ text: "Fits, 12.5 mm to Clear payload tube", detail: "From the part to Clear payload tube, where it is closest along its whole length." });
+    // A report from before the wall was said.
+    expect(fit({ clearance: 0.0125 }).text).toBe("Fits, 12.5 mm to Clear payload tube");
+    // Which of several, by its number.
+    expect(fit({ clearance: 0.001, wall: { component: "light_strip", copy: 3 } }).text).toBe("Fits, 1 mm to Light strip 3");
+    // It fits the tube, and a ring in it is in the way: no number says by how much there.
+    expect(fit({ clearance: -0.002, wall: { component: "payload_coupler" }, tube_clearance: 0.0125 }, [say("RW-E158", "/c/carrier")])).toEqual({ tone: "bad", text: "Runs into Payload coupler", detail: "It is in the way inside Clear payload tube. 12.5 mm to the bare Clear payload tube." });
+    // Contact is no collision.
+    expect(fit({ clearance: -1e-8, wall: { component: "payload_coupler" } })).toMatchObject({ tone: "good", text: "Fits, 0 mm to Payload coupler" });
+    // Too wide is too wide for the tube, whatever else is in there.
+    expect(fit({ clearance: -0.004, wall: { component: "payload_coupler" }, tube_clearance: -0.0015 }, [say("RW-E159", "/c/carrier")])).toMatchObject({ tone: "bad", text: "Too wide by 1.5 mm" });
   });
 
   it("are never a pass while they are not in, or could not be had", () => {

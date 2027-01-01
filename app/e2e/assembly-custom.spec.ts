@@ -90,7 +90,7 @@ test("K27: a custom part is marked in the tree, placed by a click in the view, a
 
   await openPlacement(page, "sled");
   await expect(page.getByTestId("placement.on")).toHaveText("Electronics bay · middle");
-  if (real) await expect(page.getByTestId("placement.fit")).toContainText(/Fits, [\d.]+ mm to the wall/);
+  if (real) await expect(page.getByTestId("placement.fit")).toContainText(/Fits, [\d.]+ mm to [A-Z][a-z]/);
 
   if ((await vp<string>(page, "backend")) === "none") {
     // Nothing is drawn, so nothing can be clicked: from the list instead.
