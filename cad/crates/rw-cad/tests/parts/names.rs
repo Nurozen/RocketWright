@@ -504,3 +504,134 @@ fn a_second_outline_leaves_the_first_body_its_name() {
         }
     });
 }
+
+#[test]
+fn a_face_is_found_again_when_another_body_has_one_like_it() {
+    deep(|| {
+        let of = |sketch: String, more: Vec<String>| {
+            let mut all = vec![sketch, extrude("f10", "f1", "new_body", 10.0)];
+            all.extend(more);
+            sound(&doc(&all))
+        };
+        let one = || outlines(&[FIRST], &[]);
+        let two = || outlines(&[FIRST, SECOND], &[]);
+        let exact = |b: &Built| {
+            let n = b.names();
+            for x in n.faces.iter().chain(&n.edges).chain(&n.vertices) {
+                assert!(x.exact, "{}", x.name);
+            }
+            n
+        };
+        exact(&of(two(), Vec::new()));
+        // What refers to the first body by a face, an edge and a corner, and a
+        // round it has, each found by the name it has in `names`.
+        let used = |names: &Built| {
+            let n = exact(names);
+            let on = |all: &[Listed], of: &[&str]| {
+                let has = |x: &&Listed| {
+                    x.body == "f10"
+                        && x.name.split('|').count() == of.len()
+                        && of.iter().all(|f| x.name.contains(f))
+                };
+                all.iter().find(has).unwrap().name.clone()
+            };
+            let top = on(&n.faces, &["f10:top"]);
+            let rim = on(&n.edges, &["f10:side:l6", "f10:top"]);
+            let corner = on(&n.vertices, &["f10:side:l7", "f10:side:l8", "f10:top"]);
+            vec![
+                feature(
+                    "f20",
+                    "point",
+                    &format!("from = {{ vertex = \"{corner}\" }}"),
+                ),
+                feature(
+                    "f21",
+                    "mate_frame",
+                    &format!("origin = {{ face = \"{top}\" }}"),
+                ),
+                feature(
+                    "f22",
+                    "fillet",
+                    &format!("edges = [{{ edge = \"{rim}\" }}]\nradius = \"2 mm\""),
+                ),
+            ]
+        };
+        let (alone, both) = (of(one(), Vec::new()), of(two(), Vec::new()));
+        for from in [&alone, &both] {
+            let more = used(from);
+            for sketch in [one(), two()] {
+                let b = of(sketch, more.clone());
+                close(
+                    weigh(&b, "f10").0,
+                    1000.0 - 10.0 * (4.0 - std::f64::consts::PI),
+                );
+                let n = exact(&b);
+                // The round is found again as well.
+                let round = n.faces.iter().find(|f| f.name.starts_with("f22:round"));
+                let round = round.unwrap().name.clone();
+                for sketch in [one(), two()] {
+                    let mut again = more.clone();
+                    again.push(feature(
+                        "f23",
+                        "plane",
+                        &format!("base = {{ face = \"{round}\" }}\noffset = \"0 mm\""),
+                    ));
+                    let all = [vec![sketch, extrude("f10", "f1", "new_body", 10.0)], again];
+                    let b = make(&doc(&all.concat()));
+                    // It is found: what is wrong with it is that it is round.
+                    let why = failure(&b, "f23");
+                    assert!(why.to_string().contains("not flat"), "{why:?}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn a_plug_that_is_kept_keeps_its_faces() {
+    deep(|| {
+        let of = |before: &[String], wall: &str| {
+            let mut all = block();
+            all.push(rect("f3", XY, [10.0, 10.0, 20.0, 20.0]));
+            all.push(extrude("f4", "f3", "new_body", 30.0));
+            all.extend(before.iter().cloned());
+            all.push(feature(
+                "f9",
+                "mate_frame",
+                &format!("origin = {{ face = \"{wall}\" }}"),
+            ));
+            make(&doc(&all))
+        };
+        let cut = [feature(
+            "f5",
+            "boolean",
+            "operation = \"subtract\"\ntarget = { body = \"f2\" }\ntools = [{ body = \"f4\" }]\nkeep_tools = true",
+        )];
+        let (free, held) = (of(&[], "f4:side:l2"), of(&cut, "f4:side:l2"));
+        for b in [&free, &held] {
+            all_ok(b);
+            // The plug's wall faces out, the hole's the other way.
+            assert!((b.frames()["f9"].z[0] - 1.0).abs() < 1e-9);
+        }
+        for (wall, way) in [("f4:side:l2&f4", 1.0), ("f4:side:l2&f2", -1.0)] {
+            let b = of(&cut, wall);
+            all_ok(&b);
+            assert!((b.frames()["f9"].z[0] - way).abs() < 1e-9, "{wall}");
+        }
+        // Cut in two, neither half is the face that was there.
+        let halves = [
+            feature(
+                "f5",
+                "plane",
+                "base = { plane = \"yz\" }\noffset = \"15 mm\"",
+            ),
+            feature(
+                "f6",
+                "split",
+                "body = { body = \"f4\" }\nplane = { plane = \"f5\" }",
+            ),
+        ];
+        let b = of(&halves, "f4:side:l1");
+        assert_eq!(failure(&b, "f9").code, Code::ReferenceLost);
+    });
+}

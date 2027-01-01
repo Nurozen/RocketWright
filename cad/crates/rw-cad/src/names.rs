@@ -11,9 +11,11 @@
 //!   `f18:end|f18:side:l6<f18:side:l7;f18:side:l9>`;
 //! - a loft's side is named after the curve and the sketch it is in,
 //!   `f4:side:f3/l2`, because every section has curves of its own;
-//! - a face that a split left in both bodies says which body it is on,
-//!   `f2:top&f4`. Bodies keep their names, and the split says which side
-//!   keeps the old one, so that is as lasting as the rest;
+//! - a face that was made the same way in several bodies says which body it is
+//!   on, `f2:top&f4`: a split leaves one on either side, two outlines of a
+//!   sketch give two bodies one top each, and a plug that is kept leaves its
+//!   walls in the hole as well. Bodies keep their names, so that is as lasting
+//!   as the rest;
 //! - whatever still needs a number gets no name anyone can store.
 //!
 //! Names only ever go from the kernel's form to this one, and a reference is
@@ -49,10 +51,12 @@ pub struct History {
     pub rounded: BTreeMap<u64, BTreeMap<String, Option<String>>>,
     /// For each loft: the document's sketches it goes through, in order.
     pub sections: BTreeMap<u64, Vec<String>>,
-    /// The kernel's names of the bodies a split left. Both sides have the cut
-    /// and what is left of each face it went through, and only the body tells
-    /// one from the other.
-    pub pieces: BTreeSet<String>,
+    /// For the name of a face that several bodies have: the body that had it
+    /// when no other did. A reference stored then is to the face there. None
+    /// for a face that was cut in two: neither side is the whole of it.
+    pub homes: BTreeMap<String, String>,
+    /// As `rounded`, with the faces that have a home called as they were then.
+    pub rounded_before: BTreeMap<u64, BTreeMap<String, Option<String>>>,
     /// For each feature made from a sketch with a projected outline: the curves
     /// that are pieces of it. They are numbered, and so nothing may refer to what
     /// is made from one.
@@ -103,6 +107,12 @@ pub struct BodyNames {
 #[derive(Clone, Debug, Default)]
 pub struct Index {
     pub bodies: Vec<BodyNames>,
+    /// The names that several bodies have a face of, without the body, with the
+    /// places of these bodies.
+    shared: BTreeMap<String, Vec<usize>>,
+    /// The same model with the names from before some were shared
+    /// ([`History::homes`]).
+    before: Option<Box<Index>>,
 }
 
 /// Where a named thing is: the body's place in the state, and its own there.
@@ -255,6 +265,22 @@ impl Index {
     /// Names everything in `state`. `bodies` has the stored name of each body
     /// by the kernel's.
     pub fn new(state: &ModelState, history: &History, bodies: &BTreeMap<String, String>) -> Index {
+        let mut out = Index::named(state, history, bodies, &BTreeMap::new());
+        if !history.homes.is_empty() {
+            let mut then = history.clone();
+            then.rounded.append(&mut then.rounded_before);
+            let before = Index::named(state, &then, bodies, &history.homes);
+            out.before = Some(Box::new(before));
+        }
+        out
+    }
+
+    fn named(
+        state: &ModelState,
+        history: &History,
+        bodies: &BTreeMap<String, String>,
+        homes: &BTreeMap<String, String>,
+    ) -> Index {
         let mut out = Index {
             bodies: (state.bodies.iter())
                 .map(|b| {
@@ -262,8 +288,9 @@ impl Index {
                     faces_of(b, name, history)
                 })
                 .collect(),
+            ..Index::default()
         };
-        out.settle_faces(state, history);
+        out.settle_faces(homes);
         for (b, named) in state.bodies.iter().zip(&mut out.bodies) {
             named.add_edges(b);
             named.add_vertices(b);
@@ -273,9 +300,9 @@ impl Index {
         out
     }
 
-    /// Two faces with one name have none, unless they are in two bodies of a
-    /// split: then each says which.
-    fn settle_faces(&mut self, state: &ModelState, history: &History) {
+    /// Two faces with one name have none, unless they are in two bodies: then
+    /// each says which, but for the one in its home.
+    fn settle_faces(&mut self, homes: &BTreeMap<String, String>) {
         let mut holders: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (b, body) in self.bodies.iter().enumerate() {
             for f in &body.faces {
@@ -284,14 +311,13 @@ impl Index {
         }
         holders.retain(|_, of| {
             let apart = of.windows(2).all(|two| two[0] != two[1]);
-            let piece = |b: &usize| {
-                history.pieces.contains(&state.bodies[*b].name) && !self.bodies[*b].name.is_empty()
-            };
-            of.len() > 1 && apart && of.iter().all(piece)
+            // A body has no name yet while the feature that makes it is checked.
+            let named = |b: &usize| !self.bodies[*b].name.is_empty();
+            of.len() > 1 && apart && of.iter().all(named)
         });
         for b in &mut self.bodies {
             for f in &mut b.faces {
-                if holders.contains_key(&f.text) {
+                if holders.contains_key(&f.text) && homes.get(&f.text) != Some(&b.name) {
                     f.text = in_body(&f.text, &b.name);
                 }
             }
@@ -303,6 +329,61 @@ impl Index {
         for f in self.bodies.iter_mut().flat_map(|b| &mut b.faces) {
             f.exact &= seen.get(&f.text) == Some(&1);
         }
+        self.shared = holders;
+    }
+
+    /// Where the faces are at home whose names several bodies have after a
+    /// feature. `was` is the model before it, `homes` what was known then,
+    /// `changed` the bodies it made or changed, and `own` the first body it
+    /// made, if that is what it is for.
+    pub fn homes(
+        &self,
+        was: &Index,
+        homes: &BTreeMap<String, String>,
+        changed: &BTreeSet<String>,
+        own: Option<&str>,
+    ) -> BTreeMap<String, String> {
+        let home = |(text, of): (&String, &Vec<usize>)| {
+            let at_home = |name: &str| of.iter().any(|b| self.bodies[*b].name == name);
+            let had = |b: &&BodyNames| b.faces.iter().any(|f| f.exact && f.text == *text);
+            let (home, grew) = if let Some(before) = was.shared.get(text) {
+                (homes.get(text)?.clone(), of.len() > before.len())
+            } else if let Some(b) = was.bodies.iter().find(had) {
+                (b.name.clone(), true)
+            } else {
+                // Nobody had it: with one outline less it was the first body's.
+                return (own.filter(|own| at_home(own))).map(|o| (text.clone(), o.to_owned()));
+            };
+            // One more body has it, and this one is not what it was: the face
+            // may have been cut in two.
+            let cut = grew && changed.contains(&home);
+            (at_home(&home) && !cut).then(|| (text.clone(), home))
+        };
+        self.shared.iter().filter_map(home).collect()
+    }
+
+    /// Finds a name that was stored when more or fewer bodies had a face that
+    /// was made the same way. `find` looks for it among the names of one index.
+    fn in_time(
+        &self,
+        name: &str,
+        find: impl Fn(&Index, &str) -> Result<Spot, String>,
+    ) -> Result<Spot, String> {
+        let any = |name: &str| {
+            let now = find(self, name);
+            now.or_else(|why| (self.before.as_ref()).map_or(Err(why), |b| find(b, name)))
+        };
+        any(name).or_else(|why| {
+            for (i, body) in self.bodies.iter().enumerate() {
+                if let Some(alone) = without_body(name, &body.name)
+                    && let Ok(spot) = any(&alone)
+                    && spot.0 == i
+                {
+                    return Ok(spot);
+                }
+            }
+            Err(why)
+        })
     }
 
     fn settle_edges(&mut self) {
@@ -350,22 +431,18 @@ impl Index {
     /// # Errors
     /// Why the name finds nothing.
     pub fn face(&self, name: &str) -> Result<Spot, String> {
-        find(name, self.spots(|b| b.faces.iter().map(Some).collect())).or_else(|why| {
-            // A face stored with its body keeps its name when the split no
-            // longer goes through it.
-            for (b, body) in self.bodies.iter().enumerate() {
-                let own = |f: &Name| f.exact && in_body(&f.text, &body.name) == name;
-                if let Some(i) = body.faces.iter().position(own) {
-                    return Ok((b, i));
-                }
-            }
-            Err(why)
+        self.in_time(name, |names, name| {
+            find(name, names.spots(|b| b.faces.iter().map(Some).collect()))
         })
     }
 
     /// # Errors
     /// Why the name finds nothing.
     pub fn edge(&self, name: &str) -> Result<Spot, String> {
+        self.in_time(name, Index::edge_now)
+    }
+
+    fn edge_now(&self, name: &str) -> Result<Spot, String> {
         let hit = self.spots(|b| {
             b.edges
                 .iter()
@@ -402,10 +479,10 @@ impl Index {
     /// # Errors
     /// Why the name finds nothing.
     pub fn vertex(&self, name: &str) -> Result<Spot, String> {
-        find(
-            name,
-            self.spots(|b| b.vertices.iter().map(Option::as_ref).collect()),
-        )
+        self.in_time(name, |names, name| {
+            let all = names.spots(|b| b.vertices.iter().map(Option::as_ref).collect());
+            find(name, all)
+        })
     }
 
     /// # Errors
@@ -483,6 +560,11 @@ impl Index {
         out
     }
 
+    /// The same with the names from before some were shared, where any are.
+    pub fn edges_before(&self, state: &ModelState) -> Option<BTreeMap<String, Option<String>>> {
+        Some(self.before.as_ref()?.edges_by_kernel_name(state))
+    }
+
     /// Every edge of `body` and its stored name by the kernel's name, for the
     /// rounds a feature is about to put on them.
     pub fn edges_by_kernel_name(&self, state: &ModelState) -> BTreeMap<String, Option<String>> {
@@ -506,6 +588,24 @@ impl Index {
 /// made the same way.
 fn in_body(face: &str, body: &str) -> String {
     format!("{face}&{body}")
+}
+
+/// `name` as it is when no other body has any of the faces it says are on
+/// `body`. `None` where it says so of none.
+fn without_body(name: &str, body: &str) -> Option<String> {
+    let of = in_body("", body);
+    let mut out = String::new();
+    let mut rest = name;
+    while let Some((before, after)) = rest.split_once(&of) {
+        out.push_str(before);
+        // `&f4` also begins `&f41` and `&f4.2`.
+        if after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '.') {
+            out.push_str(&of);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    (out != name && !body.is_empty()).then_some(out)
 }
 
 /// The names of the faces a face's, edge's or corner's name is made of, without

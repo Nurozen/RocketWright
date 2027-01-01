@@ -33,7 +33,11 @@ time, so a file outlives any one kernel.
   feature when it built it; writing one must never make the part look edited.
 - **Persistent names are opaque.** `{ face = "...", label = "..." }`: the
   adapter makes the name and finds the thing by it. The label is for people, as
-  things were when it was picked. `rw_part::looks` alone takes names apart, to
+  things were when it was picked. A name says which body a face is on
+  (`f10:top&f10`) only while another body has one that was made the same way, as
+  the two sides of a split and two outlines of one sketch have. So a name that
+  was stored before there was another, or while there was, still finds its face,
+  and is not the same text as the one the face has now. `rw_part::looks` alone takes names apart, to
   find the copies of a face (see Looks).
 
 ## Expressions

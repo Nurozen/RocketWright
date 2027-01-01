@@ -573,6 +573,9 @@ impl Builder<'_> {
         ) {
             let edges = self.index.edges_by_kernel_name(&self.state);
             self.history.rounded.insert(f.number, edges);
+            if let Some(edges) = self.index.edges_before(&self.state) {
+                self.history.rounded_before.insert(f.number, edges);
+            }
         }
         if let Some(c) = plan.copies {
             self.history.copies.insert(f.number, c);
@@ -615,6 +618,7 @@ impl Builder<'_> {
             self.insert(feature(n, title, kind))?;
         }
         let old = self.state.clone();
+        let was = self.index.clone();
         self.evaluate()?;
         if let Some(side) = &plan.first_side {
             let wrong = solids::lies_wrong(side, &self.scene())?;
@@ -649,15 +653,13 @@ impl Builder<'_> {
             Some(d) => self.front(d, &after)?,
             None => None,
         };
+        let called = self.bodies.clone();
         self.name_bodies(f, &after, front);
-        // Copies of the halves of a body are as alike as the halves.
-        let copies = plan.copies.is_some() && !self.history.pieces.is_empty();
-        if plan.divide.is_some() || copies {
-            let new = after.iter().filter(|a| self.is_new(a));
-            let new: Vec<String> = new.map(|m| m.name.clone()).collect();
-            self.history.pieces.extend(new);
+        // Faces can only say which body they are on when it has its name.
+        if self.bodies != called && after.len() > 1 {
             self.index = Index::new(&self.state, &self.history, &self.bodies);
         }
+        self.keep_homes(f, &was, &after);
         self.measured = after;
         // What is copied later is copied from where its body has gone.
         if f.feature.kind == Kind::Transform {
@@ -853,6 +855,20 @@ impl Builder<'_> {
         })
     }
 
+    /// Notes for every face name that several bodies have now whose it was
+    /// before `f`. `was` has the names then.
+    fn keep_homes(&mut self, f: &Fields<'_>, was: &Index, after: &[Measured]) {
+        let named = |m: &Measured| self.bodies.get(&m.name).cloned();
+        let changed = after.iter().filter(|m| self.is_new(m)).filter_map(named);
+        let own = (asked(f).operation == "new_body").then_some(f.feature.id.as_str());
+        let changed: BTreeSet<String> = changed.collect();
+        let homes = (self.index).homes(was, &self.history.homes, &changed, own);
+        if homes != self.history.homes {
+            self.history.homes = homes;
+            self.index = Index::new(&self.state, &self.history, &self.bodies);
+        }
+    }
+
     /// Gives every body of the new model its stored name. `kept` is a body
     /// whose name the feature itself says.
     fn name_bodies(&mut self, f: &Fields<'_>, after: &[Measured], kept: Option<(usize, String)>) {
@@ -864,7 +880,8 @@ impl Builder<'_> {
         let marks: Vec<Option<String>> = (self.index.bodies.iter())
             .map(|b| {
                 let exact = b.faces.iter().filter(|f| f.exact).map(|f| &f.text);
-                exact.min().cloned()
+                // What says which body it is on does not find the body again.
+                exact.min_by_key(|f| (f.contains('&'), *f)).cloned()
             })
             .collect();
         // The oldest thing a body is made of. Ids only rise, so a body that is
