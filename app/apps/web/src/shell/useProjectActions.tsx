@@ -298,7 +298,7 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
     leaveThen(async (rpc) => {
       setStatus("Exporting…");
       const result = await host.exportFile(request, (path) => rpc.call("export.file", { projectId, format, path, ...selection }));
-      if (!result.canceled) setNotice(exportedNotice(result.out));
+      if (!result.canceled) setNotice(exportedNotice(result.out, target.names));
     });
   };
 

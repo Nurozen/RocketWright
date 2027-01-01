@@ -122,7 +122,7 @@ describe("warning copy", () => {
   });
 
   it("every code has a title, and the copy never shows a backtick or a raw id it knows", () => {
-    for (const code of ["RW-W300", "RW-W301", "RW-W302", "RW-W303", "RW-W304", "RW-W305", "RW-W306"]) expect(warningTitle(code)).not.toBe(code);
+    for (const code of ["RW-W300", "RW-W301", "RW-W302", "RW-W303", "RW-W304", "RW-W305", "RW-W306", "RW-W307"]) expect(warningTitle(code)).not.toBe(code);
     const all = [
       warningCopy(w("RW-W302", "`ring_fwd-merged` is 2 separate pieces because `ring_fwd` and `ring_aft` do not touch"), names),
       warningCopy(w("RW-W300", "`lug`: tube wall 0.4 mm is under the minimum wall of 0.8 mm"), names),
@@ -131,6 +131,23 @@ describe("warning copy", () => {
       expect(warningText(c)).not.toMatch(/`|ring_fwd|ring_aft|(^|[^ ])lug\b/);
       expect(c.lead).toMatch(/^[A-Z].*\.$/);
     }
+  });
+
+  it("names the components that have a custom part at other values, and what they are", () => {
+    const parts = new Map([["ring", "Ring"]]);
+    const one = w("RW-W307", "the file has the part `ring` with the values of its document; in the rocket `ring_aft` has ring (length = 0.03 m, gap = 0.002 m)", "to export it as `ring_aft` has it, give `components` [\"ring_aft\"] too (--component ring_aft)");
+    const o = out({ solids: [{ ...out().solids![0]!, name: "ring", component_ids: [] }] });
+    expect(warningCopy(one, { index, out: o, parts })).toEqual({
+      code: "RW-W307",
+      title: "Not as the rocket has it",
+      lead: "The rocket has Ring at other values than this file.",
+      detail: "Aft ring has it with length = 0.03 m, gap = 0.002 m.",
+      remedy: "Under Values, choose Aft ring to export it as it is there.",
+      fallback: false,
+    });
+    const two = warningCopy({ ...one, message: `${one.message}; \`ring_fwd\` has ring (length = 0.04 m)` }, { index, out: o, parts });
+    expect(two.detail).toBe("Aft ring has it with length = 0.03 m, gap = 0.002 m; Forward ring has it with length = 0.04 m.");
+    expect(two.remedy).toBe("Under Values, choose the component to export it as it is there.");
   });
 
   it("falls back to the engine's message and hint, ids named, as sentences, for a code or wording it does not know", () => {

@@ -6,6 +6,7 @@
  */
 import { EXPORT_FILE_TYPES, type DisplayUnits, type FileFilter, type ProjectInfo, type ProjectTemplate, type RecentStatus, type schema } from "@rw/contracts";
 import type { HostApi } from "../host/HostApi.ts";
+import { forPeople } from "../pages/fabricate/model.ts";
 import { exportFileName } from "../pages/results/csv.ts";
 import type { RpcLike } from "../state/rpc.ts";
 import type { RadioCardOption } from "../ui/RadioCard.tsx";
@@ -144,13 +145,14 @@ export function importedNotice(fileName: string, out: Pick<schema.ImportOut, "di
 }
 
 /** What the person is told after an export; parts the format cannot hold, or holds only approximately, must not change silently (U44). */
-export function exportedNotice(out: Pick<schema.ExportOut, "path" | "skipped" | "approximated">): Notice {
-  const skipped = out.skipped ?? [];
+export function exportedNotice(out: Pick<schema.ExportOut, "path" | "skipped" | "skipped_reasons" | "approximated">, names: Readonly<Record<string, string>> = {}): Notice {
+  const skipped = (out.skipped ?? []).map((id) => names[id] ?? id);
+  const why = [...new Set((out.skipped_reasons ?? []).map((r) => forPeople(r.reason)))].map((r) => ` ${r}`).join("");
   const approximated = out.approximated ?? [];
   if (skipped.length === 0 && approximated.length === 0) return { tone: "success", text: `Exported to ${out.path}.` };
   const leftOut = skipped.length === 0 ? "" : `, leaving out ${skipped.length === 1 ? "a part" : `${skipped.length} parts`} this format cannot hold: ${itemList(skipped)}`;
   const approx = approximated.length === 0 ? "" : ` Approximated: ${itemList(approximated)}.`;
-  return { tone: "warning", text: `Exported to ${out.path}${leftOut}.${approx}` };
+  return { tone: "warning", text: `Exported to ${out.path}${leftOut}.${why}${approx}` };
 }
 
 /** The file name a save dialog starts from. */

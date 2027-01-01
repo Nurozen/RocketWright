@@ -59,14 +59,15 @@ export function mmQuantity(text: string | null): string | null {
  * `ExportFileRequest` take. Null with nothing chosen: Fabricate never sends
  * an empty selection (R7.4). `part` is a custom part, exported by itself: the
  * options of a component are not its, and a STEP file has neither facets nor
- * a place on the bed (R6.11).
+ * a place on the bed (R6.11). It has the values of its document, or those the
+ * component `at` gives it.
  */
-export function partRequest(components: readonly string[], panel: PanelOptions, part: string | null = null): (ExportPartOptions & { format: PartFormat }) | null {
+export function partRequest(components: readonly string[], panel: PanelOptions, part: string | null = null, at: string | null = null): (ExportPartOptions & { format: PartFormat }) | null {
   if (part !== null) {
     const fine = panel.format === "step" ? null : mmQuantity(panel.tolerance);
     const placement = isMesh(panel.format) ? panel.placement : null;
     const bed = placement === "print" ? bedOf(panel) : null;
-    return { format: panel.format, part, ...(placement === null ? {} : { placement }), ...(fine === null ? {} : { tolerance: fine }), ...(bed === null ? {} : { bed }) };
+    return { format: panel.format, part, ...(at === null ? {} : { components: [at] }), ...(placement === null ? {} : { placement }), ...(fine === null ? {} : { tolerance: fine }), ...(bed === null ? {} : { bed }) };
   }
   if (components.length === 0) return null;
   const out: ExportPartOptions & { format: PartFormat } = { format: panel.format, components: [...components] };
@@ -395,7 +396,7 @@ export interface SkippedPart {
 }
 
 /** A reason without the command the engine adds for its CLI and agents: `(`rw export step <path> --part sled`)`. */
-const forPeople = (reason: string): string => reason.replace(/ \(`rw export [^`]*`\)/g, "");
+export const forPeople = (reason: string): string => reason.replace(/ \(`rw export [^`]*`\)/g, "");
 
 export function skippedParts(out: ExportOut | null, index: ComponentIndex): SkippedPart[] {
   if (out === null) return [];

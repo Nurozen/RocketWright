@@ -557,13 +557,15 @@ export interface FabricateSlice {
   components: string[];
   /** The custom part it exports, by its document's id. The engine writes a custom part by itself, so never with components. */
   part: string | null;
+  /** The component whose values of that part the file has; null for those of the part's document. */
+  at: string | null;
   /** Components picked with these that cannot go in the same export. */
   leftOut: string[];
   /** Fabricate became the page, from `from`: keeps `from` to go back to, and takes the tree's selected parts as the chips when there are any; from Parts, the open part. */
   enter(from: PageId): void;
   /** A component that places a custom part stands for that part. */
   setComponents(ids: readonly string[]): void;
-  setPart(part: string | null): void;
+  setPart(part: string | null, at?: string | null): void;
   /** The panel's options; null fields take the sidecar's defaults (`pages/fabricate/model.ts`). */
   panel: PanelOptions;
   setPanel(patch: Partial<PanelOptions>): void;

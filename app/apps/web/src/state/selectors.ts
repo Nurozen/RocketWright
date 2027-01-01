@@ -38,11 +38,13 @@ export interface ExportChoices {
   noParts: boolean;
   /** Flown runs with a series to write as CSV, outdated ones included: the file is still what flew. */
   runs: ExportRunChoice[];
+  /** The components' names by id, for what a file is without. */
+  names: Readonly<Record<string, string>>;
 }
 
 export function exportChoices(s: AppState): ExportChoices {
   const runs = (s.project.snapshot?.runs.runs ?? []).flatMap((r): ExportRunChoice[] => (r.kind === "flight" && (r.status === "complete" || r.status === "outdated") && r.run_id != null ? [{ ref: `${r.sim}/${r.run_id}`, sim: r.sim, label: `${r.sim_name} (${r.run_id})` }] : []));
-  return { noParts: hasNoParts(s), runs };
+  return { noParts: hasNoParts(s), runs, names: Object.fromEntries((s.project.snapshot?.evaluated?.components ?? []).map((c) => [c.id, c.name])) };
 }
 
 export function selectedComponents(s: AppState): string[] {

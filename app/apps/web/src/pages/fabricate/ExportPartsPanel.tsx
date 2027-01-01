@@ -23,7 +23,7 @@ import { MenuButton, type MenuEntry } from "../../ui/Menu.tsx";
 import { Banner } from "../../ui/Banner.tsx";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { Phrases } from "../../ui/Phrases.tsx";
-import { exportBasis, leftOutLine, ownValues, partNames } from "./customPart.ts";
+import { exportBasis, leftOutLine, ownValues, partNames, partSubject } from "./customPart.ts";
 import { useFabricateDryRun, useFabricateRequestKey } from "./fabricateDryRun.ts";
 import {
   approvedOut,
@@ -65,7 +65,7 @@ import {
 } from "./model.ts";
 import { useRowThumbs } from "./rowThumbs.ts";
 import { ThreadLines } from "./ThreadLines.tsx";
-import { listWords, warningCopy, warningText } from "./warningCopy.ts";
+import { warningCopy, warningText } from "./warningCopy.ts";
 import "./fabricate.css";
 
 type OutSolid = NonNullable<ExportOut["solids"]>[number];
@@ -156,6 +156,7 @@ function ComponentsField({ store }: { store: AppStore }) {
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const thumbs = useAppState(store, (s) => s.thumbs.urls);
   const part = useAppState(store, (s) => s.fabricate.part);
+  const at = useAppState(store, (s) => s.fabricate.at);
   const leftOut = useAppState(store, (s) => s.fabricate.leftOut);
   const list = useAppState(store, (s) => s.parts.list);
   const index = componentIndex(evaluated);
@@ -195,7 +196,7 @@ function ComponentsField({ store }: { store: AppStore }) {
         const leading = c === undefined ? undefined : <PartThumb url={thumbs[thumbKey(id)]} icon={iconFor(c)} size={24} width={18} testId="fabricate.chip.thumb" />;
         return <Chip key={id} id={id} testId="fabricate.chip" label={nameOf(index, id)} leading={leading} onRemove={() => f.setComponents(components.filter((x) => x !== id))} />;
       })}
-      {part !== null && <Chip key={`part:${part}`} id={part} testId="fabricate.chip.part" label={partNames(list).get(part) ?? part} leading={<Icon name="part" size={18} />} onRemove={() => f.setPart(null)} />}
+      {part !== null && <Chip key={`part:${part}`} id={part} testId="fabricate.chip.part" label={partNames(list, null).get(part) ?? part} leading={<Icon name="part" size={18} />} onRemove={() => f.setPart(null)} />}
     </ChipBox>
     {left !== null && (
       <p className="rw-fab-note" data-testid="fabricate.left-out">
@@ -204,10 +205,19 @@ function ComponentsField({ store }: { store: AppStore }) {
       </p>
     )}
     {own.length > 0 && (
-      <p className="rw-fab-note" data-testid="fabricate.own-values">
-        <Icon name="info" size={16} />
-        {listWords(own)} {own.length === 1 ? "gives" : "give"} the part values of {own.length === 1 ? "its" : "their"} own. The file has the part's own values.
-      </p>
+      <label className="rw-fab-row" data-testid="fabricate.own-values">
+        <span className="rw-fab-row__label">Values</span>
+        <span className="rw-fab-select">
+        <select data-testid="fabricate.values-of" data-value={at ?? undefined} value={at ?? ""} onChange={(e) => f.setPart(part, e.currentTarget.value === "" ? null : e.currentTarget.value)}>
+          <option value="">The part's own</option>
+          {own.map((c) => (
+            <option key={c.id} value={c.id}>
+              As {c.name} has it
+            </option>
+          ))}
+        </select>
+        </span>
+      </label>
     )}
     </>
   );
@@ -353,7 +363,7 @@ function Summary({ store, client, refusal }: { store: AppStore; client: RpcLike 
       </div>
     );
   else {
-    const rows = files <= 3 ? fileRows(out, index, false, partNames(list)) : [];
+    const rows = files <= 3 ? fileRows(out, index, false, partNames(list, evaluated)) : [];
     body = (
       <>
         {!oneFile && (
@@ -373,7 +383,7 @@ function Summary({ store, client, refusal }: { store: AppStore; client: RpcLike 
           return <FileCard key={r.key} row={r} out={out} solid={solid} thumb={thumb} icon={r.part !== null ? "part" : c === undefined ? null : iconFor(c)} />;
         })}
         {warnings.map((d, i) => {
-          const copy = warningCopy(d, { index, out, parts: partNames(list) });
+          const copy = warningCopy(d, { index, out, parts: partNames(list, evaluated) });
           return (
             <div key={`${d.code}-${i}`} className="rw-fab-line" data-tone="warning" data-testid="fabricate.summary.warning" data-code={d.code} title={warningText(copy)}>
               <Icon name="alert" size={18} />
@@ -702,11 +712,11 @@ export function ExportPartsFooter({ store, exportParts, refusal = null }: { stor
   const go = async () => {
     // What the store holds now, not what this render saw: the save dialog gets only the answer to this very request and model.
     const now = store.getState();
-    const request = partRequest(now.fabricate.components, now.fabricate.panel, now.fabricate.part);
+    const request = partRequest(now.fabricate.components, now.fabricate.panel, now.fabricate.part, now.fabricate.at);
     const answered = approvedOut(now.fabricate.dry, requestKey(request, exportBasis(now, now.fabricate.part)));
     if (request === null || answered === null || projectId === null || action.disabled) return;
-    const { part } = now.fabricate;
-    const subject = part !== null ? (partNames(now.parts.list).get(part) ?? part) : subjectOf(componentIndex(evaluated), now.fabricate.components, now.fabricate.panel.includeChildren);
+    const { part, at } = now.fabricate;
+    const subject = part !== null ? partSubject(part, at, partNames(now.parts.list, evaluated)) : subjectOf(componentIndex(evaluated), now.fabricate.components, now.fabricate.panel.includeChildren);
     const f = store.getState().fabricate;
     f.exportStarted();
     let done: ExportFileResult | null = null;

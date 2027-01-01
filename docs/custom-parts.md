@@ -274,10 +274,17 @@ is also in the list that **File > Export parts…** opens.
 | DXF, SVG | Cutting a flat part, as a 1:1 outline |
 
 DXF and SVG are offered when the part is flat: one thickness, with holes and
-edges straight through. In Fabricate a custom part is written the way it was
-drawn. To have it laid on the printer's bed, use `--placement print` on the
-command line or ask the agent. A part that has other sizes in the rocket than in
-its own file is exported here with those of its file.
+edges straight through. **Placement** writes an STL or 3MF the way the part was
+drawn, or laid on the printer's bed.
+
+Where the rocket gives a part sizes of its own, **Values** chooses between the
+part's own file and the component that changes it. **Quick export** and **Export
+part…** on a component start from the sizes it has there. A file with other sizes
+than the rocket has says so.
+
+A part with a feature that does not build is not exported. The message names the
+feature and why: mend it, delete it, or suppress it if the part is meant to be
+without it.
 
 **Threads** come in two styles. A modeled thread is cut into the solid, so it
 prints and exports. It takes a while to build and has 60 turns at most. A

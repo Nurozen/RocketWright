@@ -17,9 +17,9 @@ export interface QuickChoice {
 
 export const QUICK_DEFAULT: QuickChoice = { format: "stl", instances: null };
 
-/** The flyout's `export_file` request for the component: the choice, defaults for the rest. `part` is the custom part it places, when it places one. */
-export function quickRequest(id: string, choice: QuickChoice, part: string | null = null): ExportPartOptions & { format: PartFormat } {
-  return partRequest([id], { ...DEFAULT_PANEL, format: choice.format, instances: choice.instances }, part) as ExportPartOptions & { format: PartFormat };
+/** The flyout's `export_file` request for the component: the choice, defaults for the rest. `part` is the custom part it places, when it places one; `own`, that it gives the part values of its own, which the file then has. */
+export function quickRequest(id: string, choice: QuickChoice, part: string | null = null, own = false): ExportPartOptions & { format: PartFormat } {
+  return partRequest([id], { ...DEFAULT_PANEL, format: choice.format, instances: choice.instances }, part, own ? id : null) as ExportPartOptions & { format: PartFormat };
 }
 
 /** R7.4's format names: `EXPORT_FILE_TYPES` labels, the same words Fabricate's cards use. */

@@ -25,6 +25,14 @@ export function callFailure(e: unknown): Said {
     const of = found.slice(0, MISTAKES).map((d) => `${d.line == null ? "" : `Line ${d.line}: `}${d.message.replace(/\.?$/, ".")}`);
     return { messages: [`\`${errors[1]!}\` has errors, so ${errors[2]!}.`, ...of], hint: "Mend the file where it was changed, or go back to an earlier step of the design history." };
   }
+  const unbuilt = e.api.diagnostics?.find((d) => d.code === "RW-E160");
+  if (unbuilt !== undefined) {
+    const why = /^the part `[^`]+` comes out without (.+)$/.exec(unbuilt.message);
+    return {
+      messages: why === null ? [text] : [`${text.replace(/, as it comes out without .+$/, "").replace(/^t/, "T")}: it comes out without ${why[1]!.replace(/\.?$/, ".")}`],
+      hint: "Open the part to mend or delete what does not build, or suppress it if the part is meant to be without it.",
+    };
+  }
   const held = /^(`\S+`) was changed on disk and is not read yet, because (.+) has errors; nothing is written\.?$/.exec(text);
   if (e.api.code === "conflict" && held !== null) return { messages: [`${held[1]!} was changed on disk and is not read yet, because ${held[2]!} has errors. Nothing was written.`], hint: `Mend ${held[2]!} first.` };
   return { messages: [text], hint: e.api.code === "conflict" ? "Look at what is there now, and try again." : null };

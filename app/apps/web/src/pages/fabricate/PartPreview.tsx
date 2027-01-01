@@ -207,7 +207,7 @@ export function PartPreview({ store, client, ui }: { store: AppStore; client: Rp
     const fit = bedFit(out);
     return fit === null || !fit.fits || req.phase !== "ready" ? null : hangingPieces(fit.loose, answer?.preview.solids);
   }, [out, answer, req.phase]);
-  const verdict = useMemo(() => bedVerdict(out, { index: componentIndex(evaluated), out, parts: partNames(list) }, hanging), [out, evaluated, hanging, list]);
+  const verdict = useMemo(() => bedVerdict(out, { index: componentIndex(evaluated), out, parts: partNames(list, evaluated) }, hanging), [out, evaluated, hanging, list]);
   const solidCount = answer?.preview.solids.length ?? 0;
 
   // The bar tooling's probe: reads, never drives.

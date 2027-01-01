@@ -8,7 +8,7 @@ import type { ExportFileRequest, schema } from "@rw/contracts";
 import { act } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { componentRef } from "../../state/index.ts";
-import type { RpcLike } from "../../state/rpc.ts";
+import { RpcCallError, type RpcLike } from "../../state/rpc.ts";
 import type { AppStore } from "../../state/store.ts";
 import { allByTestId as qa, byTestId as q, renderInto, unmountAll } from "../../testing/render.tsx";
 import { clearQuickAnswer, clearQuickPictures, QuickExport, QuickExportContext } from "../assembly/QuickExport.tsx";
@@ -80,11 +80,14 @@ afterEach(async () => {
 
 describe("what is picked in the tree", () => {
   it("stands for components, or for one custom part, never for both", () => {
-    expect(choiceOf(["body", "fins"], COMPONENTS)).toEqual({ components: ["body", "fins"], part: null, leftOut: [] });
-    expect(choiceOf(["tray"], COMPONENTS)).toEqual({ components: [], part: "sled", leftOut: [] });
-    expect(choiceOf(["tray", "body"], COMPONENTS)).toEqual({ components: ["body"], part: null, leftOut: ["tray"] });
-    expect(choiceOf(["tray", "lights"], COMPONENTS)).toEqual({ components: [], part: "sled", leftOut: ["lights"] });
-    expect(choiceOf([], COMPONENTS)).toEqual({ components: [], part: null, leftOut: [] });
+    expect(choiceOf(["body", "fins"], COMPONENTS)).toEqual({ components: ["body", "fins"], part: null, at: null, leftOut: [] });
+    expect(choiceOf(["tray"], COMPONENTS)).toEqual({ components: [], part: "sled", at: null, leftOut: [] });
+    expect(choiceOf(["tray", "body"], COMPONENTS)).toEqual({ components: ["body"], part: null, at: null, leftOut: ["tray"] });
+    expect(choiceOf(["tray", "lights"], COMPONENTS)).toEqual({ components: [], part: "sled", at: null, leftOut: ["lights"] });
+    // Picked where the rocket has it, a part is exported as it is there; in two places it is two sizes.
+    expect(choiceOf(["lights"], COMPONENTS)).toEqual({ components: [], part: "carrier", at: "lights", leftOut: [] });
+    expect(choiceOf(["lights", "aft"], [...COMPONENTS, { ...COMPONENTS.at(-1)!, id: "aft" }])).toMatchObject({ part: "carrier", at: null, leftOut: [] });
+    expect(choiceOf([], COMPONENTS)).toEqual({ components: [], part: null, at: null, leftOut: [] });
   });
 });
 
@@ -202,17 +205,54 @@ describe("a custom part in Fabricate", () => {
     expect(store.getState().fabricate).toMatchObject({ components: ["body"], part: null });
   });
 
-  it("says what is left out of a mixed pick, and that a placement's own values are not in the file", async () => {
+  it("says what is left out of a mixed pick, and exports a placement at its own values or the part's", async () => {
     const store = storeOf();
-    const { client } = fake();
+    const { client, calls } = fake();
     await mount(store, client);
     act(() => store.getState().selection.select([componentRef("body"), componentRef("tray")], "tree"));
     expect(store.getState().fabricate).toMatchObject({ components: ["body"], part: null, leftOut: ["tray"] });
     expect(text("fabricate.left-out")).toBe("Tray is left out: a custom part is exported by itself.");
     act(() => store.getState().selection.select([componentRef("lights")], "tree"));
-    expect(store.getState().fabricate).toMatchObject({ components: [], part: "carrier", leftOut: [] });
+    expect(store.getState().fabricate).toMatchObject({ components: [], part: "carrier", at: "lights", leftOut: [] });
     expect(q("fabricate.left-out")).toBeNull();
-    expect(text("fabricate.own-values")).toBe("Light carrier gives the part values of its own. The file has the part's own values.");
+    expect(text("fabricate.own-values")).toBe("ValuesThe part's ownAs Light carrier has it");
+    await act(async () => calls[0]!.reject(new Error("superseded")));
+    expect(calls.at(-1)!.params).toEqual({ projectId: "p", format: "stl", part: "carrier", components: ["lights"], dry_run: true });
+    await act(async () => calls.at(-1)!.resolve(partDry("lights")));
+    expect(text("fabricate.subtitle")).toBe("Carrier as Light carrier has it · 1 STL file");
+    expect(text("fabricate.files.row")).toContain("Light carrier");
+    await act(async () => {
+      const select = q("fabricate.values-of") as HTMLSelectElement;
+      select.value = "";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(calls.at(-1)!.params).toEqual({ projectId: "p", format: "stl", part: "carrier", dry_run: true });
+    const message = "the file has the part `carrier` with the values of its document; in the rocket `lights` has carrier (gap = 0.002 m)";
+    await act(async () => calls.at(-1)!.resolve({ ...partDry("carrier"), diagnostics: [{ code: "RW-W307", severity: "warning", message }] } as schema.ExportOut));
+    expect(text("fabricate.warning")).toContain("The rocket has Carrier at other values than this file. Light carrier has it with gap = 0.002 m. Under Values, choose Light carrier to export it as it is there.");
+  });
+
+  it("has the part's own values again when the component whose it had is gone", async () => {
+    const store = storeOf();
+    const { client, calls } = fake();
+    store.getState().fabricate.setComponents(["lights"]);
+    await mount(store, client);
+    await act(async () => store.setState((s) => ({ ...s, project: { ...s.project, snapshot: { ...s.project.snapshot, evaluated: { ...s.project.snapshot!.evaluated, components: KIT_COMPONENTS } } as never } })));
+    await act(async () => calls[0]!.reject(new Error("superseded")));
+    expect(store.getState().fabricate).toMatchObject({ part: "carrier", at: null });
+    expect(calls.at(-1)!.params).toEqual({ projectId: "p", format: "stl", part: "carrier", dry_run: true });
+  });
+
+  it("says what a part is without that is not exported for it, and what to do", async () => {
+    const store = storeOf();
+    const { client, calls } = fake();
+    store.getState().fabricate.setPart("spare");
+    await mount(store, client);
+    const diagnostics = [{ code: "RW-E160", severity: "error", message: "the part `spare` comes out without `Round`: it is too large", hint: "Mend or delete it with part_edit; `part_get` says more of each." }] as schema.Diagnostic[];
+    await act(async () => calls[0]!.reject(new RpcCallError("api_error", "the part `spare` is not exported, as it comes out without `Round`", { code: "invalid_input", message: "", diagnostics })));
+    const said = "The part spare is not exported: it comes out without Round: it is too large. Open the part to mend or delete what does not build, or suppress it if the part is meant to be without it.";
+    expect(text("fabricate.error")).toBe(said);
+    expect((q("fabricate.export") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("asks again when the history moves on, though the rocket is the same", async () => {
@@ -244,7 +284,7 @@ describe("a custom part in Fabricate", () => {
     const { client, calls } = fake();
     store.getState().fabricate.setComponents(["body"]);
     await mount(store, client);
-    await act(async () => calls[0]!.resolve(kitDry({ skipped: ["tray"], skipped_reasons: [{ id: "tray", reason: "A custom part is exported by itself (`rw export step <path> --part sled`)." }] })));
+    await act(async () => calls[0]!.resolve(kitDry({ skipped: ["tray"], skipped_reasons: [{ id: "tray", reason: "A custom part is exported by itself (`rw export stl <path> --part sled`)." }] })));
     expect(text("fabricate.skipped-note")).toBe("Skipped Tray · A custom part is exported by itself.");
   });
 });
@@ -269,8 +309,9 @@ describe("ways in", () => {
         <QuickExport store={store} id="lights" />
       </QuickExportContext.Provider>,
     );
-    expect(calls[0]!.params).toEqual({ projectId: "p", format: "stl", part: "carrier", dry_run: true });
-    await act(async () => calls[0]!.resolve({ ...partDry("carrier"), threads: [THREADS[1]!] }));
+    // As the rocket has it here.
+    expect(calls[0]!.params).toEqual({ projectId: "p", format: "stl", part: "carrier", components: ["lights"], dry_run: true });
+    await act(async () => calls[0]!.resolve({ ...partDry("lights"), threads: [THREADS[1]!] }));
     expect(q("quick-export.threads")!.textContent).toContain("still to be tapped");
     expect(q("quick-export.instances")).toBeNull();
     expect(q("quick-export")!.textContent).toContain("As drawn · Tolerance 0.02 mm");

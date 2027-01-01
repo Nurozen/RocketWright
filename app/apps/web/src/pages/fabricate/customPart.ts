@@ -16,6 +16,8 @@ export interface ExportChoice {
   components: string[];
   /** The part document's id. */
   part: string | null;
+  /** The component whose values of the part the file has; null for those of its document. */
+  at: string | null;
   /** Components that were picked too and cannot go in the same export. */
   leftOut: string[];
 }
@@ -29,9 +31,12 @@ export function choiceOf(ids: readonly string[], components: readonly EvalCompon
   const picked = [...new Set(ids)];
   const custom = picked.filter((id) => documents.get(id) != null);
   const typed = picked.filter((id) => !custom.includes(id));
-  if (typed.length > 0) return { components: typed, part: null, leftOut: custom };
+  if (typed.length > 0) return { components: typed, part: null, at: null, leftOut: custom };
   const part = documents.get(custom[0] ?? "") ?? null;
-  return { components: [], part, leftOut: custom.filter((id) => documents.get(id) !== part) };
+  // What was pointed at is the part as the rocket has it there. Two places of one part are two sizes of it, and the warning says so.
+  const here = custom.filter((id) => documents.get(id) === part);
+  const at = part !== null && here.length === 1 ? (ownValues(part, components).find((c) => c.id === here[0])?.id ?? null) : null;
+  return { components: [], part, at, leftOut: custom.filter((id) => documents.get(id) !== part) };
 }
 
 /** Why some of what was picked is not in the export; null when all of it is. */
@@ -40,12 +45,19 @@ export function leftOutLine(names: readonly string[], part: boolean): string | n
   return `${listWords(names)} ${names.length === 1 ? "is" : "are"} left out: ${part ? "custom parts are exported one at a time" : "a custom part is exported by itself"}.`;
 }
 
-/** The custom parts' names by id. */
-export const partNames = (list: PartList): PartNames => new Map((list ?? []).map((p) => [p.id, p.name]));
+/** The custom parts' names by id, and those of the components that place one: a file with a component's values is named after it. */
+export const partNames = (list: PartList, components: readonly EvalComponent[] | null | undefined): PartNames =>
+  new Map([...(components ?? []).filter((c) => documentOf(c) !== null), ...(list ?? [])].map((p) => [p.id, p.name]));
 
-/** The rocket's name for a part, where it gives the part values of its own: those are not in the file. */
-export function ownValues(part: string, components: readonly EvalComponent[] | null | undefined): string[] {
-  return (components ?? []).flatMap((c) => (c.shape.type === "part" && c.shape.document === part && Object.keys(c.shape.params ?? {}).length > 0 ? [c.name] : []));
+/** The components that give the part values of their own: another part than the one of its document. */
+export function ownValues(part: string, components: readonly EvalComponent[] | null | undefined): { id: string; name: string }[] {
+  return (components ?? []).flatMap((c) => (c.shape.type === "part" && c.shape.document === part && Object.keys(c.shape.params ?? {}).length > 0 ? [{ id: c.id, name: c.name }] : []));
+}
+
+/** What an export of a custom part is called: `Carrier`, or `Carrier as Light carrier has it`. */
+export function partSubject(part: string, at: string | null, names: PartNames): string {
+  const name = names.get(part) ?? part;
+  return at === null ? name : `${name} as ${names.get(at) ?? at} has it`;
 }
 
 /**

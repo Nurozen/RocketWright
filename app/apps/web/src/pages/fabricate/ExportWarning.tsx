@@ -37,7 +37,7 @@ export function ExportWarning({ d, names, testId, className }: { d: ExportDiagno
 export function ExportWarnings({ store, out, testId, className }: { store: AppStore; out: ExportOut | null; testId: string; className?: string }) {
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const list = useAppState(store, (s) => s.parts.list);
-  const names: WarningNames = { index: componentIndex(evaluated), out, parts: partNames(list) };
+  const names: WarningNames = { index: componentIndex(evaluated), out, parts: partNames(list, evaluated) };
   return (
     <>
       {warningsOf(out).map((d, i) => (

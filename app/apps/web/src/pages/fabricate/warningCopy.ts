@@ -1,5 +1,5 @@
 /**
- * The export warnings (`RW-W300` to `RW-W306`, R6.2) in the product's voice.
+ * The export warnings (`RW-W300` to `RW-W307`, R6.2) in the product's voice.
  *
  * The engine words each warning for its CLI and agents: ids in backticks, a
  * lower-case sentence, a hint that names flags. The app says the same thing
@@ -43,6 +43,7 @@ export const WARNING_TITLE: Readonly<Record<string, string>> = {
   "RW-W304": "Sealed cavity",
   "RW-W305": "STEP volume differs",
   "RW-W306": "Row longer than the bed",
+  "RW-W307": "Not as the rocket has it",
 };
 
 /** A warning's short name for the summary (`1 warning · Loose parts`); its code when there is none. */
@@ -227,6 +228,19 @@ const READERS: Readonly<Record<string, Reader>> = {
       lead: `Side by side, the ${m[1]!} parts in ${m[2]!} make a row ${m[3]!} mm long, longer than the print bed.`,
       detail: `The file lays its parts in one row along X; the bed is ${times(m[4]!)} mm.`,
       remedy: `${bedRemedy(names)}, move some parts to another plate in your slicer, or export ${ofPart(names.out) ? "STL, one file a body" : "fewer parts per file"}. The file is still written.`,
+    };
+  },
+  // the file has the part `a` with the values of its document; in the rocket `far` has a (length = 0.03 m); `aft` has a (length = 0.04 m)
+  "RW-W307": (d, names) => {
+    const m = /^the file has the part `([^`]+)` with the values of its document; in the rocket (`.+)$/.exec(d.message);
+    if (m === null) return null;
+    const each = m[2]!.split(/; (?=`)/).map((s) => /^`([^`]+)` has .+? \((.+)\)$/.exec(s));
+    if (each.some((e) => e === null)) return null;
+    const has = each.map((e) => ({ name: nameOf(names.index, e![1]!), values: e![2]! }));
+    return {
+      lead: `The rocket has ${solidName(names, m[1]!)} at other values than this file.`,
+      detail: `${has.map((h) => `${h.name} has it with ${h.values}`).join("; ")}.`,
+      remedy: `Under Values, choose ${has.length === 1 ? has[0]!.name : "the component"} to export it as it is there.`,
     };
   },
 };

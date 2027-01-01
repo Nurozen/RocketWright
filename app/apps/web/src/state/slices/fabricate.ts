@@ -28,11 +28,11 @@ const FLAT: readonly PartFormat[] = ["dxf", "svg"];
 const OF_PARTS: readonly PartFormat[] = ["step"];
 
 export function createFabricateSlice(ctx: SliceCtx): FabricateSlice {
-  const choose = ({ components, part, leftOut }: ExportChoice): void => {
+  const choose = ({ components, part, at, leftOut }: ExportChoice): void => {
     ctx.patch("fabricate", (f) => {
-      const lost = part !== null ? FLAT : f.part !== null ? OF_PARTS : [];
+      const lost = part !== null ? (part === f.part ? [] : FLAT) : f.part !== null ? OF_PARTS : [];
       const panel: PanelOptions = lost.includes(f.panel.format) ? { ...f.panel, format: "stl" } : f.panel;
-      return { components, part, leftOut, panel };
+      return { components, part, at, leftOut, panel };
     });
   };
   const fromTree = (ids: readonly string[]): ExportChoice => choiceOf(ids, ctx.get().project.snapshot?.evaluated?.components);
@@ -40,6 +40,7 @@ export function createFabricateSlice(ctx: SliceCtx): FabricateSlice {
     previous: null,
     components: [],
     part: null,
+    at: null,
     leftOut: [],
     panel: DEFAULT_PANEL,
     view: "files",
@@ -54,7 +55,7 @@ export function createFabricateSlice(ctx: SliceCtx): FabricateSlice {
       const picked = selectedComponentIds(ctx.get().selection.refs);
       const open = ctx.get().parts.open;
       // From the Parts page it is the part on screen, whatever the tree has selected.
-      if (from === "parts" && open !== null) choose({ components: [], part: open, leftOut: [] });
+      if (from === "parts" && open !== null) choose({ components: [], part: open, at: null, leftOut: [] });
       else if (picked.length > 0) choose(fromTree(picked));
       ctx.patch("fabricate", {
         ...(COVERS_CHAT.has(from) ? {} : { previous: from }),
@@ -68,8 +69,8 @@ export function createFabricateSlice(ctx: SliceCtx): FabricateSlice {
       choose(fromTree(ids));
       ctx.patch("fabricate", { result: null, cancelled: false, conflict: null });
     },
-    setPart(part): void {
-      choose({ components: [], part, leftOut: [] });
+    setPart(part, at = null): void {
+      choose({ components: [], part, at, leftOut: [] });
       ctx.patch("fabricate", { result: null, cancelled: false, conflict: null });
     },
     setPanel(patch): void {
