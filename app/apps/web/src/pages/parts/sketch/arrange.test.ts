@@ -3,7 +3,7 @@ import { through, type Box } from "./arrange.ts";
 import type { Sheet } from "./frame.ts";
 import { geometryOf, runsOf, type Geo } from "./geom.ts";
 import { sketchFields, type Constraint, type P2 } from "./model.ts";
-import { dimensionPaths, labelAt, layOut, type Plan } from "./paint.ts";
+import { dimensionPaths, labelAt, layOut, numbersReach, type Plan } from "./paint.ts";
 
 // The electronics sled's battery cradle with the two places of its strap slots taken out, as `s-parts-sketch` opens it.
 const box = (ids: readonly string[], lines: readonly string[], [x0, y0, x1, y1]: readonly [number, number, number, number]) => [
@@ -40,7 +40,7 @@ const ALL = geometryOf(CRADLE, null);
 
 /** The canvas in a window of this size, as the sled is framed in it: its pixels for a millimetre and where the origin is. */
 const WINDOWS = { "1280x800": [638, 460, 3.31, 61, 226], "1440x900": [798, 560, 4.14, 76, 275], "1536x1024": [893, 640, 4.64, 85, 314] } as const;
-const sheetOf = ([w, h, scale, x, y]: (typeof WINDOWS)[keyof typeof WINDOWS]): Sheet => ({ w, h, scale, to: (p) => ({ x: x + p[0] * scale, y: y - p[1] * scale }), from: (a, b) => [(a - x) / scale, (y - b) / scale] });
+const sheetOf = ([w, h, scale, x, y]: readonly [number, number, number, number, number]): Sheet => ({ w, h, scale, to: (p) => ({ x: x + p[0] * scale, y: y - p[1] * scale }), from: (a, b) => [(a - x) / scale, (y - b) / scale] });
 
 /** The field of a new size from the middle line to the upper slot, its number left of it. */
 const FIELD: Plan["field"] = { id: null, dimension: { type: "distance", of: ["p105", "x_axis"] }, offset: [-13, 0], text: "12 mm", why: null, twice: false };
@@ -101,6 +101,23 @@ describe.each(Object.entries(WINDOWS))("the cradle in a window of %s", (_, size)
     // Near enough to be read with it.
     expect(Math.abs(s.field!.at[0] - from[0]) - 42).toBeLessThan(50);
     expect(Math.abs(s.field!.at[1] - (from[1] + to[1]) / 2)).toBeLessThan(60);
+  });
+
+  it("says what its numbers reach, for the view to take in with the drawing: every one of them", () => {
+    const room: P2 = [sheet.w * 0.8, sheet.h * 0.7];
+    const drawn: P2[] = [[78, -20], [148, 20]];
+    const reach = [...drawn, ...numbersReach(CRADLE, ALL, "mm", {}, drawn, room)];
+    const [x, y] = [0, 1].map((k) => [Math.min(...reach.map((p) => p[k]!)), Math.max(...reach.map((p) => p[k]!))] as P2) as [P2, P2];
+    // The view fitted to that.
+    const scale = Math.min(room[0] / (x[1] - x[0]), room[1] / (y[1] - y[0]));
+    const fitted = sheetOf([sheet.w, sheet.h, scale, sheet.w / 2 - ((x[0] + x[1]) / 2) * scale, sheet.h / 2 + ((y[0] + y[1]) / 2) * scale]);
+    for (const c of seen(plan(fitted, { field: null, shown: [], covered: [] })).chips) {
+      expect(c.box.at[0] - c.box.half[0], c.id).toBeGreaterThan(0);
+      expect(c.box.at[0] + c.box.half[0], c.id).toBeLessThan(sheet.w);
+      expect(c.box.at[1] - c.box.half[1], c.id).toBeGreaterThan(0);
+      expect(c.box.at[1] + c.box.half[1], c.id).toBeLessThan(sheet.h);
+    }
+    expect(y[1]).toBeGreaterThan(22);
   });
 
   it("does not move the other numbers for what is pointed at, and keeps them off what stands over the view", () => {

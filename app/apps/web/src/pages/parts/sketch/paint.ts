@@ -4,7 +4,7 @@
  * whole sketch takes more of a frame than there is to spare.
  */
 import type { Units } from "../../../state/types.ts";
-import { arrange, CHIP_H, type Box, type Chip, type Typed } from "./arrange.ts";
+import { arrange, CHIP_H, reachOf, type Box, type Chip, type Typed } from "./arrange.ts";
 import { marksOf, type Mark } from "./constrain.ts";
 import { kindOf, linesOf, measure, type DimensionLines } from "./dims.ts";
 import type { Sheet } from "./frame.ts";
@@ -94,6 +94,21 @@ export function layOut({ fields, sheet, units, labels, field, shown, near, cover
   const offsetOf = (id: string): P2 => got.offsets.get(id) ?? [0, 0];
   const wide = new Map(chips.map((c) => [c.d.id, c.w]));
   return { gap, offsetOf, linesFor: (d) => linesOf(d, all, offsetOf(d.id), gap, [wide.get(d.id) ?? 0, CHIP_H]), marks, spots: got.marks.map(px), ties: got.marks.map((p, i) => tie(all.get(marks[i]!.of)!, p)), typed: got.field === null ? null : px(got.field), kept: got.kept };
+}
+
+/** What a sketch's numbers and their lines reach (mm), for the view to take in with `drawn`. They keep their size on the canvas, so it hangs on how far off `drawn` and they are seen from: here fitted in `room` pixels. */
+export function numbersReach(fields: SketchFields, all: Geometry, units: Units, labels: Plan["labels"], drawn: readonly P2[], room: P2): P2[] {
+  const bounds = extent(all);
+  const chips = chipsOf(fields, all, units, labels);
+  let reach: P2[] = [];
+  for (let pass = 0; pass < 3; pass++) {
+    const every = [...drawn, ...reach];
+    const [wide, tall] = [0, 1].map((k) => Math.max(...every.map((p) => p[k]!)) - Math.min(...every.map((p) => p[k]!))) as [number, number];
+    const gap = Math.max(wide / room[0], tall / room[1]);
+    if (chips.length === 0 || !(gap > 0) || !Number.isFinite(gap)) return [];
+    reach = reachOf(chips, arrange({ all, gap, view: null, covered: [] }, { chips, marks: [], field: null, centre: bounds === null ? [0, 0] : mid(bounds.min, bounds.max) }), all, gap);
+  }
+  return reach;
 }
 
 export const pathOf = (sheet: Sheet, run: readonly P2[]): string => {

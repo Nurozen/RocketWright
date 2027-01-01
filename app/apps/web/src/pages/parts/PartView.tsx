@@ -10,7 +10,7 @@ import { useAppState, type AppStore } from "../../state/store.ts";
 import type { KernelMeshDeps } from "../../viewport/kernel-source.ts";
 import { SectionBar } from "../../viewport/SectionBar.tsx";
 import type { TopoKind } from "../../viewport/topo.ts";
-import { buildTopoIndex, edgeAt, flatNormal, topoOf } from "../../viewport/topoPick.ts";
+import { buildTopoIndex, edgeAt, flatNormal, project, topoOf, type PickCamera } from "../../viewport/topoPick.ts";
 import { cameraBasis } from "../../viewport/views.ts";
 import { overlayOpen } from "../assembly/partOps.ts";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
@@ -33,6 +33,7 @@ import { axesOf, framePose, isFlat, SHEET, sheetOf, toPart, type SketchFrame } f
 import { extent, geometryOf } from "./sketch/geom.ts";
 import type { P2, SketchFields } from "./sketch/model.ts";
 import { PlanePicker } from "./sketch/PlanePicker.tsx";
+import { numbersReach } from "./sketch/paint.ts";
 import { SketchPicks } from "./SketchPicks.tsx";
 import { SketchView } from "./sketch/SketchView.tsx";
 
@@ -49,10 +50,30 @@ const SMALL = 0.25;
 /** Half of the sheet an empty part's first sketch begins with (mm). */
 const SHEET_MM = 60;
 
+/** A place on the part as the view's world has it. */
+const worldOf = (v: THREE.Vector3): [number, number, number] => [v.x, v.z, -v.y];
+
+/** Where such a place is on a sketch. */
+const onSketch = (at: SketchFrame, [x, y, z]: readonly [number, number, number]): P2 => {
+  const v = new THREE.Vector3(x, 0 - z, y).sub(at.origin);
+  return [v.dot(at.x), v.dot(at.y)];
+};
+
+/** Nothing of the bodies is past the edge of the canvas. */
+export function allInView(bodies: readonly PartBodyMesh[], camera: PickCamera): boolean {
+  return bodies.every(({ mesh: { positions } }) => {
+    const step = 3 * Math.max(1, Math.floor(positions.length / 3 / 2000));
+    for (let i = 0; i < positions.length; i += step) {
+      const p = project(camera, [positions[i]!, positions[i + 1]!, positions[i + 2]!]);
+      if (p === null || p.x < 0 || p.y < 0 || p.x > camera.w || p.y > camera.h) return false;
+    }
+    return true;
+  });
+}
+
 /** World points to frame for a sketch: the part and what is drawn on it; the drawing alone where it is small on it. */
 export function aroundSketch(at: SketchFrame, fields: SketchFields, box: THREE.Box3 | null): PreviewLook["around"] {
-  const world = (v: THREE.Vector3): [number, number, number] => [v.x, v.z, -v.y];
-  const corners = (min: P2, max: P2): [number, number, number][] => [min, [max[0], min[1]] as P2, max, [min[0], max[1]] as P2].map((p) => world(toPart(at, p)));
+  const corners = (min: P2, max: P2): [number, number, number][] => [min, [max[0], min[1]] as P2, max, [min[0], max[1]] as P2].map((p) => worldOf(toPart(at, p)));
   const drawn = extent(geometryOf(fields, null));
   if (box === null || box.isEmpty()) return drawn === null ? corners([-SHEET_MM, -SHEET_MM], [SHEET_MM, SHEET_MM]) : corners(...grown(drawn, 0.35));
   if (drawn === null) return undefined;
@@ -389,9 +410,32 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   );
 
   const fit = useCallback(() => {
-    if (takeIn()) viewRef.current?.setLook(lookOf(ui, around.current));
-    viewRef.current?.fitView();
-  }, [ui, takeIn]);
+    const view = viewRef.current;
+    if (takeIn() && view !== null) {
+      const fields = store.getState().parts.sketch!.fields!;
+      const on = atRef.current ?? SHEET;
+      const drawn = Array.isArray(around.current) ? around.current : cornersOf(sceneRef.current?.scene.box ?? new THREE.Box3());
+      const { w, h } = view.pickCamera();
+      const reach = numbersReach(fields, geometryOf(fields, null), store.getState().ui.units, ui.sketch.get().labels, drawn.map((p) => onSketch(on, p)), [w * (FIT.x1 - FIT.x0), h * (FIT.y1 - FIT.y0)]);
+      if (reach.length > 0) around.current = [...drawn, ...reach.map((p) => worldOf(toPart(on, p)))];
+      view.setLook(lookOf(ui, around.current));
+    }
+    view?.fitView();
+  }, [ui, store, takeIn]);
+
+  // A part that was whole in the view and has grown out of it is fitted again, from where it is looked at. One that
+  // the person is close to, or is trying sizes on, stays as they have it.
+  const settled = dialog === null && sketch === null && bar === null;
+  const lastWhole = useRef<{ part: string; bodies: readonly PartBodyMesh[] } | null>(null);
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!settled || view === null || shape === null || shape.keys !== own) return;
+    const was = lastWhole.current;
+    lastWhole.current = { part: shape.part, bodies: shape.bodies };
+    if (was === null || was.part !== shape.part || was.bodies === shape.bodies) return;
+    const camera = view.pickCamera();
+    if (allInView(was.bodies, camera) && !allInView(shape.bodies, camera)) view.fitView();
+  }, [settled, shape, own]);
   const latest = useRef(model);
   latest.current = model;
   useEffect(() => {

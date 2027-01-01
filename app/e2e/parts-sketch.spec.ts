@@ -213,6 +213,29 @@ test("K04, K05, K08, K09: what can move is moved, sized until nothing can, shown
   await shaped(page, "sled");
 });
 
+test("F takes in the numbers of a sketch with its drawing", async ({ page }) => {
+  test.skip(!real, "the numbers stand where the solver has the drawing");
+  test.skip(!(await openPart(page, night.aux, "sled")), "the part's view needs a renderer");
+  await openCradle(page);
+  const canvas = page.getByTestId("parts.view").locator("canvas");
+  const outside = async (): Promise<string[]> => {
+    const all = (await canvas.boundingBox())!;
+    const out: string[] = [];
+    for (const d of await page.getByTestId("sketch.dimension").all()) {
+      const b = await d.boundingBox();
+      if (b === null || b.x < all.x || b.y < all.y || b.x + b.width > all.x + all.width || b.y + b.height > all.y + all.height) out.push((await d.textContent()) ?? "?");
+    }
+    return out;
+  };
+  // One that is put well off the drawing, by the keys that move it.
+  const label = page.getByTestId("sketch.dimension").first();
+  await label.focus();
+  for (let i = 0; i < 80 && (await outside()).length === 0; i++) await page.keyboard.press("ArrowUp");
+  expect(await outside()).toHaveLength(1);
+  await page.keyboard.press("f");
+  await expect.poll(outside).toEqual([]);
+});
+
 test("K06, K07: what is inferred is shown before the click, and a constraint goes on from either side", async ({ page }) => {
   test.skip(!real, "the solver is the worker's");
   test.skip(!(await openPart(page, night.aux, "sled")), "the part's view needs a renderer");

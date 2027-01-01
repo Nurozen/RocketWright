@@ -2,7 +2,7 @@ import * as THREE from "three/webgpu";
 import { describe, expect, it } from "vitest";
 import { pickCamera } from "../../../viewport/topoPick.ts";
 import { FILE_TO_WORLD } from "../../fabricate/previewScene.ts";
-import { aroundSketch } from "../PartView.tsx";
+import { allInView, aroundSketch } from "../PartView.tsx";
 import { slab } from "../slabMeshes.ts";
 import { axesOf, framePose, isFlat, SHEET, sheetOf, toPart } from "./frame.ts";
 import { Draft, emptySketch } from "./model.ts";
@@ -32,6 +32,18 @@ describe("where a sketch lies", () => {
     expect(px.y).toBeLessThan(300);
     expect(sheet.from(px.x, px.y)).toEqual([expect.closeTo(10), expect.closeTo(20)]);
     expect(sheet.to([1, 0])!.x - sheet.to([0, 0])!.x).toBeCloseTo(sheet.scale, 1);
+  });
+});
+
+describe("a part that grows", () => {
+  it("is known to be past the edge of the canvas", () => {
+    const camera = new THREE.PerspectiveCamera(24, 4 / 3, 0.1, 1e4);
+    camera.position.set(0, 0, 300);
+    camera.updateMatrixWorld();
+    const seen = pickCamera(camera, FILE_TO_WORLD, { w: 800, h: 600 });
+    const mesh = slab();
+    const longer = { ...mesh, positions: mesh.positions.map((v, i) => (i % 3 === 0 ? v * 40 : v)) };
+    expect([allInView([{ body: "b", mesh }], seen), allInView([{ body: "b", mesh: longer }], seen), allInView([], seen)]).toEqual([true, false, true]);
   });
 });
 

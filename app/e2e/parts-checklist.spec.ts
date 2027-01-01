@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { REPO } from "./aux-project.ts";
 import { Hand } from "./parts-by-hand.ts";
-import { addPart, inSight, nightLaunch, openPart, real, shaped, workerHere, type NightLaunch } from "./parts-helpers.ts";
+import { addPart, inSight, nightLaunch, openPart, real, shaped, things, workerHere, type NightLaunch } from "./parts-helpers.ts";
 
 const SLOW = { timeout: 90_000 };
 let night: NightLaunch;
@@ -104,6 +104,13 @@ test("K22: the table says each parameter's name, value and unit and rebuilds the
   };
   await put("sled_length", "160", "160 mm");
   expect(size()[0]).toBeCloseTo(160, 3);
+  // One so long that it would leave the view is fitted to it again, from where it was looked at.
+  const ends = async (): Promise<number> => (await things(page, "vertex")).filter((t) => t.at !== null).length;
+  const before = await ends();
+  const from = await page.getByTestId("parts.view-cube").getAttribute("data-view");
+  await put("sled_length", "420", "420 mm");
+  await expect.poll(ends, "its corners are in sight still").toBeGreaterThanOrEqual(before - 2);
+  await expect(page.getByTestId("parts.view-cube")).toHaveAttribute("data-view", from!);
   // The rocket's, and the part's own by its bare name.
   await put("sled_length", "= c.electronics_bay.length - 120 mm", "= c.electronics_bay.length - 120 mm");
   expect(size()[0]).toBeCloseTo(160, 3);
@@ -126,7 +133,7 @@ test("K22: the table says each parameter's name, value and unit and rebuilds the
   await expect(page.getByTestId("sketch.field.why")).toHaveText("There is no parameter no_such_name.");
   await page.keyboard.press("Escape");
   await page.getByTestId("sketch.cancel").click();
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     const last = (await page.getByTestId("history.step").last().textContent())!;
     await page.getByTestId("header.undo").click();
     await expect(page.getByTestId("history.step").last()).not.toHaveText(last, SLOW).catch(() => undefined);
