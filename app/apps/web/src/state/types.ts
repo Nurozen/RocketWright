@@ -46,6 +46,12 @@ export interface ProjectSlice {
 }
 
 /** Unsaved UI edits previewed through rw-wasm (and sidecar dry runs). */
+export type DraftSolids =
+  | { state: "checking" }
+  /** `delta` has what the comparison found, as findings of the check. */
+  | { state: "done"; report: schema.SolidsReport; delta: CheckDelta }
+  | { state: "failed"; message: string };
+
 export interface DraftSlice {
   ops: PatchOp[];
   label: string | null;
@@ -62,6 +68,8 @@ export interface DraftSlice {
   previewError: string | null;
   /** Sidecar `model.patch` dry-run delta for the current ops. */
   delta: CheckDelta | null;
+  /** How custom parts would fit and meet what is near them with the draft written; null until somebody asks (`compareSolids`). */
+  solids: DraftSolids | null;
   pending: boolean;
   error: string | null;
   engine: WasmStatus;
@@ -72,6 +80,8 @@ export interface DraftSlice {
   settled(): Promise<string | null>;
   /** A direct write answered with this `model_hash`: `settled` reports it until the push that shows it arrives. */
   noteLanded(hash: string): void;
+  /** Has the CAD worker compare the shapes as the draft has them, into `solids`. It takes seconds: ask once the draft has come to rest. One comparison runs at a time, and the answer for a draft that changed since is dropped. */
+  compareSolids(): Promise<void>;
   /** What `ops` would do, written nowhere; leaves the open draft alone. */
   dryRun(ops: readonly PatchOp[]): Promise<MutationOut>;
   /** Commits one direct edit after settling any open draft; rejects with a user-facing message. */

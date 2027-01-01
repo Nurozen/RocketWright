@@ -109,16 +109,22 @@ test("K27: a custom part is marked in the tree, placed by a click in the view, a
   }
   await expect(placement(page)).toHaveAttribute("data-on", "airframe.mid");
   await expect(placement(page)).toHaveAttribute("data-state", "edited");
-  // Seen before it is written: the balance moves aft, and the comparison is still to come.
+  // Seen before it is written: the balance moves aft, and the shapes are being compared.
   await expect(line("cg")).toHaveText(/ aft$/);
   await expect(line("stability")).toHaveText(/ −\d/);
-  await expect(page.getByTestId("placement.interference")).toContainText("Checked once placed");
+  await expect(page.getByTestId("placement.interference")).toContainText("Checking");
   expect(written("sled")!.attach).toEqual({ to: "electronics_bay.mid", at: "mid" });
 
   const offset = page.getByTestId("placement.x");
   await offset.fill("-12");
   await offset.press("Enter");
   await expect(offset).toHaveValue("-12 mm");
+  // What it meets there is said before the tick: the motor mount and its forward ring.
+  if (real) {
+    expect(await verdict(page)).toBe("bad");
+    await expect(page.getByTestId("placement.interference")).toContainText(/^Interference\s*Overlaps .+ and /);
+    expect(written("sled")!.attach).toEqual({ to: "electronics_bay.mid", at: "mid" });
+  }
   await offset.press("Enter");
   await expect(placement(page)).toHaveCount(0, SLOW);
   await expect.poll(() => written("sled")!.attach).toEqual({ to: "airframe.mid", at: "mid", offset: "-12 mm" });

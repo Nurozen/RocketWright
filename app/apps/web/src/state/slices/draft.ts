@@ -6,7 +6,7 @@
 import type { CheckReport, EvaluatedModel, MutationOut, PatchOp } from "@rw/contracts";
 import { createMutate, createRemoveComponent, mirrorHash, noteLanded } from "../mutate.ts";
 import { withPartNames } from "../partNames.ts";
-import type { DeepReadonly, DraftSlice, SliceCtx } from "../types.ts";
+import type { DeepReadonly, DraftSlice, DraftSolids, SliceCtx } from "../types.ts";
 
 /**
  * A later `replace` supersedes an earlier `replace` or `add` on the same path
@@ -40,6 +40,7 @@ export const EMPTY_DRAFT = {
   previewDeferred: false,
   previewError: null,
   delta: null,
+  solids: null,
   pending: false,
   error: null,
 } satisfies Partial<DraftSlice>;
@@ -47,6 +48,8 @@ export const EMPTY_DRAFT = {
 export function createDraftSlice(ctx: SliceCtx): DraftSlice {
   /** Bumps on every edit/discard so late dry-run answers are dropped. */
   let gen = 0;
+  /** The comparison of the shapes that is running, if one is. */
+  let comparing: Promise<void> = Promise.resolve();
   /** The commit in flight: `mutate` can settle a draft while Save is still answering, and ops must not apply twice. */
   let inFlight: { ops: readonly PatchOp[]; done: Promise<MutationOut> } | null = null;
   /** Writes what was edited while `inFlight` was on its way, after it lands. */
@@ -107,6 +110,7 @@ export function createDraftSlice(ctx: SliceCtx): DraftSlice {
         baseHash: s.draft.ops.length === 0 ? base : s.draft.baseHash,
         pending: true,
         error: null,
+        solids: null,
         ...preview(ctx, next),
       });
       try {
@@ -151,6 +155,26 @@ export function createDraftSlice(ctx: SliceCtx): DraftSlice {
       }
       // Answered before anyone asked, push still on its way: that write is in history, and the mirror is about to say so.
       return ctx.landed?.to ?? last;
+    },
+
+    compareSolids(): Promise<void> {
+      const my = gen;
+      const current = () => my === gen && ctx.get().draft.ops.length > 0;
+      if (!current()) return Promise.resolve();
+      ctx.patch("draft", { solids: { state: "checking" } });
+      comparing = comparing.then(async () => {
+        if (!current()) return;
+        let solids: DraftSolids;
+        try {
+          const { client, projectId } = ctx.conn();
+          const out = await client.call("model.patch", { projectId, ops: ctx.get().draft.ops, dry_run: true, solids: true });
+          solids = out.solids == null ? { state: "failed", message: "The session did not compare the shapes." } : { state: "done", report: out.solids, delta: out.delta };
+        } catch (e) {
+          solids = { state: "failed", message: e instanceof Error ? e.message : String(e) };
+        }
+        if (current()) ctx.patch("draft", { solids });
+      });
+      return comparing;
     },
 
     dryRun(ops: readonly PatchOp[]): Promise<MutationOut> {

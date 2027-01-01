@@ -4,7 +4,7 @@
  * changes. Nothing is worked out here but units and labels.
  */
 import type { CheckReport, schema } from "@rw/contracts";
-import type { DeepReadonly, DraftSlice, FlightNumbers, Placed, Units } from "../../state/index.ts";
+import type { DeepReadonly, DraftSlice, DraftSolids, FlightNumbers, Placed, Units } from "../../state/index.ts";
 import { lengthText, massText, volumeText } from "../parts/partUnits.ts";
 import { treeLabel } from "./ComponentTree.tsx";
 import type { Component } from "./placement.ts";
@@ -38,9 +38,32 @@ function namesOf(components: readonly Component[]): (r: DeepReadonly<schema.Soli
   };
 }
 
+/** What the comparison of the shapes finds, by code. */
+const OF_SOLIDS: ReadonlySet<string> = new Set([INTERFERENCE, NO_FIT, NOT_CHECKED, "RW-W154", "RW-W155", "RW-W156", "RW-W157"]);
+
+/**
+ * The check as it is with the draft: `check` has the preview's numbers and
+ * says nothing of the shapes, or says it of where the part was. Until they are
+ * compared as the draft has them, that is on its way; `fault` is why it cannot
+ * be.
+ */
+export function draftedCheck(check: Check | null, saved: Check | null, solids: DeepReadonly<DraftSolids> | null, fault: string | null = null): Check | null {
+  if (check === null) return null;
+  const rest = check.diagnostics.filter((d) => !OF_SOLIDS.has(d.code));
+  const unable = (message: string): Check => ({ ...check, solids: { state: "unavailable" }, diagnostics: [...rest, { code: NOT_CHECKED, severity: "warning", path: "", message } as schema.Diagnostic] });
+  if (fault !== null) return unable("The shapes are compared once the placement works.");
+  if (solids?.state === "failed") return unable(solids.message);
+  if (solids?.state !== "done") return { ...check, solids: { state: "pending" }, diagnostics: rest };
+  const key = (d: DeepReadonly<schema.Diagnostic>) => `${d.code}@${d.path ?? ""}`;
+  const { new_diagnostics = [], resolved_diagnostics = [] } = solids.delta;
+  const said = new Set([...resolved_diagnostics, ...new_diagnostics.map(key)]);
+  // The answer names only what changed.
+  const stays = (saved?.diagnostics ?? []).filter((d) => OF_SOLIDS.has(d.code) && !said.has(key(d)));
+  return { ...check, solids: solids.report, diagnostics: [...rest, ...stays, ...new_diagnostics.filter((d) => OF_SOLIDS.has(d.code))] };
+}
+
 /** Why there are no results of the solids to show, or null when there are. */
-function missing(check: Check | null, edited: boolean): Verdict | null {
-  if (edited) return { tone: "wait", text: "Checked once placed", detail: "The CAD worker compares the shapes after the part is placed." };
+function missing(check: Check | null): Verdict | null {
   const solids = check?.solids;
   if (check === null || solids?.state === "pending") return { tone: "wait", text: "Checking", detail: "The CAD worker is comparing the shapes." };
   if (solids == null || solids.state === "unavailable") {
@@ -59,14 +82,14 @@ export interface PartResults {
   findings: { code: string; severity: "error" | "warning"; message: string; hint: string | null }[];
 }
 
-/** The check's word on the custom part `id`. `edited` while it is being moved: the solids are of where it was. */
-export function partResults(id: string, components: readonly Component[], check: Check | null, units: Units, edited = false): PartResults {
+/** The check's word on the custom part `id`; while it is being moved, `check` is from `draftedCheck`. */
+export function partResults(id: string, components: readonly Component[], check: Check | null, units: Units): PartResults {
   const name = namesOf(components);
   const diagnostics = (check?.diagnostics ?? []).filter((d) => isOf(d, id));
   const findings = diagnostics
     .filter((d) => ![INTERFERENCE, NO_FIT].includes(d.code) && (d.severity === "error" || d.severity === "warning"))
     .map((d) => ({ code: d.code, severity: d.severity as "error" | "warning", message: d.message, hint: d.hint ?? null }));
-  const none = missing(check, edited);
+  const none = missing(check);
   if (none !== null) return { fit: none, interference: none, findings };
 
   const solids = check!.solids!;
@@ -107,11 +130,10 @@ export function placementFault(id: string, check: Check | null, answer: DeepRead
   return (check?.diagnostics.find(of) ?? answer?.new_diagnostics?.find(of))?.message ?? null;
 }
 
-/** The whole rocket's verdict for the status line. */
-export function rocketVerdict(components: readonly Component[], check: Check | null, units: Units, edited = false): Verdict {
-  const none = missing(check, edited);
+/** The whole rocket's verdict for the status line; of a draft, with its `draftedCheck`. */
+export function rocketVerdict(components: readonly Component[], check: Check | null, units: Units): Verdict {
+  const none = missing(check);
   if (none !== null) {
-    if (edited) return { ...none, text: "Interference is checked once placed" };
     return { ...none, text: none.tone === "wait" ? "Checking interference" : "Interference not checked" };
   }
   const name = namesOf(components);

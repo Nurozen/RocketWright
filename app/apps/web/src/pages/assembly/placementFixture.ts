@@ -11,6 +11,7 @@ import type { CheckReport, EvaluatedModel, HistoryStep, PatchOp, schema } from "
 import { MockRpc } from "@rw/contracts/mock";
 import { loadRwWasm } from "@rw/rw-wasm";
 import { parse, stringify } from "smol-toml";
+import type { FaceSet } from "../../viewport/componentFaces.ts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { type AppStore, createAppStore } from "../../state/store.ts";
 import { fromRwWasm, type PreviewCore } from "../../state/wasm.ts";
@@ -68,9 +69,13 @@ export interface LitSession {
   steps: { label: string | null; ops: PatchOp[] }[];
   /** The worker's answer, or that it has not come, for the rocket as it is. */
   solids(report: schema.SolidsReport | null, diagnostics?: schema.Diagnostic[]): void;
+  /** The comparison of the shapes of a draft: each is answered when `answer` is called. */
+  asked: { ops: PatchOp[]; answer(report: schema.SolidsReport, found?: schema.Diagnostic[]): void }[];
   /** Goes back to how the rocket was before the step `n` counted from 1. */
   restore(n: number): void;
   list: schema.PartEntry[];
+  /** The faces of a component, for a test that has any: there is no session here to list them. */
+  faces: Record<string, FaceSet>;
 }
 
 const entry = (id: string, name: string, over: Partial<schema.PartEntry> = {}): schema.PartEntry => ({ id, name, state: "current", features: 3, numbers: null, ...over });
@@ -82,6 +87,7 @@ export async function litSession(core: Required<PreviewCore>): Promise<LitSessio
   let extra: schema.Diagnostic[] = [];
   const steps: LitSession["steps"] = [];
   const before: Files[] = [];
+  const asked: LitSession["asked"] = [];
   const list = [entry("carrier", "Light carrier"), entry("light_strip", "Light strip"), entry("sled", "Electronics sled"), entry("led", "LED light")];
   const history: Pick<HistoryStep, "seq" | "title" | "origin" | "kind" | "files">[] = [];
   const read = (of: Files, ops: PatchOp[] = []) => {
@@ -103,7 +109,7 @@ export async function litSession(core: Required<PreviewCore>): Promise<LitSessio
     },
     onClose: () => () => undefined,
     close: () => undefined,
-    call: async (method: string, params: { ops?: PatchOp[]; dry_run?: boolean; label?: string }) => {
+    call: async (method: string, params: { ops?: PatchOp[]; dry_run?: boolean; solids?: boolean; label?: string }) => {
       if (method === "project.subscribe") return { subscriptionId: "s", snapshot: snapshot() };
       if (method === "part.list") return { parts: structuredClone(list) };
       if (method !== "model.patch") throw new Error(`no answer for ${method}`);
@@ -111,6 +117,7 @@ export async function litSession(core: Required<PreviewCore>): Promise<LitSessio
       const now = read(files, params.ops);
       const changed = { "mass.liftoff": [old.mass.liftoff, now.check.mass.liftoff], "mass.cg": [old.mass.cg, now.check.mass.cg], "stability.liftoff": [old.stability.liftoff, now.check.stability.liftoff] };
       const out = { model_hash: now.evaluated.model_hash, dry_run: params.dry_run === true, files: [], delta: { changed, new_diagnostics: [], resolved_diagnostics: [] } };
+      if (params.dry_run === true && params.solids === true) return new Promise((done) => asked.push({ ops: params.ops!, answer: (r, found = []) => done({ ...out, solids: r, delta: { ...out.delta, new_diagnostics: found } }) }));
       if (params.dry_run === true) return out;
       before.push(files);
       files = written(files, params.ops!);
@@ -130,6 +137,8 @@ export async function litSession(core: Required<PreviewCore>): Promise<LitSessio
     files: () => files,
     steps,
     list,
+    asked,
+    faces: {},
     solids(next, diagnostics = []) {
       report = next;
       extra = diagnostics;

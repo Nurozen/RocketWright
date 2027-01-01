@@ -3,7 +3,7 @@ import type { CheckReport, EvaluatedModel, schema } from "@rw/contracts";
 import { beforeAll, describe, expect, it } from "vitest";
 import { withPartNames } from "../../state/partNames.ts";
 import type { Component } from "./placement.ts";
-import { flightNow, flightRows, partResults, rocketVerdict } from "./placementCheck.ts";
+import { draftedCheck, flightNow, flightRows, partResults, rocketVerdict } from "./placementCheck.ts";
 import { DONE, litCore, litFiles } from "./placementFixture.ts";
 
 let model: EvaluatedModel;
@@ -21,7 +21,7 @@ beforeAll(async () => {
 
 const with_ = (solids: schema.SolidsReport | null, diagnostics: schema.Diagnostic[] = []): CheckReport => ({ ...base, solids, diagnostics });
 const say = (code: string, path: string, message = "why", severity: "error" | "warning" = "error"): schema.Diagnostic => ({ code, severity, path, message }) as schema.Diagnostic;
-const of = (check: CheckReport | null, edited = false) => partResults("carrier", all, check, "mm", edited);
+const of = (check: CheckReport | null) => partResults("carrier", all, check, "mm");
 const met = (how: schema.SolidMeets, over: Partial<schema.SolidMeeting> = {}): schema.SolidMeeting => ({ a: { component: "carrier" }, b: { component: "payload_coupler" }, how, ...over });
 
 describe("a part's results", () => {
@@ -56,9 +56,20 @@ describe("a part's results", () => {
     expect(of(with_({ state: "unavailable" }, [say("RW-W158", "", "The CAD worker is not installed.", "warning")])).fit.detail).toBe("The CAD worker is not installed.");
   });
 
-  it("are not those of where it was while it is being moved", () => {
-    expect(of(with_(DONE), true)).toMatchObject({ fit: { tone: "wait", text: "Checked once placed" }, interference: { tone: "wait" } });
-    expect(rocketVerdict(all, with_(DONE), "mm", true)).toMatchObject({ tone: "wait" });
+  it("are not those of where it was while it is being moved, and then those of the draft", () => {
+    const saved = with_(DONE, [say("RW-E158", "/c/sled"), say("RW-E159", "/c/carrier", "was too wide"), say("RW-W100", "/c/fins")]);
+    const preview = with_(null, [say("RW-W100", "/c/fins")]);
+    for (const solids of [null, { state: "checking" }] as const) {
+      expect(of(draftedCheck(preview, saved, solids) as CheckReport)).toMatchObject({ fit: { tone: "wait", text: "Checking" }, interference: { tone: "wait" } });
+      // Where there is no preview of the draft, the saved check stands in for it, and its shapes do not.
+      expect(rocketVerdict(all, draftedCheck(saved, saved, solids), "mm")).toMatchObject({ tone: "wait", text: "Checking interference" });
+    }
+    const delta = { status: "errors", model_hash: "", changed: {}, new_diagnostics: [say("RW-E158", "/c/carrier")], resolved_diagnostics: ["RW-E159@/c/carrier"] } as schema.CheckDelta;
+    const now = draftedCheck(preview, saved, { state: "done", report: { state: "done", meetings: [met("overlap", { volume: 1e-9 })], fits: DONE.fits! }, delta })!;
+    expect(now.diagnostics.map((d) => `${d.code}@${d.path}`)).toEqual(["RW-W100@/c/fins", "RW-E158@/c/sled", "RW-E158@/c/carrier"]);
+    expect(of(now as CheckReport)).toMatchObject({ fit: { tone: "good" }, interference: { tone: "bad", text: "Overlaps Payload coupler" } });
+    expect(of(draftedCheck(preview, saved, { state: "failed", message: "It took too long." }) as CheckReport).fit).toEqual({ tone: "unknown", text: "Not checked", detail: "It took too long." });
+    expect(of(draftedCheck(preview, saved, null, "no such length") as CheckReport).fit).toMatchObject({ tone: "unknown", detail: expect.stringContaining("once the placement works") });
   });
 
   it("say which comparison was not made, in the whole rocket's line too", () => {

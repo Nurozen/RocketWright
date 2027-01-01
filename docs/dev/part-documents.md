@@ -663,10 +663,12 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
 - **Nothing is written** until the tick: the edits are one draft, and one step.
   Undo with the panel open takes the draft away and nothing else. A placement
   the model cannot be worked out with is refused.
-- **Interference and fit** are the check's `solids`, which a dry run does not
-  have. While a part is being moved the page says that they are to come, and
-  never repeats those of where the part was. `pending` and `unavailable` are
-  said too: neither is a pass.
+- **Interference and fit** are the check's `solids`. For a part that is being
+  moved a second dry run asks for them (`model.patch` with `solids`), 4 to 20 s
+  with the real worker, so only once the placement has stood still for
+  `REST_MS`, and one at a time (`draft.compareSolids`). Until it answers, the
+  page says that they are being checked and never repeats those of where the
+  part was. `pending` and `unavailable` are said too: neither is a pass.
 - **Mass, centre of gravity and stability** come from the preview of the draft,
   or from the dry run where the preview has none. The change a placement made
   stays in the status line until the rocket changes again (`ui.placed`).

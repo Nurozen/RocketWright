@@ -9,10 +9,13 @@ import type { ComponentFaces, FaceSet } from "../../viewport/componentFaces.ts";
 import type { MateTarget } from "../../viewport/mates.ts";
 import type { SourceFilesLike } from "../components/source.ts";
 import { componentIdFor, documentWords, firstPlacement, followers, newPartOps, placementOps, readPlacement, type Component, type Placement } from "./placement.ts";
-import { flightNumbers } from "./placementCheck.ts";
+import { flightNumbers, placementFault } from "./placementCheck.ts";
 import { overlayOpen } from "./partOps.ts";
 import { useFaces, type Faces } from "./useFaces.ts";
 import { selectedComponentIds } from "../../state/slices/selection.ts";
+
+/** How long a placement has to stand still before its shapes are compared (ms): that takes the CAD worker seconds, and a field that is stepped through changes many times. */
+export const REST_MS = 600;
 
 export interface OpenPlacement {
   /** The component; for one that is not in the rocket yet, the id it will have. */
@@ -168,6 +171,16 @@ export function usePlacement(store: AppStore, source: ComponentFaces | null = nu
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, armed, cancel]);
+
+  // What is at rest is compared with what is round it, before the tick.
+  const draft = useAppState(store, (s) => s.draft);
+  const ready = start !== null && draft.label === label && draft.ops.length > 0 && !draft.pending && !draft.stale && draft.error === null && draft.previewError === null && placementFault(start.id, draft.previewCheck, draft.delta) === null;
+  const ops = draft.ops;
+  useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => void store.getState().draft.compareSolids(), REST_MS);
+    return () => clearTimeout(t);
+  }, [ready, ops, store]);
 
   const skip = useMemo(() => (start === null ? new Set<string>() : followers(components, start.id)), [components, start]);
   const on = own?.value.on.component ?? start?.value.on.component ?? null;

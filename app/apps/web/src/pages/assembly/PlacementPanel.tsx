@@ -11,7 +11,7 @@ import { DiagnosticText, diagnosticPlainText } from "../../ui/DiagnosticText.tsx
 import { displayUnit, parseLiteral, trimNum } from "../../ui/fields/units.ts";
 import { faceWords } from "../../viewport/componentFaces.ts";
 import { isZero, mateChoices, mateWords, onAxis, onWall, ownFrames, sourceOf } from "./placement.ts";
-import { partResults, placementFault, type Tone, type Verdict } from "./placementCheck.ts";
+import { draftedCheck, partResults, placementFault, type Tone, type Verdict } from "./placementCheck.ts";
 import type { OpenPlacement } from "./usePlacement.ts";
 import "./placement.css";
 
@@ -162,10 +162,10 @@ export function PlacementPanel({ store, open }: { store: AppStore; open: OpenPla
   const tilted = axial && !isZero(value.turn) && !reversed;
   const flip = () => open.change(axial ? { turn: reversed ? "" : "180 deg" } : { flip: !value.flip });
 
-  const checked = open.edited ? (draft.previewCheck ?? saved) : saved;
-  const results = partResults(open.id, components, checked, units, open.edited);
   const fault = open.edited ? placementFault(open.id, draft.previewCheck, draft.delta) : null;
   const problem = draft.error ?? draft.previewError ?? fault;
+  const checked = open.edited ? draftedCheck(draft.previewCheck ?? saved, saved, draft.solids, problem) : saved;
+  const results = partResults(open.id, components, checked, units);
   const findings = results.findings.filter((f) => f.message !== fault);
   const blocked = open.saving || draft.stale || fault !== null;
 

@@ -12,6 +12,10 @@ import { allByTestId, byTestId as q, renderInto, unmountAll } from "../../testin
 import type { AssemblyViewport } from "../../viewport/AssemblyViewport.tsx";
 import { browserDoubles, click, settle, type } from "../parts/pageHarness.tsx";
 import { componentDoc } from "../components/source.ts";
+import { REST_MS } from "./usePlacement.ts";
+import { Vector3 } from "three/webgpu";
+import type { PartMeshFile } from "@rw/contracts";
+import { boxMesh } from "../../viewport/topoFixture.ts";
 import { movePart } from "./partOps.ts";
 import { DONE, litCore, litSession, type LitSession } from "./placementFixture.ts";
 
@@ -50,16 +54,20 @@ async function openOn(id: string): Promise<void> {
   await settle(20);
 }
 
+/** A mesh whose faces have other names. */
+const named = (mesh: PartMeshFile, names: Record<string, string>): PartMeshFile => ({ ...mesh, faces: mesh.faces.map((f) => ({ ...f, name: names[f.name] ?? "" })) });
+
 beforeAll(async () => {
   browserDoubles();
   core = await litCore();
 });
 beforeEach(async () => {
   s = await litSession(core);
+  const faces = { read: async (c: string) => s.faces[c] ?? null };
   await renderInto(
     <>
       <ComponentTreeSlot store={s.store} />
-      <AssemblyWorkspace store={s.store} glbDeps={{} as never} />
+      <AssemblyWorkspace store={s.store} glbDeps={{} as never} faces={faces} />
     </>,
   );
   await settle(20);
@@ -141,8 +149,17 @@ describe("the placement of a part", () => {
     expect(text("assembly.cg")).toMatch(/ aft$/);
     expect(text("assembly.stability")).toMatch(/ −0\.\d\d$/);
     expect(q("assembly.interference")!.dataset["tone"]).toBe("wait");
-    expect(text("placement.fit")).toContain("Checked once placed");
+    expect(text("placement.fit")).toContain("Checking");
+    expect(s.asked).toEqual([]);
     await enter("x", "-20");
+    // Once it stands still, and for where it then is: one question for the two changes.
+    await settle(REST_MS + 100);
+    expect(s.asked).toHaveLength(1);
+    expect(s.asked[0]!.ops.at(-1)).toMatchObject({ value: { to: "airframe.mid", offset: "-20 mm" } });
+    await act(async () => s.asked[0]!.answer({ ...DONE, meetings: [{ a: { component: "sled" }, b: { component: "chute" }, how: "overlap", volume: 4e-6 }], fits: [{ a: { component: "sled" }, tube: "airframe", clearance: 0.002 }] }));
+    expect(text("placement.fit")).toContain("Fits, 2 mm to the wall");
+    expect(text("placement.interference")).toContain("Overlaps Parachute");
+    expect(q("assembly.interference")!.dataset["tone"]).toBe("bad");
     expect(s.steps).toEqual([]);
 
     await submit();
@@ -237,6 +254,70 @@ describe("the placement of a part", () => {
     expect(s.steps).toEqual([]);
     await enter("x", "3");
     expect(state()).toBe("edited");
+  });
+});
+
+describe("the comparison before the tick", () => {
+  it("is asked one at a time, and an answer for where the part no longer is says nothing", async () => {
+    await openOn("carrier");
+    await enter("x", "6");
+    await settle(REST_MS + 100);
+    await enter("x", "8");
+    await settle(REST_MS + 100);
+    expect(s.asked).toHaveLength(1);
+    await act(async () => s.asked[0]!.answer(DONE));
+    await settle(20);
+    expect(text("placement.fit")).toContain("Checking");
+    expect(s.asked).toHaveLength(2);
+    expect(s.asked[1]!.ops.at(-1)).toMatchObject({ value: { offset: "8 mm" } });
+    await act(async () => s.asked[1]!.answer(DONE));
+    await settle(20);
+    expect(text("placement.fit")).toContain("Fits, 12.5 mm to the wall");
+  });
+
+  it("is not asked of a placement that does not work", async () => {
+    await openOn("carrier");
+    await enter("x", "no_such.length");
+    await settle(REST_MS + 100);
+    expect(s.asked).toEqual([]);
+    expect(text("placement.interference")).toContain("Not checked");
+  });
+});
+
+describe("a face of a component", () => {
+  const BORE = { name: "aft bore", label: "round face, the aft bore, diameter 59 mm", exact: true, drawn: true, frame: { origin_mm: [200, 29.5, 0], x: [1, 0, 0], z: [0, -1, 0] } };
+  const STEP = { name: "aft step", label: "flat face, the aft step, facing +X", exact: true, drawn: false, frame: { origin_mm: [200, 0, 0], x: [0, 1, 0], z: [1, 0, 0] } };
+
+  it("K27: is picked in the view, shown where the part would go, and written by its lasting name", async () => {
+    s.faces["nose"] = { faces: [BORE, STEP, { ...BORE, name: "outer", label: "curved round, the outer", frame: null }] as never, mesh: named(boxMesh([200, 20, -5], [250, 29.5, 5], "nose").mesh, { "nose/y1": "aft bore", "nose/y0": "outer" }) };
+    await openOn("carrier");
+    await click(q("placement.on"));
+    await settle(20);
+    const nose = s.store.getState().project.snapshot!.evaluated!.components.find((c) => c.id === "nose") as never;
+    const at = (y: number, ny: number) => seen().mate!.faceOf!(nose, new Vector3(0.22, y, 0), new Vector3(0, ny, 0));
+    const target = at(0.0295, 1)!;
+    expect(target).toEqual({ component: "nose", frame: "aft bore", face: BORE.label });
+    expect(seen().mate!.words(target)).toBe("Nosecone · aft bore");
+    expect(seen().mate!.corners!(target)).toHaveLength(18);
+    // One that nothing can be mounted on, and no face at all.
+    expect(at(0.02, -1)).toBeNull();
+    expect(at(0.05, 1)).toBeNull();
+
+    await act(async () => seen().mate!.onPick(target));
+    await settle(20);
+    expect(q("placement")!.dataset).toMatchObject({ on: "nose.aft bore", face: "true", state: "edited" });
+    expect(text("placement.on")).toBe("Nosecone · aft bore");
+    const drawn = seen().evaluated!.components.find((c) => c.id === "carrier")! as { x_fore: number; shape: { mount: { status: string } } };
+    expect(drawn.shape.mount.status).toBe("current");
+    expect(drawn.x_fore).toBeCloseTo(0.2 - 0.14, 9);
+    expect(seen().mate!.faceAt!.elements.slice(12, 15)).toEqual([0.2, 0.0295, 0]);
+    // The one that is not drawn has its name in the list all the same; the one with no frame has not.
+    const list = [...(q("placement.on-list") as HTMLSelectElement).options].filter((o) => o.value.startsWith("face:"));
+    expect(list.map((o) => o.textContent)).toEqual(["Nosecone · aft bore", "Nosecone · aft step"]);
+    await type(q("placement.on-list") as HTMLSelectElement, "face:nose.aft step");
+    await settle(20);
+    await submit();
+    expect(doc("carrier")["mount"]).toEqual({ frame: "mid", on: { component: "nose", face: "aft step", label: STEP.label } });
   });
 });
 
