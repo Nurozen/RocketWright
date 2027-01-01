@@ -114,6 +114,9 @@ pub fn read(text: &str, size: Sizing) -> Result<Linework, String> {
 fn pairs(text: &str) -> Result<Vec<Pair<'_>>, String> {
     // A line ends as Windows, Unix or an old Mac ends one.
     let old = !text.contains('\n');
+    // Some programs leave blank lines at the end, and some put a control
+    // character there.
+    let text = text.trim_end_matches(|c: char| c.is_whitespace() || c == '\u{1a}');
     let mut lines = text.split(if old { '\r' } else { '\n' });
     let mut pairs = Vec::new();
     let mut n = 1;
@@ -125,6 +128,9 @@ fn pairs(text: &str) -> Result<Vec<Pair<'_>>, String> {
             });
         };
         pairs.push((code, value.trim()));
+        if pairs.last() == Some(&(0, "EOF")) {
+            break;
+        }
         n += 2;
     }
     Ok(pairs)

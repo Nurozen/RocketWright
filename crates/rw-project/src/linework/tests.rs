@@ -532,3 +532,24 @@ fn entities_of_an_svg_are_read_or_passed_over() {
     let times = format!(r#"<path d="{}"/>"#, "&a;".repeat(1_000_000));
     refused("a.svg", &with(&long, &times), "is too long");
 }
+
+#[test]
+fn a_dxf_ends_where_it_says() {
+    let text = dxf("0 LINE 10 0 20 0 11 1 21 0", "");
+    for end in [
+        "\n",
+        "\n\n",
+        "\n\n\n",
+        "  \n\nleft over\nby a program\nhere\n",
+        "\u{1a}",
+    ] {
+        let got = read("a.dxf", format!("{text}{end}").as_bytes(), AS_IT_IS);
+        assert_eq!(kinds(&got.unwrap()), ["line"], "{end:?}");
+    }
+    // Cut off, with blank lines after it.
+    let cut = text.replace("0\nEOF\n", "");
+    for end in ["", "\n", "\n\n", "\n\n\n"] {
+        let got = read("a.dxf", format!("{cut}{end}").as_bytes(), AS_IT_IS);
+        assert_eq!(kinds(&got.unwrap()), ["line"], "{end:?}");
+    }
+}
