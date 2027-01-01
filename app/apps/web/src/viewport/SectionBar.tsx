@@ -11,11 +11,21 @@ export const SECTION_BAR_HEIGHT = 62;
 /** At most this wide (px) without `children`. */
 export const SECTION_BAR_WIDTH = 540;
 /** What a `note` adds to that (px). */
-export const SECTION_NOTE_WIDTH = 190;
+export const SECTION_NOTE_WIDTH = 210;
+
+/** What the view shows of the rocket's length (m from the nose tip; null: no such end to it), and where each part lies in it. */
+export interface Extent {
+  span: readonly [number, number] | null;
+  extent: (id: string) => readonly [number, number] | null;
+}
 
 /** What of `uncut` is in the view, the part being placed first: "Light carrier and Light strip shown whole". */
-export function shownWhole(placing: string, uncut: readonly string[], hidden: readonly string[], names: ReadonlyMap<string, string>): string | undefined {
-  const ids = [placing, ...[...names.keys()].filter((id) => id !== placing)].filter((id) => uncut.includes(id) && !hidden.includes(id));
+export function shownWhole(placing: string, uncut: readonly string[], hidden: readonly string[], names: ReadonlyMap<string, string>, view?: Extent): string | undefined {
+  const inView = (id: string): boolean => {
+    const at = view?.extent(id);
+    return view?.span == null || at == null || (at[1] > view.span[0] && at[0] < view.span[1]);
+  };
+  const ids = [placing, ...[...names.keys()].filter((id) => id !== placing)].filter((id) => uncut.includes(id) && !hidden.includes(id) && inView(id));
   const said = [...new Set(ids.map((id) => names.get(id) ?? id))];
   const last = said.pop();
   if (last === undefined) return undefined;

@@ -20,4 +20,15 @@ describe("the section bar", () => {
     expect(shownWhole("carrier", ["strip", "carrier"], ["strip"], names)).toBe("Light carrier shown whole");
     expect(shownWhole("carrier", ["carrier"], ["carrier"], names)).toBeUndefined();
   });
+
+  it("leaves out what lies beyond the ends of a close view", () => {
+    const names = new Map([["carrier", "Light carrier"], ["chute", "Parachute"]]);
+    const at: Record<string, readonly [number, number]> = { carrier: [0.2, 0.5], chute: [0.9, 1.1] };
+    const said = (span: readonly [number, number] | null) => shownWhole("carrier", ["carrier", "chute"], [], names, { span, extent: (id) => at[id] ?? null });
+    expect(said([0.1, 0.8])).toBe("Light carrier shown whole");
+    // A sliver of it at the edge is there to be seen.
+    expect(said([0.1, 0.92])).toBe("Light carrier and Parachute shown whole");
+    // From the nose there is no such end.
+    expect(said(null)).toBe("Light carrier and Parachute shown whole");
+  });
 });

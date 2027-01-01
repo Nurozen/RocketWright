@@ -115,7 +115,8 @@ describe("the placement of a part", () => {
     expect(seen().onWhole).toBeUndefined();
     await act(async () => s.store.getState().ui.setView({ section: true }));
     expect(seen().state.focus).toEqual(["carrier", "payload_tube"]);
-    expect([...seen().state.uncut!].sort()).toEqual(["carrier", "light_strip"]);
+    // The packed parachute has no inside to show: it is whole as well, and the note says so.
+    expect([...seen().state.uncut!].sort()).toEqual(["carrier", "chute", "light_strip"]);
     await act(async () => seen().onWhole!(true));
     expect(seen().state.focus).toBeNull();
     await act(async () => seen().onWhole!(false));

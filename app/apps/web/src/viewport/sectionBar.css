@@ -73,7 +73,7 @@
   flex: none;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  max-width: 180px;
+  max-width: 200px;
   padding-left: 11px;
   border-left: var(--rw-hairline) solid var(--rw-line);
   color: var(--rw-text-secondary);

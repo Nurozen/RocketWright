@@ -811,6 +811,10 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
   always in sight. Where it does grow over the rocket, once an answer takes two
   lines or there is a finding to list, the camera frames again
   (`engine.makeWay`), unless the person has moved the view.
+- **Nothing in the cut is whole without a word.** Packed soft parts and masses
+  are drawn as their contents, which have no cut face (`CAP_PROXY_KINDS`), so
+  while a part is placed they are in `uncut` as well, and the section bar names
+  every whole part that is in the view.
 - **Its names** (`viewport/callouts.ts`) are not laid out as the exploded
   view's are (`labels.ts`): the parts lie in one another, so the view looks
   for points where a click would find each part and a line may end only there.

@@ -79,11 +79,12 @@ export const SECTION_AT_MAX = 0.98;
 
 /**
  * Kinds whose rw-geom mesh is a solid stand-in for soft or detailed contents
- * (packed chute, streamer, shock cord, a mass such as the flight computer):
- * the live section leaves them uncapped so their visual detail reads in the
- * cut instead of a hatched block (M3.3).
+ * drawn in its place (packed chute, streamer, a mass such as the flight
+ * computer). Hatching the stand-in would hide the contents, so the live
+ * section leaves them uncapped and their visual detail reads in the cut. A
+ * shock cord is drawn as its block, which without a cut face is an empty shell.
  */
-export const CAP_PROXY_KINDS = new Set(["parachute", "streamer", "shock_cord", "mass_component"]);
+export const CAP_PROXY_KINDS = new Set(["parachute", "streamer", "mass_component"]);
 
 /** The section plane as every model starts with it: keeps world z <= 0 (cuts away the half toward the Iso/Side camera). */
 export const SECTION_PLANE = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);

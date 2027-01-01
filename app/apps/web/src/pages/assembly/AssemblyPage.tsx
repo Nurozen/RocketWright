@@ -17,7 +17,7 @@ import { faceCorners, faceFrame, faceUnder, frameOfFace, type ComponentFaces } f
 import type { FaceOf, MateTarget } from "../../viewport/mates.ts";
 import type { EngineState, FitMargin } from "../../viewport/engine.ts";
 import { isLit } from "../../viewport/night.ts";
-import type { AssemblyModel } from "../../viewport/scene.ts";
+import { CAP_PROXY_KINDS, type AssemblyModel } from "../../viewport/scene.ts";
 import type { GlbDeps } from "../../viewport/glb-source.ts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { AddPartButton } from "./AddPartPopover.tsx";
@@ -118,7 +118,9 @@ export function AssemblyWorkspace({ store, glbDeps, faces = null }: { store: App
   const near = placing !== null && ui.section && placement?.armed !== true && wholeFor !== placing;
   const skip = placement?.skip;
   const focus = useMemo(() => (near ? [placing!, ...(mateOn === undefined ? [] : [mateOn])] : null), [near, placing, mateOn]);
-  const uncut = useMemo(() => (placing === null ? [] : [...(skip ?? [])]), [placing, skip]);
+  // What is drawn as its contents has no cut face: whole, it is not taken for an empty shell. It is often what a part must stay clear of.
+  const soft = useMemo(() => (evaluated?.components ?? []).filter((c) => CAP_PROXY_KINDS.has(c.shape.type)).map((c) => c.id), [evaluated]);
+  const uncut = useMemo(() => (placing === null ? [] : [...new Set([...(skip ?? []), ...soft])]), [placing, skip, soft]);
   const state: EngineState = useMemo(
     () => ({
       view: ui.view,
@@ -188,8 +190,6 @@ export function AssemblyWorkspace({ store, glbDeps, faces = null }: { store: App
     const el = ref.current?.querySelector<HTMLElement>('[data-testid="inspector"], [data-testid="placement"]');
     return el ? el.offsetTop + el.offsetHeight : undefined;
   }, []);
-  const noteModel = useCallback((m: AssemblyModel | null) => setLit(isLit(m)), []);
-  return (
   const watchInset = useCallback((changed: () => void) => {
     const el = ref.current?.querySelector<HTMLElement>('[data-testid="placement"]');
     if (el == null || typeof ResizeObserver === "undefined") return () => undefined;
@@ -197,6 +197,8 @@ export function AssemblyWorkspace({ store, glbDeps, faces = null }: { store: App
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
+  const noteModel = useCallback((m: AssemblyModel | null) => setLit(isLit(m)), []);
+  return (
     <div className="rw-asm" data-testid="assembly">
       <div className="rw-asm__stage" ref={ref}>
         <AssemblyViewport
@@ -206,9 +208,9 @@ export function AssemblyWorkspace({ store, glbDeps, faces = null }: { store: App
           insetRight={placement === null ? INSPECTOR_INSET : PLACEMENT_WIDTH + 8}
           insetOpen={!cornerFree}
           measureInsetHeight={measureInsetHeight}
+          watchInset={watchInset}
           onModel={noteModel}
           fitMargin={ASSEMBLY_FIT_MARGIN}
-          watchInset={watchInset}
           labelOnly={labelled}
           {...(named === undefined ? {} : { labelNames: named })}
           placing={placing}

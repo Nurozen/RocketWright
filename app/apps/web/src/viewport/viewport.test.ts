@@ -291,6 +291,20 @@ describe("assembly scene (contract-fixture GLB)", () => {
     expect(m.root.clippingPlanes).toContain(m.sectionPlane);
   });
 
+  it("gives everything the section cuts a face, and leaves that off only what is drawn as more than its block", () => {
+    const caps = (kind: string) => {
+      const part = new THREE.Group();
+      part.name = "one";
+      part.userData["rw_type"] = kind;
+      part.add(new THREE.Mesh(new THREE.BoxGeometry()));
+      const m = new AssemblyModel(new THREE.Group().add(part), {});
+      m.apply({ explode: 0, hidden: [], showInternals: false, section: true });
+      return m.caps.stats().activeWriters;
+    };
+    for (const kind of ["body_tube", "shock_cord", "bulkhead"]) expect(caps(kind), kind).toBeGreaterThan(0);
+    for (const kind of ["parachute", "streamer", "mass_component"]) expect(caps(kind), kind).toBe(0);
+  });
+
   it("moves the section plane across the rocket, and picks only what the cut leaves", async () => {
     const m = await fixtureModel();
     const cut = (sectionAt?: number) => m.apply({ explode: 0, hidden: [], showInternals: false, section: true, ...(sectionAt === undefined ? {} : { sectionAt }) });

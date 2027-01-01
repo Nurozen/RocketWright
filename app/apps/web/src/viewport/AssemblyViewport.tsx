@@ -236,6 +236,12 @@ function wholeSize(w: number, insetRight: number, model: AssemblyModel | null): 
   return h === null ? null : { w: width, h };
 }
 
+/** From where to where a part lies along the rocket as drawn (m); the world's x is the rocket's. */
+function alongOf(model: AssemblyModel, id: string): readonly [number, number] | null {
+  const box = model.partBounds(id);
+  return box === null || box.isEmpty() ? null : [box.min.x, box.max.x];
+}
+
 /** Where the plane is, in words: on the rocket's centre line, or how far in front of it or behind it. */
 export function sectionText(at: number, depth: number, format: (m: number) => string = (m) => `${(m * 1000).toFixed(1)} mm`): string {
   if (Math.abs(at) < 0.005) return "On the centre line";
@@ -699,7 +705,7 @@ export function AssemblyViewport({
           text={sectionText(state.sectionAt ?? 0, model.sectionDepth(), formatLength)}
           onChange={onSectionAt}
           onCentre={() => onSectionAt(0)}
-          note={placing === null ? undefined : shownWhole(placing, state.uncut ?? [], state.hidden, names)}
+          note={placing === null ? undefined : shownWhole(placing, state.uncut ?? [], state.hidden, names, { span: overlay.span, extent: (id) => alongOf(model, id) })}
         />
       )}
       {looks && <LookSwitch look={night ? "night" : "studio"} right={lookRight(edge, !insetOpen)} onLook={(look) => onLook({ look })} />}
