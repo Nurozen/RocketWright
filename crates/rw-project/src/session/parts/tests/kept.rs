@@ -100,6 +100,31 @@ fn a_restore_of_one_file_does_not_write_over_a_save() {
     assert!(out.warnings[0].contains(ROCKET), "{:?}", out.warnings);
 }
 
+// ---- library files ----------------------------------------------------------------
+
+#[test]
+fn a_library_file_a_copy_replaces_is_kept() {
+    let (d, cad, s) = project("kept-lib", &[("a", plain("10 mm"))]);
+    drop(s);
+    let folder = TempDir::new("kept-lib-copies");
+    let mut s = open_keeping(&d, &cad, &folder);
+    let (motor, other) = ("lib/motors/x.eng", "lib/motors/y.eng");
+    std::fs::create_dir_all(d.path().join("lib/motors")).unwrap();
+    std::fs::write(d.path().join(motor), "as it was").unwrap();
+    std::fs::write(d.path().join(other), "the same").unwrap();
+    s.sync_from_disk(Origin::Watcher).unwrap();
+    s.execute(&set("/params/span/value", "70 mm"), &turn("one"))
+        .unwrap();
+    std::fs::write(d.path().join(motor), [b'5', 0xb0]).unwrap();
+    let id = copies(&mut s)[0].id.clone();
+    let out = put_back(&mut s, &id, Origin::Ui, false).unwrap();
+    assert_eq!(at(&d, motor), b"as it was");
+    assert_eq!(
+        kept(&d, &out.warnings),
+        [(motor.to_owned(), vec![b'5', 0xb0])].into()
+    );
+}
+
 // ---- files that are not UTF-8 -----------------------------------------------------------
 
 /// A STEP file with a name in Latin-1, as some programs write it.

@@ -296,7 +296,9 @@ with, and each is built again and compared:
 You and the agent can work on the same part. Each edit is written whole or not at
 all, so neither of you sees half of one. The page says when the agent is working.
 Before its first change of a turn, RocketWright keeps a snapshot, and
-**Snapshots** in the history brings a part back to it.
+**Snapshots** in the history brings a part back to it. Library files (motors,
+materials, fonts) go back too. Undo does not reverse that, so what was in a file
+that is replaced is kept under `.rw/conflicts/`.
 
 ## What to expect
 

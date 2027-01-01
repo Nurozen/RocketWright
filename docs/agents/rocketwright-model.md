@@ -477,7 +477,9 @@ Versions are `live`, `step:<n>`, `rev:<NN>`, `commit:<sha>`, or `run:<id>`
 step in `.rw/` (never in your git repository). To undo, run
 `rw call history_restore '{"version":"step:<n>"}'` (Revert in the app's
 history strip and Compare view does the same). This is a new step, so nothing
-is lost.
+is lost. Text that no step has (a file that did not parse, a library file that
+`rw snapshot restore` replaces) is copied to `.rw/conflicts/` first, and
+`warnings` names the copy.
 
 ### What a mutation prints
 

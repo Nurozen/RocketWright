@@ -13,12 +13,12 @@ use rw_model::EvalOptions;
 
 use super::{
     CommitOptions, Session, SessionEvent, SharedSession, URI_CHECK, URI_MODEL, URI_WRITING, err,
-    io_err, lib_hash_map, parts, with_hint,
+    io_err, journal_err, lib_hash_map, parts, with_hint,
 };
 use crate::copies::Copies;
 use crate::layout::{self, DiskProject};
 use crate::library::{Library, manifest_lib};
-use crate::{fsutil, store::TomlStore};
+use crate::{clock, fsutil, journal, store::TomlStore};
 
 /// What the session knows of the people and agents on its project.
 #[derive(Debug, Default)]
@@ -201,7 +201,8 @@ impl Session {
 
     /// Puts every file of a copy back, the sources as one step of the history.
     /// A library file the copy does not have stays: the history does not hold
-    /// those, so taking one away could not be undone.
+    /// those, so taking one away could not be undone. Nor could replacing one, so
+    /// what was in it is kept.
     pub(super) fn snapshot_restore(
         &mut self,
         i: &SnapshotRestoreIn,
@@ -227,6 +228,18 @@ impl Session {
         let mut then = now.clone();
         then.extend(lib.iter().map(|(p, b)| ((*p).clone(), (*b).clone())));
 
+        let mut kept = Vec::new();
+        if !i.dry_run && !lib.is_empty() {
+            self.require_writable()?;
+            let when = clock::now().1;
+            for (p, _) in lib.iter().filter(|(p, _)| now.contains_key(*p)) {
+                let copy = journal::keep_found(&self.root, p, &when).map_err(journal_err)?;
+                kept.extend(copy.map(|copy| {
+                    format!("{p} is replaced, and undo does not bring library files back; what was in it is kept in `{copy}`")
+                }));
+            }
+        }
+
         let library = Library::load(&then, manifest_lib(next.sources()));
         let library = self.library.replace(library);
         let hashes = std::mem::replace(&mut self.lib_hashes, lib_hash_map(&then));
@@ -245,6 +258,7 @@ impl Session {
         }
         let mut out = done?;
         out.warnings.extend(said);
+        out.warnings.extend(kept);
         out.files.extend(lib.iter().map(|(p, _)| FileChange {
             path: (*p).clone(),
             status: match now.contains_key(*p) {
@@ -255,7 +269,6 @@ impl Session {
         if i.dry_run || lib.is_empty() {
             return Ok(out);
         }
-        self.require_writable()?;
         for (path, bytes) in &lib {
             fsutil::write_atomic(&self.root.join(path), bytes).map_err(|e| io_err(path, e))?;
         }

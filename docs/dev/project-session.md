@@ -484,8 +484,9 @@ what. None of this is written into the project.
   copy that cannot be made is a warning on the edit, which goes on. The folder
   is `RW_USER_DATA_DIR` or the app's own (`rw-cli/src/userdata.rs`); tests set it.
 - `snapshot_restore` puts the sources back as one step, and the library files.
-  A library file that came later stays, for the history does not hold those and
-  could not bring it back. A source that did not parse when it was copied stays
+  The history does not hold those, so an undo does not bring them back: one that
+  came later stays, and what was in one that is replaced is copied to
+  `.rw/conflicts/` first, which `warnings` says. A source that did not parse when it was copied stays
   as it is now. Parts that the copy does not have are deleted, which asks as
   `history_restore` does (`guard.rs`).
 - `part_draft`, `snapshot_list` and `snapshot_restore` are the app's, and
