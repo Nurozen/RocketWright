@@ -337,7 +337,10 @@ caller has to know beyond the types.
   where they came from. `rw-project`'s `linework` reads both, from the published
   DXF Reference and SVG 2. Lines, circles, arcs and ellipses stay what they are.
   A Bézier within 5e-4 of its radius of an arc is an arc, because that is how
-  other programs draw one; any other, a B-spline and a piece of an ellipse become
+  other programs draw one. The error of theirs falls with the sixth power of the
+  turn, so an arc of less than a quarter has to be that much nearer, down to what
+  a spline keeps to; a gently bent curve is near to some large circle and would
+  lie visibly off it. Any other, a B-spline and a piece of an ellipse become
   splines within 0.01 mm of the curve, or a thousandth of its size where that is
   less. That holds because `pen.rs` works out the same spline through points as
   the worker: change the two together. Ends within 1 µm are one point, so an

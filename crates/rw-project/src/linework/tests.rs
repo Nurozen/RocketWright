@@ -405,3 +405,69 @@ fn a_spline_goes_evenly_through_a_ring() {
         assert!((len(p) - 10.0).abs() < 1e-3, "{p:?}");
     }
 }
+
+/// A gently bent curve is no arc, though one of a large enough radius comes near.
+#[test]
+fn a_flat_bezier_is_followed_as_closely_as_any() {
+    let wide = |d: &str| {
+        svg(
+            &format!(r#"<path d="{d}"/>"#),
+            r#"width="400mm" height="200mm" viewBox="0 0 400 200""#,
+        )
+    };
+    for (d, [a, b, c, e]) in [
+        (
+            "M0 100C80 92 200 75 300 75",
+            [[0.0, 100.0], [80.0, 92.0], [200.0, 75.0], [300.0, 75.0]],
+        ),
+        (
+            "M0 100C100 97 200 102 300 100",
+            [[0.0, 100.0], [100.0, 97.0], [200.0, 102.0], [300.0, 100.0]],
+        ),
+    ] {
+        let got = wide(d);
+        assert_eq!(kinds(&got), ["spline"], "{d}");
+        assert!(got.off <= NEAR, "{d}: {}", got.off);
+        let drawn: Vec<P2> = got.curves[0].run();
+        for t in [0.1, 0.25, 0.5, 0.75, 0.9] {
+            let p = super::pen::at(&[a, b, c, e], t);
+            let near = (drawn.windows(2))
+                .map(|w| {
+                    let (u, v) = (
+                        super::pen::sub(w[1], w[0]),
+                        super::pen::sub([p[0], -p[1]], w[0]),
+                    );
+                    let t = ((u[0] * v[0] + u[1] * v[1]) / len(u).powi(2)).clamp(0.0, 1.0);
+                    len(super::pen::sub(v, super::pen::mul(u, t)))
+                })
+                .fold(f64::MAX, f64::min);
+            assert!(near < 0.05, "{d} at {t}: {near}");
+        }
+    }
+    // Arcs of any turn that a program drew as Beziers stay arcs, as exact as a
+    // file writes them, and go on in one.
+    for deg in [5.0_f64, 30.0, 60.0, 90.0] {
+        let (r, by) = (150.0, deg.to_radians());
+        let k = 4.0 / 3.0 * (by / 4.0).tan() * r;
+        let on = |t: f64| [r * t.cos(), r * t.sin()];
+        let mut d = format!("M{:.3} {:.3}", on(0.0)[0], on(0.0)[1]);
+        for i in 0..3 {
+            let (s, e) = (by * f64::from(i), by * f64::from(i + 1));
+            let (p, q) = (on(s), on(e));
+            let all = [
+                p[0] - k * s.sin(),
+                p[1] + k * s.cos(),
+                q[0] + k * e.sin(),
+                q[1] - k * e.cos(),
+                q[0],
+                q[1],
+            ];
+            d += &format!("C{}", all.map(|v| format!("{v:.3}")).join(" "));
+        }
+        let got = wide(&d);
+        assert_eq!(kinds(&got), ["arc"], "{deg}: {:?}", got.curves);
+        let [center, start, _] = arc(&got.curves[0]);
+        assert!(len(center) < 0.5, "{deg}: {center:?}");
+        assert!((dist(center, start) - r).abs() < 0.5, "{deg}");
+    }
+}

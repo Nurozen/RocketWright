@@ -10,8 +10,9 @@ pub type P2 = [f64; 2];
 pub const NEAR: f64 = 0.01;
 /// The same as part of the size of the curve.
 const OF_SIZE: f64 = 1e-3;
-/// A Bézier this near to an arc, as part of its radius, was drawn as one: the
-/// usual quarter of a circle is 2.7e-4 off.
+/// A Bézier this near to an arc of a quarter turn or more, as part of its
+/// radius, was drawn as one: the usual quarter of a circle is 2.7e-4 off. That
+/// goes down with the sixth power of the angle ([`drawn_as_round`]).
 const ROUND: f64 = 5e-4;
 /// Two stretches that meet at less than this go on smoothly (the sine of the
 /// angle).
@@ -327,11 +328,13 @@ impl Pen {
             }
             if let Some(now) = round_of(c) {
                 self.off = self.off.max(now.off);
+                // It has to lie on the arc it goes on with as near as on its
+                // own.
                 let goes_on = arc.as_ref().is_some_and(|a| {
                     a.left == now.left
-                        && dist(a.center, now.center) < 2.0 * ROUND * now.radius
                         && dist(a.to, c[0]) < 1e-6 * now.radius
                         && a.by + now.by < TAU + 1e-3
+                        && off_round(c, a.center, a.radius) <= 2.0 * now.may
                 });
                 match &mut arc {
                     Some(a) if goes_on => {
@@ -402,9 +405,33 @@ struct Round {
     to: P2,
     by: f64,
     off: f64,
+    /// How far off it could be.
+    may: f64,
+}
+
+/// How far a Bézier is from a circle.
+fn off_round(c: &Cubic, center: P2, radius: f64) -> f64 {
+    [0.1, 0.2, 0.3, 0.5, 0.7, 0.8, 0.9, 1.0]
+        .map(|t| (dist(at(c, t), center) - radius).abs())
+        .into_iter()
+        .fold(0.0, f64::max)
+}
+
+/// How far from an arc a Bézier can be that was drawn for one of this radius and
+/// turn. What is as near as any spline has to keep may be one too, such as an
+/// arc of a few degrees in a file with few decimals.
+fn drawn_as_round(radius: f64, by: f64, size: f64) -> f64 {
+    let quarters = (by / (PI / 2.0)).min(1.0);
+    (ROUND * radius * quarters.powi(6)).max(NEAR.min(OF_SIZE * size))
 }
 
 fn round_of(c: &Cubic) -> Option<Round> {
+    // One that turns one way and then the other.
+    let chord = sub(c[3], c[0]);
+    let [p, q] = [c[1], c[2]].map(|p| cross(chord, sub(p, c[0])));
+    if p * q < 0.0 {
+        return None;
+    }
     let mid = at(c, 0.5);
     // The circle through three places.
     let (ab, ac) = (sub(mid, c[0]), sub(c[3], c[0]));
@@ -415,21 +442,21 @@ fn round_of(c: &Cubic) -> Option<Round> {
     let (bb, cc) = (dot(ab, ab), dot(ac, ac));
     let to = [(ac[1] * bb - ab[1] * cc) / d, (ab[0] * cc - ac[0] * bb) / d];
     let (center, radius) = (add(c[0], to), len(to));
-    let off = [0.1, 0.2, 0.3, 0.7, 0.8, 0.9]
-        .map(|t| (dist(at(c, t), center) - radius).abs())
-        .into_iter()
-        .fold(0.0, f64::max);
+    let off = off_round(c, center, radius);
     let left = cross(ab, ac) > 0.0;
     let (u, w) = (sub(c[0], center), sub(c[3], center));
     let by = cross(u, w).atan2(dot(u, w)) * if left { 1.0 } else { -1.0 };
-    (off <= ROUND * radius).then_some(Round {
+    let by = by.rem_euclid(TAU);
+    let may = drawn_as_round(radius, by, len(ab).max(len(ac)));
+    (off <= may).then_some(Round {
         center,
         radius,
         left,
         from: c[0],
         to: c[3],
-        by: by.rem_euclid(TAU),
+        by,
         off,
+        may,
     })
 }
 
