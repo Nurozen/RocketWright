@@ -42,7 +42,7 @@
       "additionalProperties": {
         "$ref": "#/$defs/ParamValue"
       },
-      "description": "Values for the part's parameters here, by name; those not named keep\nwhat they have."
+      "description": "Values for the part's parameters here, by name; those not named keep\nwhat they have, but for a name the part does not have, which goes."
     },
     "instances": {
       "anyOf": [

@@ -5594,7 +5594,7 @@ export interface PartPlaceIn {
   mount?: Mount | null;
   /**
    * Values for the part's parameters here, by name; those not named keep
-   * what they have.
+   * what they have, but for a name the part does not have, which goes.
    */
   params?: {
     [k: string]: ParamValue | undefined;

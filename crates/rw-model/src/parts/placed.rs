@@ -399,9 +399,13 @@ pub(crate) fn place(id: &str, c: &CustomPart, known: &Known<'_>, f: &mut Fields)
                     format!("the part `{}` has no parameter `{name}`", c.document),
                 )
                 .with_hint(if names.is_empty() {
-                    "it has none; take the value out".to_owned()
+                    format!("it has none; take it out (`rw set c.{id}.params.{name} --unset`)")
                 } else {
-                    format!("its parameters are {}", names.join(", "))
+                    format!(
+                        "its parameters are {}; take `{name}` out (`rw set c.{id}.params.{name} \
+                         --unset`), or give part_place the right one, which takes it out",
+                        names.join(", ")
+                    )
                 }),
             );
             whole = false;

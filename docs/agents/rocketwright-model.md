@@ -834,7 +834,8 @@ the document. It then has a mass, a place and a look like any other, and
   with `fore`, `mid`, `aft`, `axis`, `bore`, `outer`, or the id of a mate frame
   of another custom part. `attach` still says which tube it belongs to.
 - `material` or `mass` is for one of them. `instances` makes several.
-- For a component that is there, only what the call gives is changed. A mount
+- For a component that is there, only what the call gives is changed; a value
+  goes back to the document's with `rw set c.<id>.params.<name> --unset`. A mount
   with a `frame` takes the place of `attach.at`, and an `attach` with `at` that
   of the mount.
 - `appearance` is for the whole component. Single faces and bodies have theirs
