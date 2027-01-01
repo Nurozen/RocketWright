@@ -369,6 +369,8 @@ export interface SketchMode {
   asking: boolean;
   /** A tool of the worker's is at it. */
   working: boolean;
+  /** It is on its way into the part, and takes no change until it is there or is refused. */
+  saving: boolean;
   /** Why the last thing asked for could not be done. */
   error: { text: string; hint: string | null } | null;
   /** What a tool could not keep. */
