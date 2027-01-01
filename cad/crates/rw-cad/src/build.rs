@@ -867,6 +867,12 @@ impl Builder<'_> {
                 exact.min().cloned()
             })
             .collect();
+        // The oldest thing a body is made of. Ids only rise, so a body that is
+        // made from something drawn later comes after those that were there.
+        let age = |b: usize| {
+            let exact = self.index.bodies[b].faces.iter().filter(|f| f.exact);
+            exact.map(|f| oldest_first(&f.text)).min()
+        };
         let settled = kept.is_some();
         let mut names: Vec<Option<String>> = vec![None; after.len()];
         if let Some((b, name)) = kept {
@@ -893,7 +899,7 @@ impl Builder<'_> {
             }
         }
         // Those that were there keep their names, then the new ones are
-        // counted in the order of their marks.
+        // counted by their age.
         for (b, m) in after.iter().enumerate() {
             if let Some(old) = self.bodies.get(&m.name)
                 && names[b].is_none()
@@ -903,7 +909,7 @@ impl Builder<'_> {
             }
         }
         let mut left: Vec<usize> = (0..after.len()).filter(|b| names[*b].is_none()).collect();
-        left.sort_by_key(|b| (marks[*b].is_none(), marks[*b].clone(), *b));
+        left.sort_by_cached_key(|b| (marks[*b].is_none(), age(*b), *b));
         for b in left {
             let free = (1..).map(|k: u32| match k {
                 1 => id.clone(),
@@ -929,6 +935,14 @@ impl Builder<'_> {
             self.bodies.insert(after[b].name.clone(), name);
         }
     }
+}
+
+/// Sorts the names of faces by the numbers of the ids in them, `f4:side:l6` before
+/// `f4:side:l16`, and those that say no more than the feature last.
+fn oldest_first(face: &str) -> (bool, Vec<u64>, String) {
+    let numbers = face.split(|c: char| !c.is_ascii_digit());
+    let numbers: Vec<u64> = numbers.filter_map(|n| n.parse().ok()).collect();
+    (numbers.len() < 2, numbers, face.to_owned())
 }
 
 /// What the kernel calls an imported face that was given the name `link`: its

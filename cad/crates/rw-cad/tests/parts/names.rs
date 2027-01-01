@@ -436,3 +436,71 @@ fn every_exact_name_finds_its_own_thing_and_labels_are_words() {
         );
     });
 }
+
+// ---- several bodies ---------------------------------------------------------------
+
+/// Rectangles and circles in one sketch `f1`, each with the number its first line
+/// or its circle has; the third number of a circle is its radius.
+fn outlines(rects: &[(u32, [f64; 4])], round: &[(u32, [f64; 3])]) -> String {
+    let mut out = format!(
+        "\n[[features]]\nid = \"f1\"\nname = \"Outlines\"\nkind = \"sketch\"\non = {XY}\nentities = [\n"
+    );
+    for (n, [x0, y0, x1, y1]) in rects {
+        for (i, [x, y]) in [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].iter().enumerate() {
+            let k = *n as usize + i;
+            out += &format!("  {{ id = \"p{k}\", type = \"point\", at = [{x:?}, {y:?}] }},\n");
+        }
+        for i in 0..4 {
+            let (k, next) = (n + i, n + (i + 1) % 4);
+            out += &format!(
+                "  {{ id = \"l{k}\", type = \"line\", start = \"p{k}\", end = \"p{next}\" }},\n"
+            );
+        }
+    }
+    for (n, [x, y, r]) in round {
+        out += &format!(
+            "  {{ id = \"p{n}\", type = \"point\", at = [{x:?}, {y:?}] }},\n  {{ id = \"c{n}\", type = \"circle\", center = \"p{n}\", radius = {r:?} }},\n"
+        );
+    }
+    out + "]\n"
+}
+
+const FIRST: (u32, [f64; 4]) = (6, [0.0, 0.0, 10.0, 10.0]);
+const SECOND: (u32, [f64; 4]) = (16, [20.0, 0.0, 35.0, 10.0]);
+
+/// The volume of a body, and how low it reaches.
+fn weigh(b: &Built, name: &str) -> (f64, f64) {
+    let all = b.body_reports().unwrap();
+    let it = all.iter().find(|r| r.name == name).unwrap();
+    (it.volume, it.min[2])
+}
+
+#[test]
+fn a_second_outline_leaves_the_first_body_its_name() {
+    deep(|| {
+        let of = |sketch: String| {
+            sound(&doc(&[
+                sketch,
+                extrude("f10", "f1", "new_body", 10.0),
+                feature(
+                    "f12",
+                    "transform",
+                    "bodies = [{ body = \"f10\" }]\nz = \"50 mm\"",
+                ),
+            ]))
+        };
+        for (b, other) in [
+            (of(outlines(&[FIRST, SECOND], &[])), 1500.0),
+            (
+                of(outlines(&[FIRST], &[(16, [30.0, 5.0, 4.0])])),
+                std::f64::consts::PI * 160.0,
+            ),
+        ] {
+            let (lifted, new) = (weigh(&b, "f10"), weigh(&b, "f10.2"));
+            close(lifted.0, 1000.0);
+            assert!((lifted.1 - 50.0).abs() < 1e-6, "{lifted:?}");
+            close(new.0, other);
+            assert!(new.1.abs() < 1e-6, "{new:?}");
+        }
+    });
+}
