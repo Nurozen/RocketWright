@@ -79,6 +79,10 @@ describe("the values", () => {
     expect(quantity("= params.width / 2", "length", SI)).toBe("= params.width / 2");
     expect([quantity("=", "length", SI), quantity("wide", "length", SI), quantity("3 mm", "dimensionless", SI)]).toEqual([null, null, null]);
     expect(quantity("6", "dimensionless", SI)).toBe(6);
+    // To the last digit, whatever the fields beside it round to.
+    const IN = "in" as Units;
+    expect(["0.0625", "0.1875", ".3125", "1e-4"].map((v) => quantity(v, "length", IN))).toEqual(["0.0625 in", "0.1875 in", "0.3125 in", "0.0001 in"]);
+    expect(quantity("0.00125", "length", "m" as Units)).toBe("0.00125 m");
     expect(shownNumber("1.5 cm", "length", SI)).toBeCloseTo(15);
     expect(shownNumber("= 2 mm", "length", SI)).toBeNull();
   });
@@ -96,5 +100,19 @@ describe("the values", () => {
     expect(changedFields(fillet, now, was, SI)).toEqual({});
     expect(changedFields(fillet, { ...now, radius: "2" }, was, SI)).toEqual({ radius: "2 mm" });
     expect(changedFields(fillet, { ...now, edges: [{ edge: "a" }, { edge: "b" }] }, was, SI)).toEqual({ edges: [{ edge: "a" }, { edge: "b" }] });
+  });
+
+  it("take away what was emptied, as a field that is left out stays as it was", () => {
+    const was = { profiles: { sketch: "f1", pick: "material" }, distance: "5 mm", start_offset: "5 mm" };
+    for (const start_offset of ["", "  ", null]) expect(changedFields(extrude, { ...was, start_offset }, was, SI)).toEqual({ start_offset: null });
+    // Nothing is taken away that was not there, or that stood at what it falls back to.
+    expect(changedFields(extrude, { ...was, start_offset: "" }, { ...was, start_offset: "0 mm" }, SI)).toEqual({});
+    const { start_offset: _, ...without } = was;
+    expect(changedFields(extrude, { ...without, start_offset: "" }, without, SI)).toEqual({});
+    // A field that a choice hides is not asked about.
+    expect(changedFields(extrude, { ...was, distance: "", extent: "through_all" }, was, SI)).toEqual({ extent: "through_all" });
+    // A thing that was picked is taken away the same way.
+    const upTo = { ...was, extent: "up_to_face", to: { face: "a" } };
+    expect(changedFields(extrude, { ...upTo, to: null }, upTo, SI)).toEqual({ to: null });
   });
 });

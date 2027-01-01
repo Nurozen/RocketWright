@@ -5,7 +5,7 @@
  * gains has a dialog without a change to the page.
  */
 import type { Units } from "../../state/index.ts";
-import { displayUnit, parseLiteral, toSource } from "../../ui/fields/units.ts";
+import { displayUnit, parseLiteral } from "../../ui/fields/units.ts";
 
 /** A reference as the document writes it: `{ face: "<lasting name>" }`, with its words. */
 export type Ref = Readonly<Record<string, string>>;
@@ -182,7 +182,9 @@ export function quantity(typed: string, dim: string, units: Units): string | num
   if (n === null) return null;
   const bare = /^[-+\d.eE]+$/.test(v);
   if (dim === "dimensionless") return bare ? n : null;
-  return bare ? toSource(n, dim, units) : v;
+  // As it was typed: `toSource` rounds to what a drag or an arrow needs, and a sixteenth of an inch has four decimals.
+  const u = displayUnit(dim, units);
+  return bare ? `${n} ${u.source ?? u.unit}` : v;
 }
 
 /** A quantity in the unit the page shows, or null for an expression or no value. */
@@ -233,11 +235,18 @@ export function writtenFields(form: FeatureForm, values: Values, units: Units): 
   return out;
 }
 
+/** The fields that `was` has and that now say nothing, as the document is told of them: null. One that is left out stays as it was. */
+export function clearedFields(form: FeatureForm, values: Values, was: Values): Record<string, null> {
+  const empty = (v: unknown): boolean => v == null || (typeof v === "string" && v.trim() === "");
+  return Object.fromEntries(shownFields(form, values).flatMap((f) => (was[f.key] != null && empty(values[f.key]) ? [[f.key, null]] : [])));
+}
+
 /** What `values` changes of `was`; empty when nothing. */
 export function changedFields(form: FeatureForm, values: Values, was: Values, units: Units): Record<string, unknown> {
-  const now = writtenFields(form, values, units);
+  const now = { ...writtenFields(form, values, units), ...clearedFields(form, values, was) };
   const same = (a: unknown, b: unknown): boolean => stable(a) === stable(b);
-  return Object.fromEntries(Object.entries(now).filter(([key, v]) => !same(v, was[key] ?? form.fields.find((f) => f.key === key)?.initial)));
+  const initial = (key: string): unknown => form.fields.find((f) => f.key === key)?.initial;
+  return Object.fromEntries(Object.entries(now).filter(([key, v]) => !same(v ?? initial(key) ?? null, was[key] ?? initial(key))));
 }
 
 /** A label is only words for the name beside it. */

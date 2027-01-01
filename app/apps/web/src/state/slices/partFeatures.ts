@@ -6,7 +6,7 @@
  * session's and nothing is written until the person says so.
  */
 import type { schema } from "@rw/contracts";
-import { cannotSay, changedFields, featureForm, formProblems, isRequired, newValues, refKey, refsOf, refTarget, shownFields, words, writtenFields, type FeatureForm, type FormField, type Ref, type Values } from "../../pages/parts/featureForm.ts";
+import { cannotSay, changedFields, clearedFields, featureForm, formProblems, isRequired, newValues, refKey, refsOf, refTarget, shownFields, words, writtenFields, type FeatureForm, type FormField, type Ref, type Values } from "../../pages/parts/featureForm.ts";
 import { explain, fixed, fixText, refusalText, sentence, type Failure } from "../../pages/parts/featureText.ts";
 import type { PartDoc, PartFeature } from "../../pages/parts/model.ts";
 import { withParams } from "../../pages/parts/paramNames.ts";
@@ -144,7 +144,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
   };
   const opOf = (d: FeatureDialog, doc: PartDoc): Record<string, unknown> => {
     const fields = spelt(writtenFields(d.form, d.values, units()), doc);
-    if (d.feature !== null) return { op: "change_feature", feature: d.feature, set: fields };
+    if (d.feature !== null) return { op: "change_feature", feature: d.feature, set: { ...fields, ...clearedFields(d.form, d.values, d.was) } };
     return { op: "add_feature", name: d.name, ...placeAtBar(doc.features, slice().bar), feature: { kind: d.kind, ...fields } };
   };
 
