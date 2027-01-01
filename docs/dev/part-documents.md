@@ -465,8 +465,18 @@ one step of the history.
   person reads is made in `topoWords.ts` from the label the mesh file gives a
   face and the names of the features. The mesh names the feature a face was
   drawn by; for a pattern's copy `part_names` says which feature made it.
+- **Reading** compares `PartEntry.revision` and the state of `part.list` with the
+  document on screen and asks `part.get` only where they differ, so a step of the
+  history elsewhere, or a wait for a worker, costs the list alone (`isAsRead`).
+- **A part of another CAD kernel** (`upgrade`): what is another in this version
+  stands over the part, with "Use the new numbers" (`accept_rebuilt`) where
+  `part.get` has `rebuilt`. One that agrees is told of in Measure only.
+- **STEP bodies** (`BodiesDialog.tsx`) lists `part.list`'s `bodies` with the parts
+  that use them and brings one in with `part.importBody`. The page picks the id,
+  since a part's id is not free for a body, and a Boolean or a Transform offers the
+  body among the parts.
 - **Measure** asks `part_measure`; the page formats the answer and works
-  nothing out. A document names no material, so a part is weighed as the
+  nothing out. Two round things are told from axis to axis first. A document names no material, so a part is weighed as the
   component that places it, or as a material the person chooses.
 - **Dialogs** are not written by kind. `featureForm.ts` reads the schema
   `part_help` gives of a kind when asked for it: the fields, their words, their choices and when

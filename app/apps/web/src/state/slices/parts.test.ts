@@ -53,6 +53,30 @@ describe("reading", () => {
     expect(slice(store).feature).toBeNull();
   });
 
+  it("does not read a document again that the list says is as it was read", async () => {
+    let row: Partial<schema.PartEntry> = { revision: "r1", state: "pending" };
+    let doc: Partial<schema.PartGetOut> = { state: "pending", meshes: [] };
+    const { client, sent } = fakeSession({ "part.list": () => ({ parts: [entry("plate", row)] }), "part.get": () => plate(doc), "part.names": () => ({ part: "plate", revision: "r1", total: 0, names: [] }) });
+    const store = await partsStore(client);
+    const gets = () => sent.filter((s) => s.method === "part.get").length;
+    const read = async (more: { row?: Partial<schema.PartEntry>; doc?: Partial<schema.PartGetOut> } = {}) => {
+      row = { ...row, ...more.row };
+      doc = { ...doc, ...more.doc };
+      await slice(store).refresh();
+      return gets();
+    };
+    expect([await read(), await read()]).toEqual([1, 1]);
+    // Built since, and then with no mesh at hand until one was made, then changed, then looked at by another CAD version.
+    expect(await read({ row: { state: "current" }, doc: { state: "current" } })).toBe(2);
+    expect(await read({ doc: { meshes: [{ body: "f4", key: "k", bytes: 1 }] } })).toBe(3);
+    expect(await read()).toBe(3);
+    expect(await read({ row: { revision: "r2" }, doc: { revision: "r2" } })).toBe(4);
+    const upgrade = { built_with: "a", now: "b", result: "waiting" } as const;
+    expect(await read({ row: { upgrade }, doc: { upgrade } })).toBe(5);
+    expect(await read()).toBe(5);
+    expect(await read({ row: { upgrade: { ...upgrade, result: "agrees" } } })).toBe(6);
+  });
+
   it("shows the later of two answers, whichever arrives last", async () => {
     const waiting: ((v: unknown) => void)[] = [];
     const { client } = fakeSession({ "part.list": () => new Promise((r) => waiting.push(r)), "part.get": ({ part }) => plate({ part: part as string }) });

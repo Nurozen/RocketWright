@@ -17,7 +17,7 @@ export function ThreadLines({ out, testId }: { out: ExportOut | null; testId: st
             <span>
               {t.feature == null ? "" : `${t.feature} · `}
               {threadName(t)} {left === null ? "is in the file" : `is not in the file: ${left}`}
-              <span className="rw-fab-threads__size">{threadSize(t)}</span>
+              <span className="rw-fab-threads__size">{threadSize(t).replace(/^p/, "P")}</span>
             </span>
           </li>
         );

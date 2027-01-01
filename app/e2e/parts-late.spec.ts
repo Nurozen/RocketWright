@@ -4,7 +4,10 @@
  * view. What their forms do is asserted whole in `features.page.test.tsx`.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { addPart, inSight, nightLaunch, openPart, real, type NightLaunch } from "./parts-helpers.ts";
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { sidecarBinary } from "./live.ts";
+import { addPart, inSight, nightLaunch, openPart, real, workerHere, type NightLaunch } from "./parts-helpers.ts";
 
 let night: NightLaunch;
 test.beforeAll(async () => {
@@ -48,6 +51,7 @@ test("a thread takes its size in words and says what does not fit, and a wall is
   await page.keyboard.press("Enter");
   await expect(dialog).toHaveCount(0, SLOW);
   await expect(page.getByTestId("parts.feature").last()).toHaveAttribute("data-status", "ok", SLOW);
+  await expect(page.getByTestId("parts.feature.thread")).toHaveText("M8");
 
   await make(page, "shell", "Thicken");
   await expect(page.getByTestId("parts.sketch-picks")).toBeVisible(SLOW);
@@ -73,4 +77,31 @@ test("a thread takes its size in words and says what does not fit, and a wall is
   await page.keyboard.press("Enter");
   await expect(dialog).toHaveCount(0, SLOW);
   await expect(page.getByTestId("parts.feature").last()).toHaveAttribute("data-status", "ok", SLOW);
+});
+
+test("a STEP file of another program comes into the project and is joined to a part", async ({ page }) => {
+  test.setTimeout(300_000);
+  test.skip(!real, "the stand-in makes up its shapes");
+  const out = spawnSync(sidecarBinary(), ["-C", night.aux.dir, "export", "step", join(night.aux.dir, "exports/old sled.step"), "--part", "sled", "--json"], { env: { ...process.env, RW_CAD_WORKER: workerHere() }, encoding: "utf8" });
+  expect(out.status, out.stderr).toBe(0);
+  test.skip(!(await openPart(page, night.aux, "rod")), "the part's view needs a renderer");
+  await page.getByTestId("parts.bodies").click();
+  await expect(page.getByTestId("part-bodies.none")).toBeVisible();
+  await page.getByTestId("part-bodies.import").click();
+  await page.getByRole("textbox", { name: "Path" }).fill(join(night.aux.dir, "exports/old sled.step"));
+  await page.getByRole("button", { name: "Choose" }).click();
+  await expect(page.getByTestId("part-bodies.said")).toHaveText(/^Old sled is in the project: 1 solid, [\d.]+ × [\d.]+ × [\d.]+ mm\.$/, SLOW);
+  await expect(page.getByTestId("part-bodies.row")).toContainText("Not used yet");
+  await page.getByTestId("part-bodies").getByRole("button", { name: "Close", exact: true }).click();
+
+  await page.getByTestId("parts.tool.boolean").click();
+  const by = (field: string) => page.getByRole("combobox", { name: `Add to ${field}` });
+  await by("Target").selectOption({ index: 1 });
+  await by("Tools").selectOption({ label: "Old sled (STEP)" });
+  await expect(page.getByTestId("parts.dialog")).toHaveAttribute("data-state", "ready", SLOW);
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("parts.dialog")).toHaveCount(0, SLOW);
+  await expect(page.getByTestId("parts.feature").last()).toHaveAttribute("data-status", "ok", SLOW);
+  await page.getByTestId("parts.bodies").click();
+  await expect(page.getByTestId("part-bodies.row")).toContainText("Used by Rod");
 });

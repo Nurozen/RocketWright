@@ -26,6 +26,7 @@ import type { HostApi } from "../host/HostApi.ts";
 import { createCfdUi } from "../pages/propsim/cfd.tsx";
 import { createEngineeringUi } from "../pages/propsim/engineering.tsx";
 import { createPartsUi } from "../pages/parts/partsUi.ts";
+import { STEP_FILTERS } from "../pages/parts/BodiesDialog.tsx";
 import { partsSlots } from "../pages/parts/PartsPage.tsx";
 import { propSimSlots } from "../pages/propsim/PropSimPage.tsx";
 import { createVisualUi } from "../pages/propsim/visual.tsx";
@@ -187,7 +188,7 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
   const [previewUi] = useState(() => createPreviewUi());
   const components = useMemo(() => componentsSlots(store, client, glbDeps, componentsUi), [store, client, glbDeps, componentsUi]);
   const [partsUi] = useState(createPartsUi);
-  const parts = useMemo(() => partsSlots(store, partsUi, httpBase, meshDeps), [store, partsUi, httpBase, meshDeps]);
+  const parts = useMemo(() => partsSlots(store, partsUi, httpBase, meshDeps, host === undefined ? null : () => host.pickFile({ title: "Import a STEP body", filters: STEP_FILTERS })), [store, partsUi, httpBase, meshDeps, host]);
   const [configurationsUi] = useState(createConfigurationsUi);
   const configurations = useMemo(() => configurationsSlots(store, client, configurationsUi), [store, client, configurationsUi]);
   const [liquidUi] = useState(createLiquidUi);

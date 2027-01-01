@@ -587,6 +587,17 @@
   white-space: nowrap;
 }
 
+.rw-feature-row__thread {
+  flex: none;
+  margin-left: auto;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-feature-row__thread[data-to-do] {
+  color: var(--rw-warning);
+}
+
 .rw-feature-row__message {
   display: -webkit-box;
   overflow: hidden;
@@ -1999,4 +2010,86 @@ circle.rw-sketch-picks__reach {
 .rw-feature-dialog[data-state="stale"] .rw-feature-dialog__accept {
   opacity: 0.4;
   cursor: default;
+}
+
+/* ---- a part another CAD kernel worked out ---------------------------------- */
+
+.rw-part-upgrade {
+  padding: 10px 14px 12px 12px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  color: var(--rw-text-primary);
+}
+
+.rw-part-upgrade p {
+  margin: 0;
+}
+
+.rw-part-upgrade__title {
+  font-weight: 600;
+}
+
+.rw-part-upgrade__changes {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--rw-text-secondary);
+}
+
+.rw-part-upgrade .rw-button {
+  margin-top: 10px;
+  pointer-events: auto;
+}
+
+/* ---- STEP bodies ------------------------------------------------------------ */
+
+.rw-part-bodies__what,
+.rw-part-bodies__none {
+  margin: 0 0 12px;
+  color: var(--rw-text-secondary);
+  line-height: 1.45;
+}
+
+.rw-part-bodies {
+  margin: 0 0 12px;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  list-style: none;
+}
+
+.rw-part-bodies__row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+}
+
+.rw-part-bodies__row + .rw-part-bodies__row {
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-part-bodies__use,
+.rw-part-bodies__size {
+  color: var(--rw-text-secondary);
+}
+
+.rw-part-bodies__use {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-part-bodies__ways {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.rw-part-bodies__note {
+  display: block;
+  margin-top: 4px;
 }

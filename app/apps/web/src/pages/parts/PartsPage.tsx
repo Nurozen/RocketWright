@@ -15,6 +15,7 @@ import { Banner } from "../../ui/Banner.tsx";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { MenuButton, type MenuEntry } from "../../ui/Menu.tsx";
 import { AgentSteps } from "./AgentSteps.tsx";
+import { BodiesDialog, type PickStep } from "./BodiesDialog.tsx";
 import { exportPart } from "./exportPart.ts";
 import { DeletePartDialog, NamePartDialog } from "./PartDialogs.tsx";
 import { newPartName, unbuilt } from "./model.ts";
@@ -28,18 +29,18 @@ import type { PickFilter } from "../../viewport/topoPick.ts";
 import "./parts.css";
 import "./sketch/sketch.css";
 
-export function partsSlots(store: AppStore, ui: PartsUi, httpBase: string, meshDeps: KernelMeshDeps): PageSlots & { content: ReactNode } {
+export function partsSlots(store: AppStore, ui: PartsUi, httpBase: string, meshDeps: KernelMeshDeps, pickStep: PickStep | null = null): PageSlots & { content: ReactNode } {
   return {
     railNav: <PartsRail store={store} ui={ui} />,
     toolbar: <PartsToolbar store={store} ui={ui} />,
     agentExtra: <AgentSteps store={store} ui={ui} />,
-    content: <PartsWorkspace store={store} ui={ui} httpBase={httpBase} meshDeps={meshDeps} />,
+    content: <PartsWorkspace store={store} ui={ui} httpBase={httpBase} meshDeps={meshDeps} pickStep={pickStep} />,
   };
 }
 
-type Dialog = { kind: "new" } | { kind: "rename" | "delete"; id: string } | null;
+type Dialog = { kind: "new" | "bodies" } | { kind: "rename" | "delete"; id: string } | null;
 
-export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppStore; ui: PartsUi; httpBase: string; meshDeps: KernelMeshDeps }) {
+export function PartsWorkspace({ store, ui, httpBase, meshDeps, pickStep = null }: { store: AppStore; ui: PartsUi; httpBase: string; meshDeps: KernelMeshDeps; pickStep?: PickStep | null }) {
   usePartsSync(store);
   const parts = useAppState(store, (s) => s.parts);
   const projectId = useAppState(store, (s) => s.project.projectId);
@@ -47,7 +48,7 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
   const [dialog, setDialog] = useState<Dialog>(null);
   const list = parts.list;
   const entry = list?.find((p) => p.id === parts.open) ?? null;
-  const target = dialog !== null && dialog.kind !== "new" ? (list?.find((p) => p.id === dialog.id) ?? null) : null;
+  const target = dialog !== null && "id" in dialog ? (list?.find((p) => p.id === dialog.id) ?? null) : null;
 
   /** What was begun on a part and left. */
   const draftOf = (id: string): string | undefined => parts.drafts[id]?.dialog.name ?? parts.sketches[id]?.name;
@@ -100,6 +101,9 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
           </Strip>
           <button type="button" className="rw-icon-button" data-testid="parts.new" aria-label="New part" title="New part" disabled={parts.busy} onClick={newPart}>
             <Icon name={parts.busy ? "spinner" : "plus"} size={18} className={parts.busy ? "rw-spin" : undefined} />
+          </button>
+          <button type="button" className="rw-icon-button" data-testid="parts.bodies" aria-label="STEP bodies" title="STEP bodies: bring in a solid from another CAD program" disabled={parts.busy} onClick={() => setDialog({ kind: "bodies" })}>
+            <Icon name="sk-import" size={18} />
           </button>
           <span className="rw-part-docs__pick">
             <span className="rw-select rw-select--native">
@@ -162,6 +166,7 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
         )}
       </div>
       {dialog?.kind === "new" && <NamePartDialog store={store} title="New part" action="Create" initial={newPartName((list ?? []).map((p) => p.name))} submit={(name) => store.getState().parts.create(name)} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "bodies" && <BodiesDialog store={store} pick={pickStep} onClose={() => setDialog(null)} />}
       {dialog?.kind === "rename" && target !== null && <NamePartDialog store={store} title="Rename part" action="Rename" initial={target.name} submit={(name) => store.getState().parts.rename(target.id, name)} onClose={() => setDialog(null)} />}
       {dialog?.kind === "delete" && target !== null && <DeletePartDialog store={store} part={target} onClose={() => setDialog(null)} />}
     </div>

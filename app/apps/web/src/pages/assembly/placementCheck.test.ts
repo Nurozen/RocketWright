@@ -1,7 +1,6 @@
 /** The words for what the design check found, each made from the report it comes from. */
 import type { CheckReport, EvaluatedModel, schema } from "@rw/contracts";
 import { beforeAll, describe, expect, it } from "vitest";
-import { withPartNames } from "../../state/partNames.ts";
 import type { Component } from "./placement.ts";
 import { draftedCheck, flightNow, flightRows, partResults, rocketVerdict } from "./placementCheck.ts";
 import { DONE, litCore, litFiles } from "./placementFixture.ts";
@@ -14,7 +13,7 @@ beforeAll(async () => {
   const core = await litCore();
   const files = litFiles();
   const got = core.applyAndCheck({ files, ops: [] });
-  model = withPartNames({ evaluated: got.evaluated, files: { files, model_hash: got.evaluated.model_hash } }).evaluated;
+  model = got.evaluated;
   base = got.check;
   all = model.components as Component[];
 });

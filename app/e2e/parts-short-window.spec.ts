@@ -7,7 +7,7 @@
  * their arrows, with no hole where what does not fit would be.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { clickPart, openPart, seededProject, type NightLaunch } from "./parts-helpers.ts";
+import { clickPart, openPart, real, seededProject, type NightLaunch } from "./parts-helpers.ts";
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
@@ -91,8 +91,8 @@ test("a feature's dialog has its last field in sight, with the feature and the b
   const dialog = page.getByTestId("parts.dialog");
   const radius = dialog.getByRole("textbox", { name: "Radius" });
   await expect(radius).toHaveValue("1 mm");
-  // With a message in it, which takes the most room it has.
-  await radius.fill("12 mm");
+  // With a message in it, which takes the most room it has. The stand-in refuses by the size alone; the kernel by the 2 mm wall.
+  await radius.fill(real ? "1.5 mm" : "12 mm");
   await expect(dialog).toHaveAttribute("data-state", "failed", SLOW);
   await expect(page.getByTestId("parts.dialog.said")).toBeVisible();
   const hidden = () => dialog.evaluate((d) => {

@@ -4,6 +4,7 @@
  * K24, each whole. The picture is not drawn here; `parts-pick.spec.ts` looks
  * at it in a browser.
  */
+import type { schema } from "@rw/contracts";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { byTestId as q, allByTestId as qa, unmountAll } from "../../testing/render.tsx";
@@ -265,8 +266,10 @@ describe("measuring", () => {
     '{"face":"Slab/x1"}': { area_mm2: 160, radius_mm: 1 },
     '{"body":"f4"}': { numbers: { bodies: 1, volume_mm3: 6400, area_mm2: 3840, center_mm: [20, 20, 2], min_mm: [0, 0, 0], max_mm: [40, 40, 4] } },
   };
+  let spacing: Partial<schema.PartMeasureOut> = {};
   const measure = (p: Record<string, unknown>) => {
     const out: Record<string, unknown> = { part: "plate", revision: "r1", ...(answers[JSON.stringify(p["a"])] ?? answers['{"body":"f4"}']) };
+    if ((p["b"] as { face?: string } | undefined)?.face === "Slab/x1") return { part: "plate", revision: "r1", a: { name: "a", label: "a" }, b: { name: "b", label: "b" }, distance_mm: 12.5, ...spacing };
     if (p["b"] !== undefined) return { part: "plate", revision: "r1", b: { name: "b", label: "b" }, area_mm2: 1600, distance_mm: 12.5, angle_deg: 90 };
     if (p["density_kg_m3"] !== undefined) out["mass_kg"] = ((p["density_kg_m3"] as number) * 6400) / 1e9;
     return out;
@@ -312,6 +315,30 @@ describe("measuring", () => {
 
     await act(async () => store.getState().ui.setUnits("in"));
     expect(readout()).toEqual({ mass: "0.287 oz", center: "0.7874, 0.7874, 0.0787 in", volume: "0.391 in³", area: "5.95 in²" });
+  });
+
+  it("says how far two holes are apart from axis to axis, and where each axis is", async () => {
+    const round = (x: number, along: [number, number, number]): schema.PartRound => ({ at_mm: [x, 8, 2], along, diameter_mm: 3.2 });
+    spacing = { axes: { distance_mm: 30, parallel: true }, round: round(0, [0, 0, 1]), other_round: round(30, [0, 0, 1]) };
+    answers['{"face":"Slab/x1"}'] = { radius_mm: 1.6, round: round(0, [0, 0, 1]) };
+    await openPage({ measure });
+    await key("m");
+    await clickAt(thing("face", /^Rounded edge/).at);
+    await settle();
+    expect(readout()).toEqual({ diameter: "3.2 mm", radius: "1.6 mm", axis: "0, 8, 2 mm · along Z" });
+    await key(" ");
+    const both = async () => {
+      await clickAt(thing("face", TOP).at);
+      await clickAt(thing("face", /^Rounded edge/).at);
+      await settle();
+      const out = { ...readout(), label: qa("parts.measure.row")[0]!.querySelector("dt")!.textContent };
+      await key(" ");
+      return out;
+    };
+    expect(await both()).toEqual({ label: "Between axes", axes: "30 mm", distance: "12.5 mm", axis: "0, 8, 2 mm · along Z · ⌀ 3.2 mm", "other-axis": "30, 8, 2 mm · along Z · ⌀ 3.2 mm" });
+    spacing = { axes: { distance_mm: 4, parallel: false }, other_round: round(30, [0.6, 0, 0.8]) };
+    await settle();
+    expect(await both()).toEqual({ label: "Between axes, nearest", axes: "4 mm", distance: "12.5 mm", "other-axis": "30, 8, 2 mm · along (0.6, 0, 0.8) · ⌀ 3.2 mm" });
   });
 
   it("weighs a placed part as what it is made of, and says why a measurement failed", async () => {

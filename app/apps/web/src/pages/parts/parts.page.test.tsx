@@ -41,6 +41,10 @@ afterEach(unmountAll);
 
 interface World {
   parts: schema.PartEntry[];
+  bodies?: schema.PartBodyFile[];
+  /** What the STEP file dialog answers, and the session to the file. */
+  file?: string | null;
+  bring?: (p: Record<string, unknown>) => unknown;
   doc: (id: string) => schema.PartGetOut;
   edit: (p: Record<string, unknown>) => unknown;
 }
@@ -49,13 +53,13 @@ const docOf = (w: World, id: string, over: Partial<schema.PartGetOut> = {}) => p
 
 async function open(over: Partial<World> = {}): Promise<{ world: World; store: AppStore; ui: PartsUi; edits: () => Record<string, unknown>[] }> {
   const world: World = { parts: [entry("plate"), entry("sled")], doc: (id) => docOf(world, id), edit: () => took(), ...over };
-  const { client, edits } = fakeSession({ "part.list": () => ({ parts: world.parts }), "part.get": ({ part }) => world.doc(part as string), "part.edit": (p) => world.edit(p) });
+  const { client, edits } = fakeSession({ "part.list": () => ({ parts: world.parts, bodies: world.bodies }), "part.importBody": (p) => world.bring!(p), "part.measure": ({ part }) => ({ part, revision: "r1", numbers: { bodies: 1, volume_mm3: 10, area_mm2: 10, center_mm: [0, 0, 0] } }), "part.help": () => ({ summary: "", kinds: [], ops: [] }), "part.get": ({ part }) => world.doc(part as string), "part.edit": (p) => world.edit(p) });
   const store = await partsStore(client);
   const ui = createPartsUi();
   await renderInto(
     <>
       <PartsRail store={store} ui={ui} />
-      <PartsWorkspace store={store} ui={ui} httpBase="http://127.0.0.1:9" meshDeps={meshDeps} />
+      <PartsWorkspace store={store} ui={ui} httpBase="http://127.0.0.1:9" meshDeps={meshDeps} pickStep={async () => world.file ?? null} />
     </>,
   );
   await settle();
@@ -353,6 +357,96 @@ describe("the parameters", () => {
     await open({ parts: [entry("plate")], doc: () => plate({ params: [], features: [], meshes: MESHES }) });
     expect(q("parts.params")!.textContent).toContain("No parameters.");
     expect(q("parts.features")!.textContent).toContain("No features yet.");
+  });
+});
+
+describe("a part another version of the CAD kernel worked out", () => {
+  const upgrade = (result: schema.PartUpgradeResult, changes: string[] = []): schema.PartUpgrade => ({ built_with: "v0.76.0@1111aaaa", now: "v0.77.0@2222bbbb", result, changes });
+
+  it("says what is another in this version, and takes the new numbers when asked", async () => {
+    const u = upgrade("differs", ["volume 48750 mm^3, was 48731.1 mm^3 (+0.039%)", "mate frame `f4` at [1, 2, 3] mm, was [1, 2, 2] mm", "12 names of faces, edges and corners, were 11", "names that are new: `f4:side:c3`"]);
+    const { world, edits } = await open({ parts: [entry("plate", { revision: "r1", state: "differs", state_message: "in the session's words", upgrade: u })], doc: () => plate({ state: "differs", meshes: MESHES, upgrade: u, rebuilt: { bodies: 1 } as never }) });
+    expect(q("parts.upgrade")!.textContent).toContain("This version builds the part differentlyCAD kernel 0.76.0 worked out its numbers; this version has 0.77.0. They stay as they are until you take the new ones.");
+    expect([...q("parts.upgrade.changes")!.children].map((c) => c.textContent)).toEqual(["Volume 48750 mm³, was 48731.1 mm³ (+0.039%)", "Mate frame Slab at (1, 2, 3) mm, was (1, 2, 2) mm", "12 names of faces, edges and corners, were 11"]);
+    expect(q("parts.view.note")).toBeNull();
+    world.parts = [entry("plate", { revision: "r1" })];
+    world.doc = () => plate({ meshes: MESHES });
+    await click(q("parts.upgrade.accept"));
+    await settle();
+    expect(edits().map((e) => e["ops"])).toEqual([[{ op: "accept_rebuilt" }]]);
+    expect(q("parts.upgrade")).toBeNull();
+  });
+
+  it("offers nothing to take of a part it cannot build, and tells of agreement beside the numbers", async () => {
+    const u = upgrade("cannot_build", ["`Rounded edge` fails: the radius is too large"]);
+    await open({ parts: [entry("plate", { state: "differs", upgrade: u })], doc: () => plate({ state: "differs", meshes: MESHES, upgrade: u }) });
+    expect(q("parts.upgrade")!.textContent).toContain("This version cannot build the part");
+    expect(q("parts.upgrade")!.textContent).toContain("Rounded edge fails: the radius is too large");
+    expect(q("parts.upgrade.accept")).toBeNull();
+    await unmountAll();
+    const { ui } = await open({ parts: [entry("plate", { upgrade: upgrade("agrees") })] });
+    expect(q("parts.upgrade")).toBeNull();
+    await act(async () => ui.setMeasure(true));
+    expect(q("parts.measure.upgrade")!.textContent).toBe("Worked out by CAD kernel 0.76.0. This version's, 0.77.0, makes the same of it.");
+  });
+});
+
+describe("STEP bodies of other programs", () => {
+  const came = (id: string, over: Partial<schema.PartImportBodyOut> = {}) => ({ id, path: `lib/bodies/${id}.step`, replaced: false, body_count: 2, bodies: [], min_mm: [0, 0, 0], max_mm: [30, 20, 10.5], notes: ["the file's colours are left out"], model_hash: "h", step: "step:9", ...over });
+
+  it("lists them with where each is used, and brings one in under a name no part has", async () => {
+    const asked: Record<string, unknown>[] = [];
+    const { world } = await open({ bodies: [{ id: "battery_pack", path: "lib/bodies/battery_pack.step", bytes: 106086, used_by: ["sled"] }], file: "/in/Sled.STEP" });
+    world.bring = (p) => {
+      asked.push(p);
+      world.bodies = [...world.bodies!, { id: p["id"] as string, path: "x", bytes: 300 }];
+      return came(p["id"] as string);
+    };
+    await click(q("parts.bodies"));
+    expect(qa("part-bodies.row").map((r) => r.textContent)).toEqual(["Battery packUsed by Sled106 kB"]);
+    await click(q("part-bodies.import"));
+    await settle();
+    expect(asked).toEqual([{ projectId: "p", path: "/in/Sled.STEP", id: "sled_2" }]);
+    expect(q("part-bodies.said")!.textContent).toBe("Sled 2 is in the project: 2 solids, 30 × 20 × 10.5 mm.The file's colours are left out");
+    expect(qa("part-bodies.row").map((r) => r.textContent)).toEqual(["Battery packUsed by Sled106 kB", "Sled 2Not used yet1 kB"]);
+  });
+
+  it("asks before one takes the place of another, and says why a file is refused", async () => {
+    const asked: Record<string, unknown>[] = [];
+    const { world } = await open({ bodies: [{ id: "motor", path: "x", bytes: 2e6, used_by: ["sled"] }], file: "/in/motor.stp" });
+    world.bring = (p) => {
+      asked.push(p);
+      if (asked.length > 2) throw new Error("`motor` cannot be used as a body: it has an open solid");
+      return came(p["id"] as string);
+    };
+    await click(q("parts.bodies"));
+    await click(q("part-bodies.import"));
+    expect(asked).toEqual([]);
+    expect(q("part-bodies.clash")!.textContent).toContain("The project has a Motor already. Put in its place, this one changes Sled.");
+    await click(q("part-bodies.both"));
+    await settle();
+    await click(q("part-bodies.import"));
+    await click(q("part-bodies.replace"));
+    await settle();
+    expect(asked.map(({ id, replace }) => [id, replace])).toEqual([["motor_2", undefined], ["motor", true]]);
+    await click(q("part-bodies.import"));
+    await click(q("part-bodies.replace"));
+    await settle();
+    expect(q("part-bodies.said")!.dataset["tone"]).toBe("danger");
+    expect(q("part-bodies.said")!.textContent).toContain("it has an open solid");
+    // Nothing chosen, nothing asked.
+    world.file = null;
+    await click(q("part-bodies.import"));
+    expect(asked).toHaveLength(3);
+  });
+});
+
+describe("a thread in the feature list", () => {
+  it("has its size beside its name, and a cosmetic one what is left to do", async () => {
+    const thread = (id: string, internal: boolean, modelled: boolean) => ({ id, name: id, kind: "thread", status: "ok" as const, fields: {}, thread: { size: "M5", diameter_mm: 5, pitch_mm: 0.8, length_mm: 20, internal, modelled } });
+    await open({ doc: () => plate({ features: [thread("Cap", false, true), thread("Hole", true, false), thread("Rod", false, false)], meshes: MESHES }) });
+    expect(qa("parts.feature.thread").map((t) => [t.textContent, t.dataset["toDo"]])).toEqual([["M5", undefined], ["M5 · to tap", "true"], ["M5 · to cut", "true"]]);
+    expect(qa("parts.feature").map((f) => f.getAttribute("aria-label"))).toEqual(["Cap · Thread · M5 thread, pitch 0.8 mm, 20 mm long", "Hole · Thread · M5 thread, pitch 0.8 mm, 20 mm long, not in the shape: still to be tapped", "Rod · Thread · M5 thread, pitch 0.8 mm, 20 mm long, not in the shape: still to be cut"]);
   });
 });
 

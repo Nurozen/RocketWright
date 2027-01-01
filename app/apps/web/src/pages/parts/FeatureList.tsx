@@ -15,6 +15,7 @@ import { barMenu, featureMenu } from "./featureMenu.tsx";
 import { kindIcon, kindLabel, matchingFeatures, type PartDoc, type PartFeature } from "./model.ts";
 import { startable } from "./PartsToolbar.tsx";
 import { usePartsUi, type PartsUi } from "./partsUi.ts";
+import { threadName, threadSize, threadToDo } from "./threadWords.ts";
 import { useRowDrag } from "./useRowDrag.ts";
 
 /** The bar, where a feature's id is expected; no feature has it. */
@@ -67,6 +68,7 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
   const dialog = useMemo(() => held ?? (sketch === null ? null : { feature: sketch.feature, name: sketch.name, kind: "sketch", stale: sketch.stale }), [held, sketch?.feature, sketch?.name, sketch?.stale]);
   const kinds = useAppState(store, (s) => s.parts.kinds);
   const busy = useAppState(store, (s) => s.parts.busy);
+  const units = useAppState(store, (s) => s.ui.units);
   const bar = useAppState(store, (s) => s.parts.bar);
   const rolling = useAppState(store, (s) => s.parts.rolling);
   const { madeBy, overBy, renaming } = usePartsUi(ui);
@@ -292,7 +294,9 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
           const rolled = at >= above;
           const said = f.status === "failed" && doc !== null ? failure(f, doc) : null;
           const mark = marks.get(f.id);
-          const title = `${f.name} · ${kindLabel(f.kind)}${mark === undefined ? "" : mark === "made" ? " · made by the agent" : " · changed by the agent"}${said !== null ? ` · ${said}` : f.status === "suppressed" ? " · switched off" : rolled ? " · switched off by the rollback bar" : ""}`;
+          const thread = f.thread ?? null;
+          const left = thread === null ? null : threadToDo(thread);
+          const title = `${f.name} · ${kindLabel(f.kind)}${thread === null ? "" : ` · ${threadName(thread)}, ${threadSize(thread, units)}${left === null ? "" : `, not in the shape: ${left}`}`}${mark === undefined ? "" : mark === "made" ? " · made by the agent" : " · changed by the agent"}${said !== null ? ` · ${said}` : f.status === "suppressed" ? " · switched off" : rolled ? " · switched off by the rollback bar" : ""}`;
           const row = (
             <li
               key={f.id}
@@ -335,6 +339,12 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
                 </span>
               )}
               {!folded && sketch !== null && sketch.feature === f.id && <span className="rw-feature-row__tag">Editing</span>}
+              {!folded && thread !== null && sketch === null && (
+                <span className="rw-feature-row__thread" data-testid="parts.feature.thread" data-to-do={left === null ? undefined : "true"}>
+                  {thread.size}
+                  {left !== null && ` · ${thread.internal ? "to tap" : "to cut"}`}
+                </span>
+              )}
               {f.status === "failed" && <Icon name="alert" size={14} className="rw-feature-row__alert" />}
               {!folded && mark !== undefined && <Icon name="agent" size={16} className="rw-feature-row__agent" />}
             </li>

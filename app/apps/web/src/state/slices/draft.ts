@@ -5,7 +5,6 @@
  */
 import type { CheckReport, EvaluatedModel, MutationOut, PatchOp } from "@rw/contracts";
 import { createMutate, createRemoveComponent, mirrorHash, noteLanded } from "../mutate.ts";
-import { withPartNames } from "../partNames.ts";
 import type { DeepReadonly, DraftSlice, DraftSolids, Landed, SliceCtx } from "../types.ts";
 
 /**
@@ -224,14 +223,12 @@ function preview(ctx: SliceCtx, ops: PatchOp[]): Pick<DraftSlice, "preview" | "p
   }
   try {
     const req = { files: files as Record<string, string>, ops };
-    // The mirror names a custom part by its document, and its preview must not go by another name.
-    const named = (evaluated: EvaluatedModel): EvaluatedModel => withPartNames({ evaluated, files: s.project.snapshot!.files as never }).evaluated;
     if (core.applyAndCheck !== undefined) {
       const d = core.applyAndCheck(req);
       const deferred = motorNeedsSidecar(d.evaluated, d.check, s.project.snapshot?.check) || faceNotMeasured(d.evaluated, s.project.snapshot?.evaluated);
-      return { preview: named(d.evaluated), previewCheck: deferred ? null : d.check, previewDeferred: deferred, previewError: null };
+      return { preview: d.evaluated, previewCheck: deferred ? null : d.check, previewDeferred: deferred, previewError: null };
     }
-    return { preview: named(core.applyAndEval(req)), previewCheck: null, previewDeferred: false, previewError: null };
+    return { preview: core.applyAndEval(req), previewCheck: null, previewDeferred: false, previewError: null };
   } catch (e) {
     return { preview: null, previewCheck: null, previewDeferred: false, previewError: e instanceof Error ? e.message : String(e) };
   }

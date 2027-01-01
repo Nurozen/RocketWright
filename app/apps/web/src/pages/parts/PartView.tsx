@@ -23,6 +23,7 @@ import { DragHandle } from "./DragHandle.tsx";
 import { featureHandle, type FeatureHandle } from "./featureHandle.ts";
 import { MeasurePanel } from "./MeasurePanel.tsx";
 import { pageKey, PartPicking, type PickModel } from "./PartPicking.tsx";
+import { PartUpgradeNote } from "./PartUpgradeNote.tsx";
 import { registerPartsProbe } from "./partsProbe.ts";
 import { facePose, usePartsUi, type PartsUi, type SectionAxis } from "./partsUi.ts";
 import { topoWords } from "./topoWords.ts";
@@ -383,6 +384,8 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
 
   const onScreen = drawn !== null && drawn.part === entry.id;
   const note = stateNote(entry);
+  // What another CAD version made of it is said at length, and not twice.
+  const told = entry.state === "differs" && (doc?.upgrade ?? entry.upgrade) != null;
   const building = unbuilt(entry.state);
   const target = meshKeys(showing);
   // Rolled back to before the first solid, or with a dialog on a part that has none, there is nothing to draw and nothing is wrong.
@@ -464,7 +467,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
             {state === "building" ? "Building the part…" : "Loading the part…"}
           </p>
         )}
-        {note !== null && (
+        {note !== null && !told && (
           <p className="rw-part-view__note" data-tone={note.tone} data-testid="parts.view.note" role="status">
             <Icon name={note.tone === "info" ? "info" : "alert"} size={18} />
             <span><DiagnosticText text={note.text} /></span>
@@ -476,6 +479,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
             <span><DiagnosticText text={error} /></span>
           </p>
         )}
+        <PartUpgradeNote store={store} entry={entry} doc={doc} />
         {elsewhere && error === null && (
           <p className="rw-part-view__note" data-testid="parts.view.elsewhere" role="status">
             <Icon name="info" size={18} />

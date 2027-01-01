@@ -481,6 +481,8 @@ export interface PartMakers {
 export interface PartsSlice extends PartFeatures, PartSketching {
   /** The project's custom parts; null until they are read. */
   list: DeepReadonly<schema.PartEntry[]> | null;
+  /** The STEP files of other programs that parts can be made with. */
+  bodies: DeepReadonly<schema.PartBodyFile[]>;
   listError: string | null;
   /** The part on screen, by id. */
   open: string | null;
@@ -511,6 +513,10 @@ export interface PartsSlice extends PartFeatures, PartSketching {
   clearSelection(): void;
   /** Makes the shape of a part that was built on another computer here; false when it could not be, and `problem` says why. */
   buildHere(id: string): Promise<boolean>;
+  /** Takes what this CAD version makes of a part another one worked out. */
+  acceptRebuilt(id: string): Promise<boolean>;
+  /** Brings a STEP file of another program into the project as the body `id`; `replace` puts it in the place of the one that has that id. */
+  importBody(path: string, id: string, replace?: boolean): Promise<schema.PartImportBodyOut | { error: string }>;
   /** The session's measurement, or why there is none. Nothing is written. */
   measure(id: string, what: Omit<schema.PartMeasureIn, "part">): Promise<schema.PartMeasureOut | { error: string }>;
   dismissProblem(): void;

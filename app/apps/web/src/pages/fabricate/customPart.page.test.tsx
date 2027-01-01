@@ -179,8 +179,8 @@ describe("a custom part in Fabricate", () => {
     await act(async () => calls[0]!.resolve(out));
     const lines = (id: string) => qa(`${id}.line`).map((l) => [l.textContent, l.dataset["tone"]]);
     const said = [
-      ["Cap thread · M6 thread is in the filePitch 1 mm · 12 mm long", undefined],
-      ["Insert · 1/4-20 UNC thread is not in the file: still to be tappedPitch 1.27 mm · 8 mm long", "warning"],
+      ["Cap thread · M6 thread is in the filePitch 1 mm, 12 mm long", undefined],
+      ["Insert · 1/4-20 UNC thread is not in the file: still to be tappedPitch 1.27 mm, 8 mm long", "warning"],
     ];
     expect(lines("fabricate.summary.threads")).toEqual(said);
     await click(q("fabricate.export"));

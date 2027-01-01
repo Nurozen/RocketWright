@@ -10,7 +10,7 @@
 import type { schema } from "@rw/contracts";
 import { agentSteps, noticed, newProblems, stepKey, stepsOn, type Seen } from "../../pages/parts/coedit.ts";
 import { copyName, duplicateOps, sameIds } from "../../pages/parts/duplicate.ts";
-import { partIdFor, type PartDoc } from "../../pages/parts/model.ts";
+import { bodiesOf, partIdFor, type PartDoc } from "../../pages/parts/model.ts";
 import { topoKey } from "../../viewport/topo.ts";
 import { trackWrite } from "../dirtyFields.ts";
 import { noteLanded } from "../mutate.ts";
@@ -19,7 +19,16 @@ import { createPartFeatures, EMPTY_FEATURES } from "./partFeatures.ts";
 import { createPartSketch, EMPTY_SKETCHING } from "./partSketch.ts";
 
 /** What disconnecting goes back to. */
-export const EMPTY_PARTS = { list: null, listError: null, open: null, doc: null, docError: null, feature: null, picks: [], makers: null, busy: false, problem: null, seen: {}, ...EMPTY_FEATURES, ...EMPTY_SKETCHING } as const;
+export const EMPTY_PARTS = { list: null, bodies: [], listError: null, open: null, doc: null, docError: null, feature: null, picks: [], makers: null, busy: false, problem: null, seen: {}, ...EMPTY_FEATURES, ...EMPTY_SKETCHING } as const;
+
+/**
+ * The list says of a part that it is as `doc` has it, so the document need not
+ * be read again. One whose meshes were not at hand is: they may be now.
+ */
+export function isAsRead(doc: PartDoc, p: schema.PartEntry): boolean {
+  const drawn = doc.state !== "current" || (doc.meshes ?? []).length > 0 || bodiesOf(doc) === 0;
+  return p.revision != null && p.id === doc.part && p.revision === doc.revision && p.state === doc.state && p.upgrade?.result === doc.upgrade?.result && drawn;
+}
 
 /** What goes with the part that was open. */
 const OTHER_PART = { cancelled: null, feature: null, picks: [], bar: null, rolled: null, rolling: false } as const;
@@ -41,8 +50,8 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     const n = ++reads;
     const mine = (): boolean => n === reads && ctx.client === client;
     try {
-      const { parts: list } = await client.call("part.list", { projectId });
-      if (mine()) ctx.patch("parts", { list, listError: null });
+      const { parts: list, bodies = [] } = await client.call("part.list", { projectId });
+      if (mine()) ctx.patch("parts", { list, bodies, listError: null });
     } catch (e) {
       if (mine()) ctx.patch("parts", { listError: message(e) });
     }
@@ -58,8 +67,9 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     // Nor does an answer from a project that was closed meanwhile.
     const mine = (): boolean => n === reads && ctx.client === client;
     let list: schema.PartEntry[];
+    let bodies: schema.PartBodyFile[];
     try {
-      ({ parts: list } = await client.call("part.list", { projectId }));
+      ({ parts: list, bodies = [] } = await client.call("part.list", { projectId }));
     } catch (e) {
       if (mine()) ctx.patch("parts", { listError: message(e) });
       return;
@@ -69,13 +79,14 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     next = null;
     if (id !== slice().open) park();
     // The name and the tabs show at once; the document follows.
-    ctx.patch("parts", (p) => ({ list, listError: null, open: id, ...(id === p.open ? {} : OTHER_PART), ...(id === p.doc?.part ? {} : { doc: null, docError: null }) }));
+    ctx.patch("parts", (p) => ({ list, bodies, listError: null, open: id, ...(id === p.open ? {} : OTHER_PART), ...(id === p.doc?.part ? {} : { doc: null, docError: null }) }));
     if (id === null) return;
     const asOf = headOf();
     try {
-      const doc = await client.call("part.get", { projectId, part: id });
-      if (!mine()) return;
       const was = slice().doc;
+      const same = was !== null && isAsRead(was, list.find((p) => p.id === id)!);
+      const doc = same ? (was as schema.PartGetOut) : await client.call("part.get", { projectId, part: id });
+      if (!mine()) return;
       ctx.patch("parts", (p) => ({ doc, docError: null, feature: doc.features.some((f) => f.id === p.feature) ? p.feature : null }));
       if (asOf === headOf()) watch(doc);
       if (was?.part !== doc.part || was.revision !== doc.revision || was.state !== doc.state) rebuilt();
@@ -294,6 +305,20 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
       } catch (e) {
         ctx.patch("parts", { problem: { title: `${nameOf(id)} was not built`, messages: [message(e)], hint: null } });
         return false;
+      }
+    },
+    acceptRebuilt(id): Promise<boolean> {
+      return edit("The new numbers were not taken", { part: id, ops: [{ op: "accept_rebuilt" }], label: `Take the new numbers of ${nameOf(id)}` });
+    },
+    async importBody(path, id, replace = false) {
+      try {
+        const { client, projectId } = ctx.conn();
+        const out = await client.call("part.importBody", { projectId, path, id, ...(replace ? { replace } : {}) });
+        noteLanded(ctx, out);
+        await read();
+        return out;
+      } catch (e) {
+        return { error: message(e) };
       }
     },
     async duplicate(id): Promise<boolean> {

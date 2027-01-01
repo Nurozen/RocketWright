@@ -5,6 +5,7 @@
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../shell/Icon.tsx";
+import { bodyName } from "./BodiesDialog.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { FeatureDialog as Dialog } from "../../state/types.ts";
 import { displayUnit, parseLiteral, toSource } from "../../ui/fields/units.ts";
@@ -43,6 +44,7 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
   const units = useAppState(store, (s) => s.ui.units);
   const busy = useAppState(store, (s) => s.parts.busy);
   const parts = useAppState(store, (s) => s.parts.list);
+  const bodies = useAppState(store, (s) => s.parts.bodies);
   const bar = useAppState(store, (s) => s.parts.bar);
   const components = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const { naming } = usePartsUi(ui);
@@ -63,7 +65,8 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
     above: doc.features.slice(0, at),
     bodies: (dialog.base?.meshes ?? []).map((m) => m.body),
     components: (components ?? []).map((c) => ({ id: c.id, name: c.name })),
-    parts: (parts ?? []).map((p) => ({ id: p.id, name: p.name })),
+    // An imported body is named as another part is, by its id.
+    parts: [...(parts ?? []).map((p) => ({ id: p.id, name: p.name })), ...bodies.map((b) => ({ id: b.id, name: `${bodyName(b.id)} (STEP)` }))],
     naming,
   };
   // A field still to be filled says so once the person has tried to finish, or has typed something that will not do.
