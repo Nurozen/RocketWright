@@ -74,6 +74,23 @@ function missing(check: Check | null): Verdict | null {
 
 const isOf = (d: DeepReadonly<schema.Diagnostic>, id: string) => d.path === `/c/${id}` || d.path?.startsWith(`/c/${id}/`) === true;
 
+/** The warnings of a part that the comparison leaves out: not built, or not where its mount puts it. */
+const LEFT_OUT: ReadonlySet<string> = new Set(["RW-W151", "RW-W153"]);
+
+/**
+ * Why the comparison says nothing of the custom part `c`, or null when it was
+ * compared. The report itself is `done` without such a part and does not name
+ * it. The check's words come first: of a draft they are the draft's, and the
+ * component is as it is written.
+ */
+function leftOut(c: Component | undefined, check: Check): string | null {
+  if (c?.shape.type !== "part") return null;
+  const at = ["document", "params", "mount"].map((k) => `/c/${c.id}/${k}`);
+  const said = check.diagnostics.find((d) => isOf(d, c.id) && (LEFT_OUT.has(d.code) || (d.severity === "error" && at.some((p) => d.path === p || d.path?.startsWith(`${p}/`) === true))));
+  if (said !== undefined) return said.message;
+  return c.shape.status === "cyclic" || (c.shape.status !== "current" && c.shape.key == null) ? `There is no solid of ${c.name} to compare.` : null;
+}
+
 export interface PartResults {
   fit: Verdict;
   interference: Verdict;
@@ -90,6 +107,12 @@ export function partResults(id: string, components: readonly Component[], check:
     .map((d) => ({ code: d.code, severity: d.severity as "error" | "warning", message: d.message, hint: d.hint ?? null }));
   const none = missing(check);
   if (none !== null) return { fit: none, interference: none, findings };
+
+  const why = leftOut(components.find((c) => c.id === id), check!);
+  if (why !== null) {
+    const skip: Verdict = { tone: "unknown", text: "Not checked", detail: why };
+    return { fit: skip, interference: skip, findings: findings.filter((f) => f.message !== why) };
+  }
 
   const solids = check!.solids!;
   const fits = (solids.fits ?? []).filter((f) => f.a.component === id);
@@ -153,7 +176,15 @@ export function rocketVerdict(components: readonly Component[], check: Check | n
   const refused = check!.diagnostics.filter((d) => d.code === NO_FIT);
   if (refused.length > 0) return { tone: "bad", text: count(refused.length, "part does not fit its tube", "parts do not fit their tubes"), detail: refused.map((d) => d.message).join("\n") };
   const skipped = [...(solids.meetings ?? []).filter((m) => m.how === "not_checked").map((m) => `${name(m.a)} and ${name(m.b)}: ${m.why ?? "no reason given"}`), ...(solids.fits ?? []).filter((f) => f.clearance == null).map((f) => `${name(f.a)} in ${name({ component: f.tube })}: ${f.why ?? "no reason given"}`)];
-  if (skipped.length > 0) return { tone: "unknown", text: `No interference found, ${count(skipped.length, "check", "checks")} not made`, detail: skipped.join("\n") };
+  const out = components.flatMap((c) => {
+    const why = leftOut(c, check!);
+    return why === null ? [] : [`${c.name}: ${why}`];
+  });
+  if (out.length + skipped.length > 0) {
+    const parts = count(out.length, "part", "parts");
+    const checks = count(skipped.length, "check", "checks");
+    return { tone: "unknown", text: `No interference found, ${out.length === 0 ? `${checks} not made` : skipped.length === 0 ? `${parts} not checked` : `${parts} not checked, ${checks} not made`}`, detail: [...out, ...skipped].join("\n") };
+  }
   return { tone: "good", text: "No interference" };
 }
 

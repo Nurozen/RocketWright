@@ -94,6 +94,23 @@ describe("a part's results", () => {
     expect(rocketVerdict(all, check, "mm")).toMatchObject({ tone: "unknown", text: "No interference found, 2 checks not made" });
   });
 
+  it("P21: are no pass for a part that the comparison leaves out: not built, or not where it belongs", () => {
+    for (const d of [say("RW-W151", "/c/carrier/document", "not built", "warning"), say("RW-W153", "/c/carrier/mount", "not worked out", "warning"), say("RW-E083", "/c/carrier/mount/on", "no such frame"), say("RW-E078", "/c/carrier/document", "a circle")]) {
+      const check = with_({ state: "done", meetings: [], fits: [] }, [d]);
+      expect(of(check), d.code).toMatchObject({ fit: { tone: "unknown", text: "Not checked", detail: d.message }, interference: { tone: "unknown", text: "Not checked", detail: d.message } });
+      expect(rocketVerdict(all, check, "mm"), d.code).toMatchObject({ tone: "unknown", text: "No interference found, 1 part not checked", detail: `Light carrier: ${d.message}` });
+      // Another part's is that part's.
+      expect(partResults("sled", all, check, "mm").interference.tone).toBe("good");
+    }
+    // Without a word on it in the check, the part itself says so.
+    const circle = all.map((c) => (c.id === "carrier" ? { ...c, shape: { ...c.shape, status: "cyclic" } } : c)) as Component[];
+    expect(partResults("carrier", circle, with_({ state: "done", meetings: [], fits: [] }), "mm").interference.tone).toBe("unknown");
+    expect(rocketVerdict(circle, with_({ state: "done", meetings: [], fits: [] }), "mm").tone).toBe("unknown");
+    // What was found all the same comes first.
+    const both = with_({ state: "done", meetings: [met("not_checked", { a: { component: "sled" }, why: "open" })], fits: [] }, [say("RW-W151", "/c/carrier/document", "not built", "warning")]);
+    expect(rocketVerdict(all, both, "mm").text).toBe("No interference found, 1 part not checked, 1 check not made");
+  });
+
   it("carry the part's other findings: tight, covered, thin and too large for the bed", () => {
     const codes = ["RW-W154", "RW-W155", "RW-W156", "RW-W157"];
     const check = with_(DONE, [...codes.map((c) => say(c, "/c/carrier", c, "warning")), say("RW-W155", "/c/sled", "another part's", "warning")]);

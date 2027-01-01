@@ -785,7 +785,10 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
   `REST_MS`, and one at a time (`draft.compareSolids`). Until it answers, the
   page says that they are being checked and never repeats those of where the
   part was. Its `diagnostics` are then the whole list: a finding that stays can
-  have other numbers, which the delta does not name. `pending` and `unavailable` are said too: neither is a pass.
+  have other numbers, which the delta does not name. `pending` and `unavailable`
+  are said too: neither is a pass. Nor is `done` for a part that is not built or
+  not where its mount puts it: the report leaves it out without naming it, so
+  the page goes by `RW-W151`, `RW-W153` and the errors at the part (`leftOut`).
 - **Mass, centre of gravity and stability** come from the preview of the draft,
   or from the dry run where the preview has none. The change a placement made
   stays in the status line until the rocket changes again (`ui.placed`).
