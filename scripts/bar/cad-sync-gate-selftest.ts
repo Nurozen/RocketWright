@@ -15,10 +15,11 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { REPO_ROOT } from "../../app/e2e/bar/paths.ts";
-import { pinned } from "./cad-pins.ts";
-import { LINES, type Line, type LineId } from "./cad-sync-gate.ts";
+import { pinned, PINS } from "./cad-pins.ts";
+import { LINES, previousTag, type Line, type LineId } from "./cad-sync-gate.ts";
 
-const PIN_FILE = `tests/bar/cad/pins/${pinned().pin.split("@")[0]!}.json`;
+/** The evidence the gate compares with when nobody names another: the version's before. */
+const PIN_FILE = `tests/bar/cad/pins/${previousTag(readdirSync(PINS), pinned().pin.split("@")[0]!)}.json`;
 
 interface Fault {
   what: string;
@@ -45,7 +46,7 @@ const FAULTS: Record<LineId, Fault> = {
   programs: { what: "a PIN with another commit", file: "third_party/solidcraft/PIN", plant: (t) => t.replace(/^commit=.{8}/m, "commit=00000000"), expect: /and this checkout is v[\d.]+@00000000/ },
   rust: { what: "an older Rust", file: "cad/rust-toolchain.toml", plant: (t) => t.replace(/channel = "[^"]+"/, 'channel = "1.80.0"'), expect: /^cad\/rust-toolchain\.toml has 1\.80\.0/ },
   licence: { what: "upstream's mark among the sources", file: "third_party/solidcraft/src/crates/viewport/src/app_icon.rs", plant: () => "// the mark\n", expect: /app_icon\.rs is under upstream's LICENSE-BRAND/ },
-  size: { what: "a worker a fifth smaller before", file: PIN_FILE, plant: json((e) => (e.worker.bytes = Math.round(e.worker.bytes / 1.2))), expect: /^the worker is 20\.0 % bigger/ },
+  size: { what: "a worker a fifth smaller before", file: PIN_FILE, plant: json((e) => (e.worker.bytes = Math.round(e.worker.bytes / 1.2))), expect: /^the worker is 2\d\.\d % bigger/ },
   agreement: { what: "a sled two parts in ten million larger before", file: PIN_FILE, plant: json((e) => (e.documents.sled.numbers.volume_mm3 *= 1 + 2e-7)), expect: /^sled: volume/ },
   upgrade: { what: "a saved row with two parts in ten million more volume", file: PIN_FILE, plant: (t) => t.replace(/volume = 4\.873(\d+)e-5/, (_, d: string) => `volume = 4.873${String(Number(d) + 10 ** (d.length - 3)).padStart(d.length, "0")}e-5`), expect: /sled differs: .*volume/ },
   rebuild: {
