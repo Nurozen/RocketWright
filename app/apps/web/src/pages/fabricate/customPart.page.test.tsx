@@ -265,6 +265,33 @@ describe("a custom part in Fabricate", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("is asked for anew in another project, whose rocket and number of steps are the same", async () => {
+    const { client, calls, previews } = fake();
+    const into = async (projectId: string, commit: string, quick: boolean) => {
+      const store = storeOf();
+      store.setState((s) => ({ ...s, project: { ...s.project, projectId, snapshot: { ...s.project.snapshot, history: { steps: [{ seq: 1, id: "first" }, { seq: 2, id: commit }], revisions: [] } } as never } }));
+      store.getState().fabricate.setPart("carrier", "lights");
+      const before = calls.length;
+      if (quick) await renderInto(<QuickExportContext.Provider value={{ client, writeParts: async () => null }}><QuickExport store={store} id="lights" /></QuickExportContext.Provider>);
+      else await mount(store, client);
+      if (calls.length > before) await act(async () => calls.at(-1)!.resolve(partDry("lights")));
+      await settle();
+      await unmountAll();
+    };
+    for (const quick of [false, true]) {
+      const [asked, seen] = [calls.length, previews.length];
+      // A copy of its folder, and a project in a folder of the same name, which is given the name that the closed one had.
+      for (const [n, [id, commit]] of ([["p", "one"], ["p-2", "one"], ["p", "two"]] as const).entries()) {
+        await into(id, commit, quick);
+        expect([calls.length - asked, previews.length - seen], `${quick ? "quick" : "page"} ${id} ${commit}`).toEqual([n + 1, n + 1]);
+        expect(previews.at(-1)).toMatchObject({ projectId: id, part: "carrier" });
+      }
+      // Nothing is asked twice of one of them, but the page's own dry run, which its store has.
+      await into("p", "two", quick);
+      expect(previews.length - seen).toBe(3);
+    }
+  });
+
   it("does not keep a format the other kind of export has", () => {
     const f = () => storeRef.getState().fabricate;
     const storeRef = storeOf();

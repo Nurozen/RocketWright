@@ -102,9 +102,9 @@ export function dryRunParams(request: ExportPartOptions & { format: PartFormat }
   return { ...request, dry_run: true };
 }
 
-/** A request's identity: equal keys ask the same question of the same model. */
-export function requestKey(request: object | null, modelHash: string | null): string | null {
-  return request === null ? null : `${modelHash ?? ""}|${JSON.stringify(request)}`;
+/** A request's identity: equal keys ask the same question of the same model (`basis`: `exportBasis`). */
+export function requestKey(request: object | null, basis: string | null): string | null {
+  return request === null ? null : `${basis ?? ""}|${JSON.stringify(request)}`;
 }
 
 /** The bare file name of a path either separator ends. */

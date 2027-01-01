@@ -5,7 +5,8 @@
  * making the sidecar, which runs one command at a time, mesh the selection
  * twice. Options that change no geometry are left out of it.
  *
- * Keyed by the request and the model hash (`requestKey`); a failed call is
+ * Keyed by the request and what it is asked of (`requestKey`, `exportBasis`),
+ * since the answers outlive the project they are of; a failed call is
  * forgotten, so the next visit asks again. The last few answers are kept so
  * a format switch, the result view or coming back to the tab asks nothing.
  */

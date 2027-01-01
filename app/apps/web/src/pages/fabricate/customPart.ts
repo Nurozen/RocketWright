@@ -72,10 +72,15 @@ export function partSubject(part: string, at: string | null, names: PartNames): 
 /**
  * What an answer about an export is an answer about. The rocket's hash says
  * nothing of a part that no component places, so for a part the newest step
- * of the history goes with it.
+ * of the history goes with it, by its own id: answers are kept for longer than
+ * a project is open, and a copy of one, or the next with the same name of a
+ * folder, can have the same rocket and as many steps.
  */
-export function exportBasis(s: Pick<AppState, "project">, part: string | null): string | null {
-  const hash = s.project.snapshot?.evaluated?.model_hash ?? null;
-  if (part === null || hash === null) return hash;
-  return `${hash}@${(s.project.snapshot?.history?.steps ?? []).reduce((n, step) => Math.max(n, step.seq), 0)}`;
+export function exportBasis(s: Pick<AppState, "project">, part: string | null): string {
+  const { projectId, snapshot } = s.project;
+  const rocket = `${projectId ?? ""}/${snapshot?.evaluated?.model_hash ?? ""}`;
+  if (part === null) return rocket;
+  const [first, ...rest] = snapshot?.history?.steps ?? [];
+  const head = rest.reduce((a, b) => (b.seq > a!.seq ? b : a), first);
+  return `${rocket}@${head === undefined ? "" : `${head.seq}.${head.id}`}`;
 }
