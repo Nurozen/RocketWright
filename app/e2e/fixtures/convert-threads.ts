@@ -292,7 +292,7 @@ function stepPicture(id: string, page: ThreadFixtureId, step: string): { asset: 
   if (!existsSync(path)) return null;
   const bytes = readFileSync(path);
   const made = asset(id, bytes, "image/png");
-  return { asset: made, visual: { path: seededPicturePath(made.sha256), width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) } };
+  return { asset: made, visual: { path: seededPicturePath(made.sha256), width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), marked: true } };
 }
 
 function asset(id: string, content: string | Buffer, mimeType = "text/html"): BundleAsset {

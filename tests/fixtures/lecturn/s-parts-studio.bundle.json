@@ -298,7 +298,7 @@
                 "content": [
                   {
                     "type": "text",
-                    "text": "{\"part\":\"sled\",\"applied\":true,\"numbers\":{\"bodies\":1,\"volume_mm3\":49007.2076,\"area_mm2\":37861.8324,\"center_mm\":[79.198039,0,-2.351013],\"min_mm\":[0,-29,-13],\"max_mm\":[150,29,20]},\"visual\":{\"path\":\"renders/window/step.9c7c371d5d37bda6.png\",\"width\":640,\"height\":224},\"step\":\"3\",\"dry_run\":false,\"delta\":{\"step\":\"3\",\"status\":\"clean\",\"changed\":{}}}"
+                    "text": "{\"part\":\"sled\",\"applied\":true,\"numbers\":{\"bodies\":1,\"volume_mm3\":49007.2076,\"area_mm2\":37861.8324,\"center_mm\":[79.198039,0,-2.351013],\"min_mm\":[0,-29,-13],\"max_mm\":[150,29,20]},\"visual\":{\"path\":\"renders/window/step.9c7c371d5d37bda6.png\",\"width\":640,\"height\":224,\"marked\":true},\"step\":\"3\",\"dry_run\":false,\"delta\":{\"step\":\"3\",\"status\":\"clean\",\"changed\":{}}}"
                   }
                 ],
                 "_meta": {
@@ -316,7 +316,7 @@
                     "content": [
                       {
                         "type": "text",
-                        "text": "{\"part\":\"sled\",\"applied\":true,\"numbers\":{\"bodies\":1,\"volume_mm3\":49007.2076,\"area_mm2\":37861.8324,\"center_mm\":[79.198039,0,-2.351013],\"min_mm\":[0,-29,-13],\"max_mm\":[150,29,20]},\"visual\":{\"path\":\"renders/window/step.9c7c371d5d37bda6.png\",\"width\":640,\"height\":224},\"step\":\"3\",\"dry_run\":false,\"delta\":{\"step\":\"3\",\"status\":\"clean\",\"changed\":{}}}"
+                        "text": "{\"part\":\"sled\",\"applied\":true,\"numbers\":{\"bodies\":1,\"volume_mm3\":49007.2076,\"area_mm2\":37861.8324,\"center_mm\":[79.198039,0,-2.351013],\"min_mm\":[0,-29,-13],\"max_mm\":[150,29,20]},\"visual\":{\"path\":\"renders/window/step.9c7c371d5d37bda6.png\",\"width\":640,\"height\":224,\"marked\":true},\"step\":\"3\",\"dry_run\":false,\"delta\":{\"step\":\"3\",\"status\":\"clean\",\"changed\":{}}}"
                       }
                     ],
                     "structuredContent": {
@@ -345,7 +345,8 @@
                       "visual": {
                         "path": "renders/window/step.9c7c371d5d37bda6.png",
                         "width": 640,
-                        "height": 224
+                        "height": 224,
+                        "marked": true
                       },
                       "step": "3",
                       "dry_run": false,
@@ -438,11 +439,11 @@
                 "content": [
                   {
                     "type": "text",
-                    "text": "{\"part\":\"sled\",\"applied\":true,\"numbers\":{\"bodies\":1,\"volume_mm3\":48731.1191,\"area_mm2\":37775.9385,\"center_mm\":[79.006532,0,-2.38207],\"min_mm\":[0,-29,-13],\"max_mm\":[150,29,20]},\"visual\":{\"path\":\"renders/window/step.fe1dae108dbd9bb2.png\",\"width\":640,\"height\":224},\"step\":\"4\",\"dry_run\":false,\"delta\":{\"step\":\"4\",\"status\":\"clean\",\"changed\":{}}}"
+                    "text": "{\"part\":\"sled\",\"applied\":true,\"numbers\":{\"bodies\":1,\"volume_mm3\":48731.1191,\"area_mm2\":37775.9385,\"center_mm\":[79.006532,0,-2.38207],\"min_mm\":[0,-29,-13],\"max_mm\":[150,29,20]},\"visual\":{\"path\":\"renders/window/step.fe1dae108dbd9bb2.png\",\"width\":640,\"height\":224,\"marked\":true},\"step\":\"4\",\"dry_run\":false,\"delta\":{\"step\":\"4\",\"status\":\"clean\",\"changed\":{}}}"
                   }
                 ],
                 "_meta": {
-                  "lecturn/summary": "Added Strap slots, Wall tops, inside and Fillet edges"
+                  "lecturn/summary": "Added Strap slots, “Wall tops, inside” and Fillet edges"
                 },
                 "structuredContent": {
                   "lecturnMcpApp": {
@@ -456,7 +457,7 @@
                     "content": [
                       {
                         "type": "text",
-                        "text": "{\"part\":\"sled\",\"applied\":true,\"numbers\":{\"bodies\":1,\"volume_mm3\":48731.1191,\"area_mm2\":37775.9385,\"center_mm\":[79.006532,0,-2.38207],\"min_mm\":[0,-29,-13],\"max_mm\":[150,29,20]},\"visual\":{\"path\":\"renders/window/step.fe1dae108dbd9bb2.png\",\"width\":640,\"height\":224},\"step\":\"4\",\"dry_run\":false,\"delta\":{\"step\":\"4\",\"status\":\"clean\",\"changed\":{}}}"
+                        "text": "{\"part\":\"sled\",\"applied\":true,\"numbers\":{\"bodies\":1,\"volume_mm3\":48731.1191,\"area_mm2\":37775.9385,\"center_mm\":[79.006532,0,-2.38207],\"min_mm\":[0,-29,-13],\"max_mm\":[150,29,20]},\"visual\":{\"path\":\"renders/window/step.fe1dae108dbd9bb2.png\",\"width\":640,\"height\":224,\"marked\":true},\"step\":\"4\",\"dry_run\":false,\"delta\":{\"step\":\"4\",\"status\":\"clean\",\"changed\":{}}}"
                       }
                     ],
                     "structuredContent": {
@@ -485,7 +486,8 @@
                       "visual": {
                         "path": "renders/window/step.fe1dae108dbd9bb2.png",
                         "width": 640,
-                        "height": 224
+                        "height": 224,
+                        "marked": true
                       },
                       "step": "4",
                       "dry_run": false,
