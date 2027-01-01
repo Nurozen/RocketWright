@@ -38,6 +38,7 @@ blake3.workspace = true
 gix.workspace = true
 libc.workspace = true
 notify.workspace = true
+quick-xml.workspace = true
 notify-debouncer-full.workspace = true
 schemars.workspace = true
 serde.workspace = true

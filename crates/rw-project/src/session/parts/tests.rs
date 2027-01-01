@@ -5,6 +5,7 @@
 
 mod assembly;
 mod bodies;
+mod bring;
 mod commands;
 mod drawing;
 mod faces;

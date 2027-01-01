@@ -407,7 +407,7 @@
             "feature",
             "tool"
           ],
-          "description": "Draws a shape in a sketch, or changes its curves: trim, split, extend,\nfillet, chamfer, offset, mirror, linear_pattern, circular_pattern."
+          "description": "Draws a shape in a sketch, or the curves of a DXF or SVG file (import), or\nchanges its curves: trim, split, extend, fillet, chamfer, offset, mirror,\nlinear_pattern, circular_pattern."
         },
         {
           "type": "object",

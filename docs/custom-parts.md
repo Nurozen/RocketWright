@@ -106,6 +106,9 @@ What can be in one:
 - **Curves taken from elsewhere**: the outline of a face, or an edge of the part
   or of a component of the rocket, projected into the sketch. They follow what
   they were taken from.
+- **Curves from a file**: those of a DXF or an SVG, at their own size or scaled.
+  They come in with nothing said of them, so dimension what has to hold. The
+  agent can bring in a file that is in the project's folder.
 - **Constraints**, which say how things relate: coincident, horizontal, vertical,
   parallel, perpendicular, tangent, equal, concentric, midpoint, symmetric,
   collinear, fix and pierce. They can name the origin and the two axes as well.

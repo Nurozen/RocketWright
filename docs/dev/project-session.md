@@ -245,6 +245,14 @@ that is being made (`making`), so that none is built twice.
   what each tool did, and for the window has the sketch and how it solves. The
   worker's answer is kept as a build is, so a dry run and the write that follows
   ask once.
+  - The tool `import` is the session's own (`bring.rs`): the worker never hears
+    of the file, and solves the sketch with the curves in it like any other. The
+    readers are in `src/linework/`, which knows nothing of parts. An agent can
+    name only a file in the project's folder, because `part_edit` asks nobody
+    first and the tools that read any file (`import_file`, `part_import_body`)
+    always do; the window and the command line can name any. The file is read
+    once more when the command is run again for the worker's answer, so what is
+    written is always what the file has then.
 - **`part_sketch`** solves one sketch, saved or as the window has it, at rest,
   with something dragged or after a tool, and writes nothing. It is the app's: no
   agent is told of it. `part_sketch_shared` frees the session while the worker

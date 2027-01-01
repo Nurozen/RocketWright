@@ -316,6 +316,16 @@ caller has to know beyond the types.
     pointer rests, until it no longer does, and the whole sketch gives way.
   - `turned` lists the arcs whose `start` and `end` a drag has exchanged.
     Exchange them in the document as well when the positions are written down.
+- **A DXF or an SVG** becomes ordinary entities, and nothing in the document says
+  where they came from. `rw-project`'s `linework` reads both, from the published
+  DXF Reference and SVG 2. Lines, circles, arcs and ellipses stay what they are.
+  A Bézier within 5e-4 of its radius of an arc is an arc, because that is how
+  other programs draw one; any other, a B-spline and a piece of an ellipse become
+  splines within 0.01 mm of the curve, or a thousandth of its size where that is
+  less. That holds because `pen.rs` works out the same spline through points as
+  the worker: change the two together. Ends within 1 µm are one point, so an
+  outline is closed. More than 1,500 curves, or 6,000 points on splines, are
+  refused.
 - **`apply_sketch_tool`** draws a shape in a sketch or changes it by a tool. It
   takes what `solve_sketch` takes, the tool with what was picked for it
   (`SketchTool`), and the document's `next_id`; it answers the whole changed

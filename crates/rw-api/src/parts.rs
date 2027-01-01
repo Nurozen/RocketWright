@@ -583,8 +583,9 @@ pub enum PartOp {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         set: BTreeMap<String, Value>,
     },
-    /// Draws a shape in a sketch, or changes its curves: trim, split, extend,
-    /// fillet, chamfer, offset, mirror, linear_pattern, circular_pattern.
+    /// Draws a shape in a sketch, or the curves of a DXF or SVG file (import), or
+    /// changes its curves: trim, split, extend, fillet, chamfer, offset, mirror,
+    /// linear_pattern, circular_pattern.
     SketchTool {
         feature: String,
         /// `{"do": "trim", "of": "l3", "at": [10, 0]}`. `part_help` topic

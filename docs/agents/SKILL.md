@@ -69,7 +69,8 @@ provider:
   rw_part_help has the fields of every op and kind of feature: name all you
   will need in topics of one call. rw_part_names has the faces, edges and
   frames to refer to. In a sketch the op sketch_tool draws whole shapes and
-  trims, rounds, offsets, mirrors and repeats curves, constraints included.
+  trims, rounds, offsets, mirrors and repeats curves, constraints included; its
+  import brings in the curves of a DXF or SVG file of the project.
   rw_part_render draws it for you, whole or cut open. A through hole starts
   at the surface of the wall its sketch lies in; from a sketch in a gap
   between two walls it goes one way unless both_sides is set. A shape made

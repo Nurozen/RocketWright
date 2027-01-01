@@ -26,6 +26,7 @@ use rw_part::worker::{
 use serde_json::{Map, Value, json};
 
 use super::axes::Place;
+use super::bring::{self, Brought};
 use super::fights;
 use super::find::{Stop, Wrong, feature};
 use super::ops::{Draft, base, drawn_id, each_text, fields_of, no_item, place};
@@ -81,6 +82,8 @@ enum Ask {
     Solve(Solve),
     /// The name is the feature's.
     Tool(Box<ApplySketchTool>, String),
+    /// Curves of a file, which are in the sketch already.
+    Import(Box<(SolveSketch, Brought)>),
 }
 
 #[derive(Debug, Clone)]
@@ -167,11 +170,27 @@ fn answer(
             };
             (of.feature, Some(of.name), solved, None)
         }
-        Ask::Tool(ask, name) => {
-            let id = ask.sketch.feature.clone();
-            let call = Call::ApplySketchTool(ask);
-            let Output::SketchChanged(c) = put(cad, cache, call, HELP)? else {
-                return Err(bad_answer("the worker answered a tool with something else"));
+        Ask::Tool(..) | Ask::Import(_) => {
+            let (id, name, c) = match asked.ask {
+                Ask::Tool(ask, name) => {
+                    let id = ask.sketch.feature.clone();
+                    let call = Call::ApplySketchTool(ask);
+                    match put(cad, cache, call, HELP)? {
+                        Output::SketchChanged(c) => (id, name, *c),
+                        _ => {
+                            return Err(bad_answer(
+                                "the worker answered a tool with something else",
+                            ));
+                        }
+                    }
+                }
+                Ask::Import(of) => {
+                    let (ask, brought) = *of;
+                    let solved = solve(cad, cache, ask.clone())?;
+                    let (id, name) = (ask.feature.clone(), brought.feature.name.clone());
+                    (id, name, brought.changed(&ask, solved))
+                }
+                Ask::Solve(_) => unreachable!("taken above"),
             };
             let new = read_back(&id, &name, &c)?;
             let mut change = change(&id, &c, &new)?;
@@ -293,7 +312,9 @@ impl Session {
         };
         match &asked.ask {
             Ask::Solve(s) => Ok(s.clone()),
-            Ask::Tool(..) => Err(err(ApiErrorCode::Internal, "a tool was kept as a drawing")),
+            Ask::Tool(..) | Ask::Import(_) => {
+                Err(err(ApiErrorCode::Internal, "a tool was kept as a drawing"))
+            }
         }
     }
 
@@ -346,6 +367,15 @@ impl Session {
                     held: Arc::new(held),
                 });
                 Asked { ask, place }
+            }
+            Some(tool) if bring::is_import(tool) => {
+                let mut doc = doc;
+                let brought = self.bring_in(&doc, at, tool)?;
+                doc.features[at] = brought.feature.clone();
+                let (ask, _, values) = self.sketch_question(&i.part, &doc, at, &[])?;
+                let place = self.sketch_place(&i.part, &doc, at, &values)?;
+                let ask = Ask::Import(Box::new((ask, brought)));
+                return Ok(Asked { ask, place });
             }
             Some(tool) => {
                 let d = Draft {
@@ -524,8 +554,16 @@ impl Session {
     ) -> Result<(), Stop> {
         let at = feature(&d.doc, called)?;
         let old = d.doc.features[at].clone();
-        let (ask, _) = self.tool_question(part, d, at, given)?;
-        let changed = self.changed_by(ask)?;
+        let changed = match bring::is_import(given) {
+            true => {
+                let brought = self.bring_in(&d.doc, at, given)?;
+                self.brought(part, &mut d.doc.clone(), at, brought)?
+            }
+            false => {
+                let (ask, _) = self.tool_question(part, d, at, given)?;
+                self.changed_by(ask)?
+            }
+        };
         let new = read_back(&old.id, &old.name, &changed)?;
         d.sketches.push(change(&old.id, &changed, &new)?);
         d.doc.features[at] = Feature {
@@ -595,7 +633,8 @@ fn asked_name(of: &PartSketchIn) -> String {
 }
 
 const IDS: &str = "part_get gives the sketch and the ids in it";
-const HELP: &str = "part_help with the topic sketch_tool has every tool and what it takes";
+pub(super) const HELP: &str =
+    "part_help with the topic sketch_tool has every tool and what it takes";
 
 /// [`rw_part::document::sketch::Sketch::give_way`], for what somebody has just
 /// drawn. A document as it is saved is solved as a build would.
@@ -605,7 +644,7 @@ pub(super) fn give_way(f: &mut Feature) {
     }
 }
 
-fn no_sketch(f: &Feature) -> Wrong {
+pub(super) fn no_sketch(f: &Feature) -> Wrong {
     Wrong::new(
         format!("`{}` is {}, not a sketch", f.name, f.kind.name()),
         "name a sketch; part_get lists the features",
@@ -788,6 +827,11 @@ pub(super) fn in_words(tool: &Map<String, Value>, feature: &str) -> String {
         "offset" => format!("offset curves of {feature}"),
         "mirror" => format!("mirror curves of {feature}"),
         "linear_pattern" | "circular_pattern" => format!("repeat curves of {feature}"),
+        bring::IMPORT => {
+            let file = std::path::Path::new(word("file")).file_name();
+            let file = file.unwrap_or_default().to_string_lossy();
+            format!("bring {file} into {feature}")
+        }
         what => format!("{what} a curve of {feature}"),
     }
 }
@@ -795,6 +839,7 @@ pub(super) fn in_words(tool: &Map<String, Value>, feature: &str) -> String {
 /// What `part_help` says of the tools: a line for each, and what holds for all.
 pub(super) fn tool_help() -> (Vec<String>, Vec<String>) {
     const SHAPES: &str = "draw {shape, name?, ...}: Draws a shape with the constraints that keep it one; what is not sized can still change. By shape: rectangle {from, to, width?, height?}; center_rectangle {center, corner, width?, height?}; slot {from, to, across, length?, width?}, from and to the middles of its ends and across its width as drawn; polygon {center, sides, size, across_flats?}; arc {start, end, through, radius?}; center_arc {center, start, end, clockwise?, radius?}; tangent_arc {from, start, end, radius?}, on from the end `start` of the line or arc `from`; circle {center, radius, diameter?}, radius a plain number as drawn; two_point_circle {from, to}; three_point_circle {through: [3 places]}. Every place is [x, y] in mm or the id of a point there is. Plain lines and points are added with edit_sketch.";
+    const IMPORT: &str = "import {file, unit?, at?, scale?, construction?}: Draws the curves of a DXF or SVG file of the project, with no constraint or dimension. file: its path in the project. unit: mm, cm, m, in or ft, what a length of 1 in the file is, when the file does not say or is wrong; an SVG says it by its width and viewBox, else it is 1/96 in. at: [x, y] where the middle of it goes; without it the file's own origin (of an SVG the upper left corner, y up) is the sketch's. scale: times this. DXF: ASCII of R12 or later; lines, circles, arcs, ellipses, polylines with bulges, splines, blocks; all layers; no text, hatch, dimension or 3D. SVG: paths and basic shapes with their transforms; no text, picture, use or CSS class. A curve a sketch cannot hold becomes a spline within 0.01 mm of it, and a Bezier that is round an arc. Ends that meet are one point. At most 1500 curves. `notes` has its size and what was left out: look at the size.";
     let rows = [
         SHAPES,
         "trim {of, at}: Takes away the piece of the curve `of` around the place `at`, as far as what crosses it.",
@@ -806,6 +851,7 @@ pub(super) fn tool_help() -> (Vec<String>, Vec<String>) {
         "mirror {of: [ids], line}: Copies curves and points to the other side of a line, and keeps the two alike.",
         "linear_pattern {of: [ids], along: {line, count, spacing, reversed?}, across?}: Copies in a row, or with across, written the same way, in rows. count is with the first.",
         "circular_pattern {of: [ids], center, count, step, clockwise?}: Copies around a point, step from each to the next.",
+        IMPORT,
     ];
     let notes = [
         "`tool` is {\"do\": one of these, ...}. Fields with ? may be left out.",

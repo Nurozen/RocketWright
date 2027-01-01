@@ -102,6 +102,12 @@ the topic `sketch_tool` has what each takes.
 - To round or cut off a corner of the solid use the features fillet and chamfer.
   Those of the sketch are for a corner of the outline that later features are
   measured from.
+- `{"do": "import", "file": "art/badge.svg", "at": [0, 0]}` draws the curves of a
+  DXF or an SVG, with its middle at `at`. The file has to be in the project's
+  folder. Nothing is constrained: the curves stay as they came until you
+  dimension them. Read `notes`: it has the size in mm, which shows a mistaken
+  unit, and what was left out. A text in the file is not drawn: turn it into
+  outlines there, or add a `text` of your own.
 - What a sketch takes from the part or the rocket is an entity of type
   `projected`. From a face it is the face's whole outline, holes too.
 

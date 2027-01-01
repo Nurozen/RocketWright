@@ -24,6 +24,7 @@ pub mod jobs;
 pub mod journal;
 pub mod layout;
 pub mod library;
+mod linework;
 pub mod liquid;
 pub mod lock;
 pub mod presets;
