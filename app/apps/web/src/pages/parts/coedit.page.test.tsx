@@ -139,6 +139,7 @@ describe("the agent's work", () => {
     await write("mcp", "Thicken the slab", [{ op: "change_feature", feature: "f4", set: { distance: "6 mm" } }], { tool: "part_edit", thread: "t-slab", parts: [{ part: "plate", features: [{ id: "f4", name: "Slab", change: "changed" }], expect: { bodies: 1 }, numbers: NUMBERS }] } as Partial<Step>);
     const drawn = () => qa("parts.agent-section.drawing");
     expect(drawn().map((d) => d.closest<HTMLElement>('[data-testid="parts.agent-step"]')?.dataset["step"])).toEqual(["3"]);
+    expect(q("parts.agent-section.key")!.textContent).toBe("What this step made or changed");
     await act(async () => store.setState((s) => ({ ...s, chat: { ...s.chat, lecturn: { ...s.chat.lecturn, embedded: true, activeThreadId: "t-slab" } } })));
     // Only the notice is left, which no card says.
     expect([...q("parts.agent-steps")!.children].map((c) => (c as HTMLElement).dataset["testid"])).toEqual(["parts.agent-picked"]);
@@ -151,10 +152,13 @@ describe("the agent's work", () => {
     await write("ui", "Thicken the slab", [{ op: "change_feature", feature: "f4", set: { distance: "6 mm" } }], { parts: [{ part: "plate", features: [{ id: "f4", name: "Slab", change: "changed" }] }] } as Partial<Step>);
     expect(q("parts.agent-picked")).toBeNull();
     await write("mcp", "Drill the wire hole", [HOLE], { tool: "part_edit" });
-    expect(q("parts.agent-picked")!.textContent).toBe("You changed Slab. The agent picked up your change.");
+    expect(q("parts.agent-picked")!.textContent).toBe("You changed Slab from 4 to 6 mm. The agent picked up your change.");
     expect(q("parts.agent-picked")!.dataset["step"]).toBe("2");
     await settle(200);
-    expect(q("parts.yours")!.textContent).toBe("Slab · changed by you");
+    expect(q("parts.yours")!.textContent).toBe("Slab 4 to 6 mm · changed by you");
+    // Its row in the list says so too, and the agent's do not.
+    expect(row("f4").getAttribute("aria-label")).toContain("changed by you");
+    expect(qa("parts.feature").filter((r) => r.querySelector('[data-icon="hand"]') !== null).map((r) => r.dataset["feature"])).toEqual(["f4"]);
     await click(row("f1"));
     expect(q("parts.yours")).toBeNull();
     // The person's next change is not the agent's to have picked up.

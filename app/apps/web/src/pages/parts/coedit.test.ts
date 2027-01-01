@@ -1,6 +1,6 @@
 import type { PartStepRecord } from "@rw/contracts";
 import { describe, expect, it } from "vitest";
-import { agentMarks, agentWriting, changesBetween, expectedText, measuredText, newProblems, noticed, pickedUp, pickedUpText, type Step } from "./coedit.ts";
+import { agentMarks, agentWriting, changesBetween, expectedText, measuredText, newProblems, noticed, pickedUp, pickedUpText, resized, sizesSince, type Step } from "./coedit.ts";
 import { plate } from "./fixtures.ts";
 
 const step = (seq: number, origin: Step["origin"], over: Partial<Step> = {}): Step => ({ seq, id: `s${seq}`, ts: "", origin, title: `Step ${seq}`, files: [{ path: "parts/plate.part.toml", status: seq === 1 ? "A" : "M" }], model_hash: "", metrics: {} as never, ...over });
@@ -81,6 +81,23 @@ describe("the person's change the agent went on from", () => {
     const added = did({ id: "f4", name: "Slab", change: "added" }, { id: "f5", name: "Rounded edge", change: "added" });
     expect(picked(step(1, "ui", added), step(2, "mcp"))).toBeNull();
     expect(picked(step(1, "mcp"), step(2, "ui", added), step(3, "mcp"))).toBe("2: You added Slab and 1 more");
+  });
+
+  it("is told with its number where that is all that changed, and the page saw it", () => {
+    const slab = doc.features.find((f) => f.id === "f4")!;
+    const now = (set: Record<string, unknown>) => ({ ...doc, features: doc.features.map((f) => (f === slab ? { ...f, fields: { ...f.fields, ...set } } : f)) });
+    const steps = history(step(1, "ui"), step(2, "ui", mine), step(3, "mcp"));
+    const seen = sizesSince({ doc, seq: 1 }, now({ distance: "6 mm" }), history(...steps.steps.slice(0, 2)))!;
+    expect(seen).toEqual({ step: 2, sizes: { f4: { was: "4 mm", now: "6 mm" } } });
+    expect(pickedUpText(pickedUp(steps, "plate", {}, { "step:2": seen.sizes })!)).toBe("You changed Slab from 4 to 6 mm");
+    expect(pickedUpText(pickedUp(steps, "plate", {}, { "step:2": { f4: { was: "4 mm", now: "1 in" } } })!)).toBe("You changed Slab from 4 mm to 1 in");
+    // Two steps at once, two numbers, or one that is worked out: nobody can say "from … to …".
+    expect(sizesSince({ doc, seq: 1 }, now({ distance: "6 mm" }), steps)).toBeNull();
+    for (const set of [{ distance: "6 mm", draft: "2 deg" }, { distance: "t * 2" }, {}]) expect(sizesSince({ doc, seq: 2 }, now(set), steps)).toBeNull();
+    // A drawing's dimension moves its points with it.
+    const sketch = (value: string, x: number) => ({ id: "f2", name: "Hole position", kind: "sketch", status: "ok", fields: { entities: [{ id: "p", at: [x, 0] }], dimensions: [{ id: "d1", name: "From end", value }] } }) as never;
+    expect(resized(sketch("15 mm", 15), sketch("23 mm", 23))).toEqual({ was: "15 mm", now: "23 mm" });
+    expect(resized(sketch("15 mm", 15), sketch("15 mm", 23))).toBeNull();
   });
 });
 

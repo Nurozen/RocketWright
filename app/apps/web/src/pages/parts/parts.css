@@ -889,6 +889,17 @@ circle.rw-sketch-picks__reach {
   stroke-width: 3;
 }
 
+.rw-part-picking__ring {
+  fill: none;
+  stroke: var(--rw-warning);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.rw-part-picking__ring[data-behind="true"] {
+  stroke-dasharray: 4 3;
+}
+
 .rw-part-picking__lead {
   stroke: var(--rw-warning);
   stroke-width: 1.25;
@@ -1798,8 +1809,14 @@ circle.rw-sketch-picks__reach {
   color: var(--rw-accent);
 }
 
-.rw-feature-row > .rw-feature-row__agent {
+.rw-feature-row > :is(.rw-feature-row__agent, .rw-feature-row__yours) {
   margin-left: auto;
+}
+
+/* What the person changed and the agent went on from: as the notice and the model have it. */
+.rw-feature-row > .rw-feature-row__yours {
+  flex: none;
+  color: var(--rw-warning);
 }
 
 .rw-feature-row > .rw-feature-row__alert + .rw-feature-row__agent {
@@ -1987,6 +2004,18 @@ circle.rw-sketch-picks__reach {
 .rw-agent-section__drawing .rw-agent-section__own {
   stroke: var(--rw-accent);
   stroke-width: 2;
+}
+
+.rw-agent-section__key {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rw-agent-section__key > i {
+  width: 16px;
+  height: 2px;
+  background: var(--rw-accent);
 }
 
 .rw-agent-picked {

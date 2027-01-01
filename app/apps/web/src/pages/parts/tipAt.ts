@@ -21,6 +21,15 @@ export function hullOf(points: readonly XY[]): XY[] {
   return [...half(p), ...half(p.toReversed())];
 }
 
+/** The outline, `by` further out from its middle all round. */
+export function grown(hull: readonly XY[], by: number): XY[] {
+  const mid = { x: hull.reduce((n, p) => n + p.x, 0) / hull.length, y: hull.reduce((n, p) => n + p.y, 0) / hull.length };
+  return hull.map((p) => {
+    const d = Math.hypot(p.x - mid.x, p.y - mid.y) || 1;
+    return { x: p.x + (by * (p.x - mid.x)) / d, y: p.y + (by * (p.y - mid.y)) / d };
+  });
+}
+
 /** The outline and the rectangle have a part in common: no line runs between them. */
 export function covers(r: Rect, hull: readonly XY[]): boolean {
   if (hull.length < 3) return false;

@@ -14,8 +14,8 @@ export type MarkRole = "agent" | "yours" | "made" | "would" | "pick" | "hover";
 
 const LOOK: Record<MarkRole, { color: number; opacity: number; ghost: number; width: number; order: number }> = {
   agent: { color: 0x5fb8ae, opacity: 0.38, ghost: 0, width: 2.5, order: 0 },
-  // What the person changed under the agent's hands.
-  yours: { color: 0xe0a23c, opacity: 0.5, ghost: 0, width: 4, order: 1 },
+  // What the person changed under the agent's hands: its edges, and what is small is ringed by the page (`PartPicking`).
+  yours: { color: 0xe0a23c, opacity: 0.5, ghost: 0, width: 3, order: 1 },
   made: { color: 0x3f9f96, opacity: 0.66, ghost: 0, width: 2.5, order: 1 },
   // What would build in place of what was typed. The bright green of a thing being made: amber is the message's, and
   // that of what the person changed.

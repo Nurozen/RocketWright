@@ -464,7 +464,8 @@ export function requireAgentWork(work: AgentWork, want: { marked: readonly strin
   const [card] = work.cards;
   const last = want.steps.findLast((s) => s.agent)?.title;
   if (card?.title !== last) throw new Error(`capture: the newest step card is ${card?.title ?? "missing"}, not ${last ?? "none"}`);
-  if (!work.picked.startsWith(`You changed ${want.changed}.`)) throw new Error(`capture: the agent's pane says "${work.picked}" of the person's change, not that ${want.changed} was picked up`);
+  // With what the number was and is, where the page saw it change.
+  if (!/^(\.| from .+ to .+\.) The agent picked up/.test(work.picked.startsWith(`You changed ${want.changed}`) ? work.picked.slice(`You changed ${want.changed}`.length) : "")) throw new Error(`capture: the agent's pane says "${work.picked}" of the person's change, not that ${want.changed} was picked up`);
   if (!standIn && !work.yours.startsWith(want.changed)) throw new Error(`capture: marked on the model as the person's change is ${work.yours || "nothing"}, not ${want.changed}`);
   for (const row of ["expected", "measured"]) if ((card?.rows[row] ?? "") === "") throw new Error(`capture: the card of ${card!.title} does not say what was ${row}`);
   // The mockup's card shows the cut; a step that shows nothing of what it did is not that page.

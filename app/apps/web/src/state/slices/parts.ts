@@ -8,7 +8,7 @@
  * fetches them.
  */
 import type { schema } from "@rw/contracts";
-import { agentSteps, noticed, newProblems, stepKey, stepsOn, type Seen } from "../../pages/parts/coedit.ts";
+import { agentSteps, noticed, newProblems, sizesSince, stepKey, stepsOn, type Seen } from "../../pages/parts/coedit.ts";
 import { copyName, duplicateOps, sameIds } from "../../pages/parts/duplicate.ts";
 import { bodiesOf, partIdFor, type PartDoc } from "../../pages/parts/model.ts";
 import { topoKey } from "../../viewport/topo.ts";
@@ -19,7 +19,7 @@ import { createPartFeatures, EMPTY_FEATURES } from "./partFeatures.ts";
 import { createPartSketch, EMPTY_SKETCHING } from "./partSketch.ts";
 
 /** What disconnecting goes back to. */
-export const EMPTY_PARTS = { list: null, bodies: [], listError: null, open: null, doc: null, docError: null, feature: null, picks: [], makers: null, busy: false, problem: null, seen: {}, ...EMPTY_FEATURES, ...EMPTY_SKETCHING } as const;
+export const EMPTY_PARTS = { list: null, bodies: [], listError: null, open: null, doc: null, docError: null, feature: null, picks: [], makers: null, busy: false, problem: null, seen: {}, sizes: {}, ...EMPTY_FEATURES, ...EMPTY_SKETCHING } as const;
 
 /**
  * The list says of a part that it is as `doc` has it, so the document need not
@@ -117,6 +117,8 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     if (was !== undefined) {
       // The step of a change that was just made is not in the history yet.
       if (was.doc.revision !== doc.revision && !stepsOn(now, doc.part).some((s) => s.seq > was.seq)) return;
+      const sized = sizesSince(was, doc, now);
+      if (sized !== null) ctx.patch("parts", (p) => ({ sizes: { ...p.sizes, [stepKey(sized.step)]: sized.sizes } }));
       const found = noticed(was, doc, now, slice().seen);
       if (found !== null) {
         const step = stepKey(found.step);

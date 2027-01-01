@@ -9,7 +9,7 @@ import { NO_RAIL_MATCHES } from "../../shell/railSearch.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import { Menu, MenuButton, type MenuEntry } from "../../ui/Menu.tsx";
 import { restingEnd, restingScroll, useScrollCue } from "../../ui/scrollCue.ts";
-import { useAgentWork } from "./AgentSteps.tsx";
+import { useAgentWork, usePickedUp } from "./AgentSteps.tsx";
 import { explain } from "./featureText.ts";
 import { barMenu, featureMenu } from "./featureMenu.tsx";
 import { kindIcon, kindLabel, matchingFeatures, type PartDoc, type PartFeature } from "./model.ts";
@@ -78,6 +78,7 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
   const rolling = useAppState(store, (s) => s.parts.rolling);
   const { madeBy, overBy, renaming } = usePartsUi(ui);
   const { marks } = useAgentWork(store, doc);
+  const picked = usePickedUp(store, doc?.part ?? null);
   const [query, setQuery] = useState<string | null>(null);
   const [failing, setFailing] = useState(false);
   const [barChosen, setBarChosen] = useState(false);
@@ -304,9 +305,10 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
           const rolled = at >= above;
           const said = f.status === "failed" && doc !== null ? failure(f, doc) : null;
           const mark = marks.get(f.id);
+          const yours = mark === undefined && picked?.features.some((p) => p.id === f.id) === true;
           const thread = f.thread ?? null;
           const left = thread === null ? null : threadToDo(thread);
-          const title = `${f.name} · ${kindLabel(f.kind)}${thread === null ? "" : ` · ${threadName(thread)}, ${threadSize(thread, units)}${left === null ? "" : `, not in the shape: ${left}`}`}${mark === undefined ? "" : mark === "made" ? " · made by the agent" : " · changed by the agent"}${said !== null ? ` · ${said}` : f.status === "suppressed" ? " · switched off" : rolled ? " · switched off by the rollback bar" : ""}`;
+          const title = `${f.name} · ${kindLabel(f.kind)}${thread === null ? "" : ` · ${threadName(thread)}, ${threadSize(thread, units)}${left === null ? "" : `, not in the shape: ${left}`}`}${mark === undefined ? "" : mark === "made" ? " · made by the agent" : " · changed by the agent"}${yours ? " · changed by you" : ""}${said !== null ? ` · ${said}` : f.status === "suppressed" ? " · switched off" : rolled ? " · switched off by the rollback bar" : ""}`;
           const row = (
             <li
               key={f.id}
@@ -357,6 +359,7 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
               )}
               {f.status === "failed" && <Icon name="alert" size={14} className="rw-feature-row__alert" />}
               {!folded && mark !== undefined && <Icon name="agent" size={16} className="rw-feature-row__agent" />}
+              {!folded && yours && <Icon name="hand" size={16} className="rw-feature-row__yours" />}
             </li>
           );
           return at === above - 1 ? [row, draftRow, barRow] : [row];

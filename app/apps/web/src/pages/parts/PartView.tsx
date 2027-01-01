@@ -16,7 +16,7 @@ import { overlayOpen } from "../assembly/partOps.ts";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { PreviewView, type PreviewBackend, type PreviewLook } from "../fabricate/previewView.ts";
 import { useAgentWork, usePickedUp } from "./AgentSteps.tsx";
-import { agentWriting, type PickedUp } from "./coedit.ts";
+import { agentWriting, sizeText, type PickedUp } from "./coedit.ts";
 import { bodiesOf, bodyCount, kindIcon, stateNote, unbuilt, type PartDoc, type PartEntry } from "./model.ts";
 import { buildPartScene, looksOf, sectionAt, sectionRange, type PartBodyMesh, type PartScene } from "./partScene.ts";
 import { DragHandle } from "./DragHandle.tsx";
@@ -109,14 +109,14 @@ export interface PartViewProps {
 }
 
 /** What to mark of a person's change: the feature, and for one that is only drawn or placed (a sketch, a plane) what is made straight from it. */
-export function markOf({ features }: PickedUp, doc: PartDoc): { name: string; ids: readonly string[] } | null {
+export function markOf({ features, size }: PickedUp, doc: PartDoc): { name: string; ids: readonly string[] } | null {
   const there = features.filter((f) => doc.features.some((x) => x.id === f.id));
   if (there.length === 0) return null;
   const from = doc.features.filter((f) => {
     const fields = JSON.stringify(f.fields ?? {});
     return there.some(({ id }) => fields.includes(`"${id}"`) || fields.includes(`"${id}/`));
   });
-  return { name: there[0]!.name, ids: [...there, ...from].map((f) => f.id) };
+  return { name: `${there[0]!.name}${size === undefined ? "" : ` ${sizeText(size)}`}`, ids: [...there, ...from].map((f) => f.id) };
 }
 
 /** Said of a plane only once it takes a while: most are there at once. */

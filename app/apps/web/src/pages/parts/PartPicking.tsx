@@ -20,9 +20,11 @@ import { inUnits } from "./partUnits.ts";
 import { sectionPlane, type PartScene } from "./partScene.ts";
 import { usePartsUi, useHover, type Hover, type PartsUi } from "./partsUi.ts";
 import { pickMenu, type MenuActions } from "./pickMenu.tsx";
-import { hullOf, tipAt } from "./tipAt.ts";
+import { grown, hullOf, tipAt } from "./tipAt.ts";
 import type { Words } from "./topoWords.ts";
 
+/** The person's change is ringed while it is no wider or higher on the canvas than this (CSS pixels). */
+const RINGED_PX = 90;
 /** A press that moves less than this is a click (CSS pixels). */
 const CLICK_PX = 4;
 /** The pointer has not moved, for a second look at what lies under it. */
@@ -314,12 +316,6 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     const ids = new Set(yours.ids);
     return (["face", "edge"] as const).flatMap((k) => topoOf(model.index, k)).filter((t) => ids.has(model.words.of(t).maker ?? ""));
   }, [model, yours, quiet]);
-  useEffect(() => {
-    if (model === null) return;
-    model.scene.made.set("yours", mine);
-    view.current?.invalidate();
-  }, [model, mine, view]);
-
   // The colours on the part itself.
   useEffect(() => {
     if (model === null) return;
@@ -367,23 +363,47 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     return v === undefined || c === null ? null : project(c, v.position);
   };
   const text = (t: Topo): string => inUnits(model!.words.of(t).text, units);
-  /** Where the person's change is: the middle of its nearest edge. */
-  const mark = ((): { x: number; y: number } | null => {
+  /** Where the person's change is: the middle of its nearest edge, and of a small thing such as a hole the ring round it. */
+  const mark = ((): { x: number; y: number; ring: readonly { x: number; y: number }[] | null; behind: boolean } | null => {
     if (c === null || model === null) return null;
-    let best: { at: Hit["point"]; d: number } | null = null;
+    let best: { at: Hit["point"]; d: number; rim: ArrayLike<number> } | null = null;
+    const seen: { x: number; y: number }[] = [];
     for (const t of mine) {
       const e = t.kind === "edge" ? model.bodies.find((b) => b.body === t.body)?.mesh.edges[t.index] : undefined;
       if (e === undefined) continue;
+      for (let i = 0; i < e.points.length; i += 3) seen.push(...[project(c, [e.points[i]!, e.points[i + 1]!, e.points[i + 2]!]) ?? []].flat());
       const at = c.eye.clone().set(0, 0, 0);
       for (let i = 0; i < e.points.length; i += 3) at.add({ x: e.points[i]!, y: e.points[i + 1]!, z: e.points[i + 2]! } as typeof at);
       at.multiplyScalar(3 / e.points.length);
       const d = at.distanceTo(c.eye);
-      if (d < (best?.d ?? Infinity)) best = { at, d };
+      if (d < (best?.d ?? Infinity)) best = { at, d, rim: e.points };
     }
-    return best === null ? null : project(c, best.at);
+    const at = best === null ? null : project(c, best.at);
+    if (best === null || at === null) return null;
+    const across = (k: "x" | "y"): number => Math.max(...seen.map((p) => p[k])) - Math.min(...seen.map((p) => p[k]));
+    if (Math.max(across("x"), across("y")) > RINGED_PX) return { ...at, ring: null, behind: false };
+    // A rim that the part stands before is drawn broken, as what is hidden is in a drawing.
+    const places = [0, 1, 2, 3].map((k) => 3 * Math.floor((k * (best.rim.length / 3 - 1)) / 4));
+    const behind = places.every((i) => {
+      const p: [number, number, number] = [best.rim[i]!, best.rim[i + 1]!, best.rim[i + 2]!];
+      const on = project(c, p);
+      const first = on === null ? undefined : pickAt(model.index, c, on.x, on.y, {})[0];
+      const away = c.eye.distanceTo({ x: p[0], y: p[1], z: p[2] } as Hit["point"]);
+      return first !== undefined && c.eye.distanceTo(first.point) < 0.99 * away;
+    });
+    return { ...at, ring: grown(hullOf(seen), 4), behind };
   })();
+  // What is too large to ring has its edges drawn. Nothing of it is filled: a hole would look stopped up.
+  const edged = mark !== null && mark.ring === null;
+  useEffect(() => {
+    if (model === null) return;
+    model.scene.made.set("yours", edged ? mine.filter((t) => t.kind === "edge") : []);
+    view.current?.invalidate();
+  }, [model, mine, edged, view]);
   const width = host.current?.clientWidth ?? 0;
   const tag = mark === null ? { x: 0, y: 0 } : tagAt(mark, width, chipOf(host.current));
+  /** The line to its words starts at the ring, where that is nearest to them. */
+  const lead = mark === null ? tag : (mark.ring?.reduce((a, b) => (Math.hypot(b.x - tag.x, b.y - tag.y) < Math.hypot(a.x - tag.x, a.y - tag.y) ? b : a)) ?? { x: mark.x + Math.sign(tag.x - mark.x) * 5, y: mark.y - 6 });
   const height = host.current?.clientHeight ?? 0;
   /** The face under the pointer as it is seen, for its words to stand off it. */
   const outline = useMemo(() => {
@@ -414,7 +434,8 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
         {mark !== null && yours !== null && (
           <>
             <svg className="rw-part-picking__dots" width="100%" height="100%">
-              <line className="rw-part-picking__lead" x1={mark.x + Math.sign(tag.x - mark.x) * 5} y1={mark.y - 6} x2={tag.x} y2={tag.y} />
+              {mark.ring !== null && <path className="rw-part-picking__ring" data-testid="parts.yours.ring" data-behind={mark.behind ? "true" : undefined} d={`M${mark.ring.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join("L")}Z`} />}
+              <line className="rw-part-picking__lead" x1={lead.x} y1={lead.y} x2={tag.x} y2={tag.y} />
             </svg>
             <span className="rw-part-picking__yours" data-testid="parts.yours" data-flip-x={tag.x < mark.x ? "true" : undefined} style={{ left: tag.x, top: tag.y }}>
               {yours.name} · changed by you

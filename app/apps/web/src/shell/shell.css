@@ -1230,6 +1230,22 @@ button:disabled {
   }
 }
 
+/* A narrow window: the strip takes the row's own room, for the step before the newest two. */
+@media (max-width: 1365.98px) {
+  .rw-history__row {
+    gap: 14px;
+    padding-right: 14px;
+  }
+
+  .rw-history__strip {
+    padding-left: 20px;
+  }
+
+  .rw-step__link {
+    margin-inline: 6px;
+  }
+}
+
 /* The static shell's agent pane picture (no server; `chat/placeholder.ts`, D19). */
 .rw-agent__placeholder {
   display: block;

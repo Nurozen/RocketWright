@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { covers, hullOf, tipAt } from "./tipAt.ts";
+import { covers, grown, hullOf, tipAt } from "./tipAt.ts";
 
 const stage = { w: 640, h: 510 };
 const size = { w: 176, h: 34 };
@@ -28,6 +28,13 @@ describe("where the words of what is pointed at stand", () => {
     const all = hullOf([at(-50, -50), at(700, -50), at(700, 600), at(-50, 600)]);
     expect(tipAt(at(300, 200), size, all, stage)).toEqual(at(316, 218));
     expect(tipAt(at(600, 490), size, all, stage)).toEqual(at(600 - size.w - 12, 490 - size.h - 12));
+  });
+  it("has the ring round a hole clear of its rim on every side", () => {
+    const rim = Array.from({ length: 24 }, (_, i) => at(362 + 9 * Math.cos((i * Math.PI) / 12), 246 + 4 * Math.sin((i * Math.PI) / 12)));
+    const ring = grown(hullOf(rim), 4);
+    const nearest = Math.min(...ring.flatMap((p) => rim.map((q) => Math.hypot(p.x - q.x, p.y - q.y))));
+    expect(nearest).toBeGreaterThan(3);
+    expect(Math.max(...ring.map((p) => p.x)) - Math.min(...ring.map((p) => p.x))).toBeCloseTo(26, 0);
   });
   it("knows an outline by its corners only", () => {
     expect(WALL).toHaveLength(4);

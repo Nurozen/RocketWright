@@ -139,10 +139,52 @@ export function noticed(was: Seen, doc: PartDoc, history: History, seen: SeenSte
   return { step: last.seq, record: { part: doc.part, features: changesBetween(was.doc, doc).filter((f) => !later.has(f.id)) } };
 }
 
+/** The one number a step changed of a feature, as the document writes it: `15 mm`. */
+export interface Resized {
+  was: string;
+  now: string;
+}
+/** The numbers the page saw change, by step (`step:4`) and then by feature. A step's record has none of them. */
+export type SeenSizes = Readonly<Record<string, Readonly<Record<string, Resized>>>>;
+
+const QUANTITY = /^-?\d+(\.\d+)?( ?(mm|cm|m|in|deg|°))?$/;
+type Item = Readonly<Record<string, unknown>>;
+
+/** The number that is all a person would say is other in the feature; null when it is more than one, or something else. */
+export function resized(was: PartFeature, now: PartFeature): Resized | null {
+  // A drawing's points move with its dimensions: what was done to it is the dimension.
+  const sizes = (f: PartFeature): Map<string, unknown> =>
+    f.kind === "sketch"
+      ? new Map(((f.fields?.["dimensions"] ?? []) as Item[]).map((d, i) => [String(d["id"] ?? d["name"] ?? i), d["value"]]))
+      : new Map(Object.entries(f.fields ?? {}));
+  if (was.kind !== now.kind || was.name !== now.name || off(was) !== off(now)) return null;
+  const [old, all] = [sizes(was), sizes(now)];
+  const other = [...new Set([...old.keys(), ...all.keys()])].filter((k) => !same(old.get(k), all.get(k)));
+  const [a, b] = [old.get(other[0] ?? ""), all.get(other[0] ?? "")];
+  return other.length === 1 && typeof a === "string" && typeof b === "string" && QUANTITY.test(a) && QUANTITY.test(b) ? { was: a, now: b } : null;
+}
+
+/** What the one step since `was` changed in number; null when there were more, or none. */
+export function sizesSince(was: Seen, doc: PartDoc, history: History): { step: number; sizes: Record<string, Resized> } | null {
+  const [step, ...more] = stepsOn(history, doc.part).filter((s) => s.seq > was.seq);
+  if (step === undefined || more.length > 0) return null;
+  const old = new Map(was.doc.features.map((f) => [f.id, f]));
+  const sizes = Object.fromEntries(
+    doc.features.flatMap((f): [string, Resized][] => {
+      const o = old.get(f.id);
+      const size = o === undefined ? null : resized(o, f);
+      return size === null ? [] : [[f.id, size]];
+    }),
+  );
+  return Object.keys(sizes).length === 0 ? null : { step: step.seq, sizes };
+}
+
 /** What the person did to the part that the agent then went on from. */
 export interface PickedUp {
   step: Step;
   features: DeepReadonly<PartStepRecord>["features"];
+  /** The number that was changed, where it is one and the page saw it change. */
+  size?: Resized;
 }
 
 /**
@@ -150,7 +192,7 @@ export interface PickedUp {
  * nothing has since. What they only added counts where the agent had already
  * been at work: before that there was nothing of the agent's to change.
  */
-export function pickedUp(history: History, part: string, seen: SeenSteps): PickedUp | null {
+export function pickedUp(history: History, part: string, seen: SeenSteps, sizes: SeenSizes = {}): PickedUp | null {
   const steps = stepsOn(history, part);
   const at = steps.findLastIndex((s) => !byAgent(s));
   const step = steps[at];
@@ -158,14 +200,21 @@ export function pickedUp(history: History, part: string, seen: SeenSteps): Picke
   const all = (recordOf(step, part, seen)?.features ?? []).filter((f) => f.change !== "rebuilt" && f.change !== "moved");
   const changed = all.filter((f) => f.change !== "added");
   const features = changed.length > 0 ? changed : steps.slice(0, at).some(byAgent) ? all : [];
-  return features.length === 0 ? null : { step, features };
+  const size = features.length === 1 ? sizes[stepKey(step.seq)]?.[features[0]!.id] : undefined;
+  return features.length === 0 ? null : { step, features, ...(size === undefined ? {} : { size }) };
 }
 
-/** "You changed Wire hole position" */
-export function pickedUpText({ features }: PickedUp): string {
+/** "15 to 23 mm", and both units where they are not the same. */
+export function sizeText({ was, now }: Resized): string {
+  const unit = (s: string): string => s.replace(/^-?[\d.]+ ?/, "");
+  return `${unit(was) === unit(now) ? was.slice(0, was.length - unit(was).length).trimEnd() : was} to ${now}`;
+}
+
+/** "You changed Wire hole position", and "… from 15 to 23 mm" where that is all it was. */
+export function pickedUpText({ features, size }: PickedUp): string {
   const [first, ...rest] = features;
   const verb = { added: "added", changed: "changed", deleted: "deleted" }[first!.change as string] ?? "changed";
-  return `You ${verb} ${first!.name}${rest.length === 0 ? "" : ` and ${rest.length} more`}`;
+  return `You ${verb} ${first!.name}${rest.length === 0 ? "" : ` and ${rest.length} more`}${size === undefined ? "" : ` from ${sizeText(size)}`}`;
 }
 
 type Problems = NonNullable<PartStepRecord["problems"]>;

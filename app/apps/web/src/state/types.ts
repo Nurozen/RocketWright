@@ -17,7 +17,7 @@ import type {
 } from "@rw/contracts";
 import type { Look } from "../viewport/look.ts";
 import type { DryState, PanelOptions, PartFormat } from "../pages/fabricate/model.ts";
-import type { SeenSteps } from "../pages/parts/coedit.ts";
+import type { SeenSizes, SeenSteps } from "../pages/parts/coedit.ts";
 import type { FeatureForm, Ref, Values } from "../pages/parts/featureForm.ts";
 import type { Topo } from "../viewport/topo.ts";
 import type { RpcLike } from "./rpc.ts";
@@ -508,6 +508,8 @@ export interface PartsSlice extends PartFeatures, PartSketching {
   problem: PartProblem | null;
   /** What steps of the history did to parts, as the page saw it, by step (`step:4`): `pages/parts/coedit.ts`. */
   seen: SeenSteps;
+  /** The numbers those steps changed, where the page saw the part before and after. */
+  sizes: SeenSizes;
   /** Reads the list and the open document again. */
   refresh(): Promise<void>;
   /** Reads the list alone, for a page that has no part open. */
