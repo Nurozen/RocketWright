@@ -243,7 +243,7 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
         .finally(() => setReverting(false)),
     );
   };
-  const { copies, read: readCopies } = useProjectCopies(client, projectId, s.project.snapshot?.history.steps.at(-1)?.seq ?? null);
+  const { copies, read: readCopies } = useProjectCopies(client, projectId, s.project.snapshot?.history.steps.at(-1)?.seq ?? null, s.project.snapshot?.sidecar?.state === "ready");
   /** `agreed`: the person was told which parts it deletes and which library files it replaces. The session asks agents that, and not a window. */
   const restoreCopy = (id: string, agreed = false): void => {
     if (client === null || projectId === null || reverting) return;

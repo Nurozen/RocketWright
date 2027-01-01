@@ -3,7 +3,7 @@
 import { MockRpc } from "@rw/contracts/mock";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { RpcLike } from "../state/rpc.ts";
+import { RpcCallError, type RpcLike } from "../state/rpc.ts";
 import { createAppStore } from "../state/store.ts";
 import { byTestId as q, allByTestId as qa, renderInto, unmountAll } from "../testing/render.tsx";
 import { ConnectedShell } from "./ConnectedShell.tsx";
@@ -22,6 +22,7 @@ async function setup(list: () => Promise<unknown>, files: readonly { path: strin
   const show = (...titles: string[]) =>
     store.setState((x) => ({ ...x, project: { ...x.project, projectId: "p", connection: "open", snapshot: { ...snapshot, history: { ...snapshot.history, steps: titles.map((t, i) => step(i + 1, t)) } } as never } }));
   show("Body tube", "Fins");
+  const sidecar = (state: string) => store.setState((x) => ({ ...x, project: { ...x.project, snapshot: { ...x.project.snapshot, sidecar: { state, version: "0" } } as never } }));
   const sent: { method: string; params: unknown }[] = [];
   const client = {
     call: (method: string, params: unknown) => {
@@ -33,7 +34,7 @@ async function setup(list: () => Promise<unknown>, files: readonly { path: strin
   const onError = vi.fn<(message: string) => void>();
   const onFileNotes = vi.fn<(notes: readonly string[]) => void>();
   await renderInto(<ConnectedShell store={store} client={client} onError={onError} onFileNotes={onFileNotes} />);
-  return { show, onError, onFileNotes, of: (method: string) => sent.filter((s) => s.method === method).map((s) => s.params) };
+  return { show, sidecar, onError, onFileNotes, of: (method: string) => sent.filter((s) => s.method === method).map((s) => s.params) };
 }
 const click = (el: Element | null) => act(async () => (el as HTMLElement).click());
 
@@ -105,8 +106,31 @@ describe("snapshots", () => {
     expect(q("history.snapshots-list")).toBeNull();
   });
 
+  it("are asked for again after a failure, when the list is opened and once the engine is back", async () => {
+    let list: () => Promise<unknown> = () => Promise.reject(new RpcCallError("internal", "the sidecar went away"));
+    const { sidecar, of, onError } = await setup(() => list());
+    expect(q("history.snapshots")).toBeNull();
+    await act(async () => sidecar("restarting"));
+    list = () => Promise.resolve({ snapshots: COPIES.slice(1) });
+    await act(async () => sidecar("ready"));
+    await click(q("history.snapshots"));
+    expect(qa("history.snapshot")).toHaveLength(1);
+    await click(q("history.snapshots"));
+    // The list stays through a failure, and the next look at it has the copy made since.
+    list = () => Promise.reject(new RpcCallError("sidecar_unavailable", "sidecar not ready after 15000 ms"));
+    await click(q("history.snapshots"));
+    expect(qa("history.snapshot")).toHaveLength(1);
+    await click(q("history.snapshots"));
+    list = () => Promise.resolve({ snapshots: COPIES });
+    const asked = of("snapshot.list").length;
+    await click(q("history.snapshots"));
+    expect(of("snapshot.list")).toHaveLength(asked + 1);
+    expect(qa("history.snapshot")).toHaveLength(2);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it("have no button where the session keeps none, and it is asked once", async () => {
-    const { show, of, onError } = await setup(() => Promise.reject(new Error("unknown tool snapshot_list")));
+    const { show, of, onError } = await setup(() => Promise.reject(new RpcCallError("internal", "MCP error -32602: unknown tool `snapshot_list`")));
     expect(q("history.snapshots")).toBeNull();
     const asked = of("snapshot.list").length;
     await act(async () => show("Body tube", "Fins", "Nose"));

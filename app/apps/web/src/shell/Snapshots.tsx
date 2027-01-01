@@ -13,8 +13,11 @@ import { stepLabel } from "./model.ts";
 import { Modal } from "../ui/Modal.tsx";
 import { Icon } from "./Icon.tsx";
 
-/** The project's copies, newest first, read again with each step; none where the session keeps none. */
-export function useProjectCopies(client: RpcLike | null, projectId: string | null, head: number | null): { copies: readonly ProjectCopy[]; read: () => void } {
+/** What a session says that has no copies to list. Any other failure is of the moment. */
+const NO_COPIES = /\bunknown (tool|method)\b/;
+
+/** The project's copies, newest first, read again with each step and when the engine is back; none where the session keeps none. */
+export function useProjectCopies(client: RpcLike | null, projectId: string | null, head: number | null, ready: boolean): { copies: readonly ProjectCopy[]; read: () => void } {
   const [copies, setCopies] = useState<readonly ProjectCopy[]>([]);
   const state = useRef<{ client: RpcLike | null; asked: number; deaf: boolean }>({ client: null, asked: 0, deaf: false });
   const read = useCallback(() => {
@@ -30,13 +33,15 @@ export function useProjectCopies(client: RpcLike | null, projectId: string | nul
       (r) => {
         if (state.current === mine && n === mine.asked) setCopies(r.snapshots ?? []);
       },
-      () => {
-        // A session that keeps no copies is not asked again.
-        mine.deaf = true;
+      (e: unknown) => {
+        // A session that keeps no copies is not asked again. What was read before stays on show.
+        if (e instanceof Error && NO_COPIES.test(e.message)) mine.deaf = true;
       },
     );
   }, [client, projectId]);
-  useEffect(read, [read, head]);
+  useEffect(() => {
+    if (ready) read();
+  }, [read, head, ready]);
   return { copies, read };
 }
 
