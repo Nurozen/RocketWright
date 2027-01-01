@@ -544,9 +544,12 @@ fn look(
         for b in rest.filter(|b| a.near(b, 0.0)) {
             out.meetings.extend(table.meeting(a, b, limits));
         }
-        if let Some(tube) = room::tube_of(model, a.c)
-            && let Some(g) = of(&tube.id)
-        {
+        let tubes = room::tubes_of(model, a.c);
+        let tubes = tubes.into_iter().filter_map(|t| Some((t, of(&t.id)?)));
+        let tubes: Vec<_> = tubes.collect();
+        // Outside all of them it is told against the one that holds the others.
+        let around = tubes.iter().find(|(t, g)| room::in_bore(a, t, g));
+        if let Some((tube, g)) = around.or(tubes.last()).copied() {
             let met = &out.meetings;
             let fit = table.fit(a, (tube, g), &parts, &others, of, met);
             out.fits.extend(fit);

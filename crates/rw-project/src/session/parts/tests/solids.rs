@@ -192,6 +192,68 @@ fn a_part_is_held_to_its_bore_and_to_the_clearance_of_the_project() {
     assert!(got[1].1.starts_with(says), "{got:?}");
 }
 
+/// A part moved on through the wall is no better for it: it is told of as long
+/// as nobody mounted it out there.
+#[test]
+fn a_part_outside_its_tube_does_not_fit_it() {
+    let (_d, _, mut s) = project("so-outside", &[("a", cube("10 mm", ""))]);
+    patch(&mut s, json!([material(), add("one", "a", "60 mm")])).unwrap();
+    let codes = |r: &CheckReport| -> Vec<String> {
+        let all = r.diagnostics.iter().map(|d| d.code.clone());
+        all.filter(|c| ["RW-E159", "RW-W152"].contains(&&**c))
+            .collect()
+    };
+    assert_eq!(codes(&usual(&mut s)), [""; 0]);
+    for (radial, says) in [
+        ("19 mm", &["RW-E159"][..]),
+        ("24 mm", &["RW-E159", "RW-W152"]),
+        ("80 mm", &["RW-E159", "RW-W152"]),
+    ] {
+        let out = json!([{ "op": "add", "path": "/c/one/attach/radial", "value": radial }]);
+        patch(&mut s, out).unwrap();
+        let r = usual(&mut s);
+        let mut got = codes(&r);
+        got.sort();
+        assert_eq!(got, says, "{radial}");
+    }
+    let r = usual(&mut s);
+    let fit = &r.solids.as_ref().unwrap().fits[0];
+    assert!(fit.clearance.unwrap() < -0.06, "{fit:?}");
+
+    // Mounted there it is where it was meant to be, and so is what is on it.
+    let on = |id: &str, on: &str| {
+        json!([
+            { "op": "remove", "path": format!("/c/{id}/attach/radial") },
+            { "op": "add", "path": format!("/c/{id}/mount"), "value": { "on": on } }
+        ])
+    };
+    patch(&mut s, on("one", "body.outer")).unwrap();
+    let mut two = add("two", "a", "60 mm");
+    two["value"]["attach"]["radial"] = json!("0 mm");
+    patch(&mut s, json!([two])).unwrap();
+    patch(&mut s, on("two", "one.fore")).unwrap();
+    let r = usual(&mut s);
+    assert_eq!(codes(&r), ["RW-W152", "RW-W152"]);
+    assert_eq!(r.solids.unwrap().fits, []);
+}
+
+/// What hangs on a motor tube and is beside it is in the tube around both.
+#[test]
+fn a_part_beside_an_inner_tube_is_held_to_the_one_around_it() {
+    let (_d, _, mut s) = project("so-beside", &[("a", cube("10 mm", ""))]);
+    let mut one = add("one", "a", "5 mm");
+    one["value"]["attach"] = json!({ "to": "mount.fore", "at": "fore", "radial": "14 mm" });
+    patch(&mut s, json!([material(), one])).unwrap();
+    let r = usual(&mut s);
+    let fits = &r.solids.as_ref().unwrap().fits;
+    assert_eq!((fits.len(), fits[0].tube.as_str()), (1, "body"));
+    assert!(
+        !r.diagnostics
+            .iter()
+            .any(|d| ["RW-E159", "RW-W152"].contains(&&*d.code))
+    );
+}
+
 /// A coupler in the tube is nearer than the tube, where it is around the part.
 #[test]
 fn the_room_of_a_part_is_told_with_the_wall_it_is_to() {

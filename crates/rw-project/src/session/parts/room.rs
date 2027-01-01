@@ -21,6 +21,9 @@ const SAME_MM: f64 = 1e-6;
 /// A part this little beyond a wall touches it, in mm: the limit of the check.
 const TOUCH_MM: f64 = 1e-3;
 
+/// What a mount calls the outer wall of a component.
+const OUTER: &str = "outer";
+
 type V3 = [f64; 3];
 
 /// A round wall about an axis along the rocket; mm in the rocket's axes.
@@ -47,26 +50,60 @@ enum Told {
     NotChecked(String),
 }
 
-/// The tube whose bore `c` is in: the first one above it that has one.
-pub(super) fn tube_of<'m>(
-    model: &'m EvaluatedModel,
-    c: &EvalComponent,
-) -> Option<&'m EvalComponent> {
-    if c.containment != AnchorKind::Inner {
-        return None;
-    }
-    let mut up = c.parent.as_deref();
-    while let Some(id) = up {
-        let t = model.components.iter().find(|c| c.id == id)?;
+/// The tubes `c` is in, the nearest above it first.
+pub(super) fn tubes_of<'m>(model: &'m EvaluatedModel, c: &EvalComponent) -> Vec<&'m EvalComponent> {
+    let mut out = Vec::new();
+    let mut up = (c.containment == AnchorKind::Inner)
+        .then_some(c.parent.as_deref())
+        .flatten();
+    while let Some(t) = up.and_then(|id| model.components.iter().find(|c| c.id == id)) {
         if matches!(
             t.shape,
             EvalShape::BodyTube { .. } | EvalShape::InnerTube { .. } | EvalShape::Coupler { .. }
         ) {
-            return Some(t);
+            out.push(t);
         }
         up = t.parent.as_deref();
     }
-    None
+    out
+}
+
+/// Whether the middle of `a` is in the bore of `tube`: what hangs on a motor tube
+/// may be beside it, in the tube around both.
+pub(super) fn in_bore(a: &Body<'_>, tube: &EvalComponent, g: &ComponentGeometry) -> bool {
+    axis(a, g).is_some_and(|at| off(a, at) <= inner_radius(&tube.shape) * 1000.0)
+}
+
+/// Whether somebody put `c` on the outside of the rocket: it, or what it is
+/// fixed to, is on the outer side of a component. Any other part that is outside
+/// its tube has got there by mistake.
+fn meant_outside(model: &EvaluatedModel, c: &EvalComponent) -> bool {
+    let mut open = vec![c.id.as_str()];
+    let mut seen: Vec<&str> = Vec::new();
+    while let Some(id) = open.pop() {
+        let Some(c) = model.components.iter().find(|c| c.id == id) else {
+            continue;
+        };
+        if seen.contains(&c.id.as_str()) {
+            continue;
+        }
+        seen.push(&c.id);
+        if c.containment == AnchorKind::Surface {
+            return true;
+        }
+        if let EvalShape::Part(p) = &c.shape {
+            if let Some(m) = &p.mount {
+                let on = model.components.iter().find(|c| c.id == m.on);
+                let is_part = on.is_some_and(|c| matches!(c.shape, EvalShape::Part(_)));
+                if !is_part && (m.face || m.at == OUTER) {
+                    return true;
+                }
+                open.push(&m.on);
+            }
+            open.extend(c.parent.as_deref());
+        }
+    }
+    false
 }
 
 /// Which ends of a tube have nothing after them. A tube in another one has the
@@ -273,8 +310,8 @@ impl Table<'_> {
             to: end(tube.x_aft),
             radius: inner_radius(&tube.shape) * 1000.0,
         };
-        // Mounted on its outside, or beside it.
-        if own.radius <= 0.0 || off(a, at) > own.radius {
+        let outside = !in_bore(a, tube, g);
+        if own.radius <= 0.0 || (outside && meant_outside(self.model, a.c)) {
             return None;
         }
         let mut out = SolidFit {

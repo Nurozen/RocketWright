@@ -258,7 +258,7 @@ A component of `type = "part"` places a document: values for its parameters
 - **Mass** is volume times density, or the stated mass, for one copy, before the
   copies are placed. `override.mass` is that of all copies. The inertia of the
   row is scaled by the mass.
-- **What it is left out of**: aerodynamics (`RW-W152` for one on the outside),
+- **What it is left out of**: aerodynamics (`RW-W152` for one that is outside),
   `cut` (`RW-E057`), overlap and protrusion (it is no ring about the axis; it
   does take its volume out of a recovery bay), and the thin-wall check. It is
   not exported with the rocket's own parts but by its document, and an `.ork`
