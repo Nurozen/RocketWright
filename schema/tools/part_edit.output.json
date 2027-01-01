@@ -560,6 +560,13 @@
           },
           "description": "The arcs that now run counter-clockwise from their `end` to their\n`start`. Exchange the two when the positions are written down."
         },
+        "unseen": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The `projected` entities that cannot be projected, and why, for people.\nThe rest is solved without them and without the constraints and\ndimensions on them, which are not in `rules`. The part does not build\nuntil they are gone or refer to something else."
+        },
         "message": {
           "type": [
             "string",

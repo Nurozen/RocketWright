@@ -6208,6 +6208,15 @@ export interface PartSketchSolved {
    */
   turned?: string[];
   /**
+   * The `projected` entities that cannot be projected, and why, for people.
+   * The rest is solved without them and without the constraints and
+   * dimensions on them, which are not in `rules`. The part does not build
+   * until they are gone or refer to something else.
+   */
+  unseen?: {
+    [k: string]: string | undefined;
+  };
+  /**
    * For people: why it cannot be solved.
    */
   message?: string | null;

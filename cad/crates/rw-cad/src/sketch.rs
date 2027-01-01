@@ -23,7 +23,7 @@ use solidcraft_sketch::{
 };
 
 use crate::drag::{self, Thing};
-use crate::fault::{Code, Fault};
+use crate::fault::{Code, Fault, each};
 use crate::flat::{joined, segment};
 use crate::fonts;
 use crate::place::Frame;
@@ -93,7 +93,9 @@ pub enum Projection {
     Arc(P2, P2, P2),
     /// Centre, one end of the long axis, half the short axis.
     Ellipse(P2, P2, f64),
-    /// Everything around a flat face, loop by loop.
+    /// A spline.
+    Curve(OutlineCurve),
+    /// Everything around a flat face, loop by loop, or an edge in pieces.
     Outline(Vec<OutlineCurve>),
 }
 
@@ -102,10 +104,19 @@ pub enum Projection {
 pub struct Outside {
     /// By the id of the `projected` entity.
     pub projections: BTreeMap<String, Projection>,
+    /// The entities that cannot be projected, and why.
+    pub unseen: BTreeMap<String, Fault>,
     /// Where the curve of a `pierce` passes the plane, by the constraint's id.
     pub pierced: BTreeMap<String, P2>,
     /// The digests of the font files its texts may name ([`crate::fonts`]).
     pub fonts: BTreeMap<String, String>,
+}
+
+impl Outside {
+    /// Why `id`, an entity or a point of one, is not there.
+    fn unseen(&self, id: &str) -> Option<&Fault> {
+        self.unseen.get(id.split('.').next().unwrap_or(id))
+    }
 }
 
 /// A curve of a solved sketch, for features that point at it.
@@ -161,6 +172,8 @@ struct Work {
     traced: BTreeSet<String>,
     /// What keeps a curve where it is, and which one.
     held: Vec<(String, usize)>,
+    /// The constraints and dimensions on something that is not there.
+    waiting: BTreeSet<String>,
 }
 
 /// Solves `from`. The report is there whenever the solver ran, also when the
@@ -210,6 +223,7 @@ impl Work {
             said: BTreeMap::new(),
             traced: BTreeSet::new(),
             held: Vec::new(),
+            waiting: BTreeSet::new(),
         };
         work.lay_out(value)?;
         Ok(work)
@@ -225,18 +239,29 @@ impl Work {
         }
         // So may what is projected, whose ends are points too.
         let projected = |e: &&doc::Entity| matches!(e.geometry, Geometry::Projected { .. });
+        let outside = Rc::clone(&self.outside);
+        let unseen = |id: &String| outside.unseen(id);
         for e in from.entities.iter().filter(projected) {
-            self.curve(e)?;
+            if unseen(&e.id).is_none() {
+                self.curve(e)?;
+            }
         }
         for e in from.entities.iter().filter(|e| !projected(e)) {
             self.curve(e)?;
         }
-        for c in &from.constraints {
+        // Nothing can be held against what is not there.
+        let there = |of: &[String]| !of.iter().any(|id| unseen(id).is_some());
+        let (cs, ds) = (from.constraints.iter(), from.dimensions.iter());
+        let all = (cs.map(|c| (&c.id, &c.of))).chain(ds.map(|d| (&d.id, &d.of)));
+        self.waiting = (all.filter(|(_, of)| !there(of)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for c in from.constraints.iter().filter(|c| there(&c.of)) {
             self.constrain(c)
                 .map_err(|e| at_item(&e, "constraint", &c.id, ""))?;
         }
         for (n, d) in from.dimensions.iter().enumerate() {
-            if d.is_driven() {
+            if d.is_driven() || !there(&d.of) {
                 continue;
             }
             let v = value(&format!("dimensions/{n}/value"))?;
@@ -335,6 +360,38 @@ impl Work {
                 }
                 Item::Several
             }
+            Projection::Curve(ref c) => {
+                let [a, b] = c.ends();
+                let (a, b) = (
+                    self.point(&end("start"), a, true)?,
+                    self.point(&end("end"), b, true)?,
+                );
+                let LinkGeom::Spline {
+                    pts, degree, nurbs, ..
+                } = geometry(c)
+                else {
+                    return Err(Fault::input(format!("`{id}` is no spline")));
+                };
+                let last = pts.len() - 1;
+                let mut at = vec![a];
+                for p in &pts[1..last] {
+                    let p = self.sk.add_point(*p, None).map_err(wrong)?;
+                    self.sk.points[p].fixed = true;
+                    at.push(p);
+                }
+                at.push(b);
+                let kind = CurveKind::Spline {
+                    pts: at,
+                    control: true,
+                    degree,
+                    periodic: false,
+                    nurbs,
+                    handles: Vec::new(),
+                };
+                let k = self.sk.add_curve(kind, Some(id)).map_err(wrong)?;
+                self.sk.curves[k].fixed = true;
+                Item::Other(k)
+            }
             Projection::Point(at) => Item::Point(self.point(id, at, true)?),
             Projection::Line(a, b) => {
                 let a = self.point(&end("start"), a, true)?;
@@ -376,7 +433,11 @@ impl Work {
         let along = match id {
             X_AXIS => [100.0, 0.0],
             Y_AXIS => [0.0, 100.0],
-            _ => return Err(Fault::input(format!("there is no `{id}` in the sketch"))),
+            _ => {
+                let unseen = self.outside.unseen(id).cloned();
+                return Err(unseen
+                    .unwrap_or_else(|| Fault::input(format!("there is no `{id}` in the sketch"))));
+            }
         };
         let far = self.sk.add_point(vec2(along), Some(&format!("{id}.far")));
         let far = far.map_err(wrong)?;
@@ -589,6 +650,7 @@ impl Work {
         let mut rules: BTreeMap<String, RuleState> = (self.from.constraints.iter())
             .map(|c| &c.id)
             .chain((self.from.dimensions.iter()).filter_map(|d| (!d.is_driven()).then_some(&d.id)))
+            .filter(|id| !self.waiting.contains(*id))
             .map(|id| (id.clone(), RuleState::Satisfied))
             .collect();
         let mut failing = clashes(&report.failing);
@@ -670,6 +732,9 @@ impl Work {
             drawn: self.drawn(),
             driven: self.driven(),
             turned: self.turned(),
+            unseen: (self.outside.unseen.iter())
+                .map(|(id, why)| (id.clone(), why.message.clone()))
+                .collect(),
             ..SketchState::default()
         }
     }
@@ -689,6 +754,10 @@ impl Work {
             faults: Vec::new(),
         };
         if let Some(e) = settled.fault {
+            return (Some(said), Err(e));
+        }
+        // What is drawn can be told of; a solid needs all of it.
+        if let Err(e) = each(self.outside.unseen.values(), |e| Err::<(), _>(e.clone())) {
             return (Some(said), Err(e));
         }
         if let Err(e) = self.texts(value) {
@@ -780,6 +849,11 @@ impl Work {
                     Item::Other(c) => smooth(joined(self.pieces(*c))),
                     _ => Vec::new(),
                 }),
+                Geometry::Projected { .. }
+                    if let Some(Projection::Curve(c)) = self.outside.projections.get(&e.id) =>
+                {
+                    Some(vec![c.clone()])
+                }
                 Geometry::Projected { .. } => (self.items.get(&e.id)).map(|i| match i {
                     Item::Line(c) | Item::Round(c) | Item::Other(c) => joined(self.pieces(*c)),
                     Item::Point(_) => Vec::new(),

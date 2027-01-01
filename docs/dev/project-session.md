@@ -304,9 +304,8 @@ that is being made (`making`), so that none is built twice.
 - **`component_outlines`** (`outlines.rs`) says what of such a component a sketch
   can project, as curves in the sketch's axes, for the app's Project tool: an
   agent uses the names it knows. All of the component's edges and flat faces go
-  to the worker in one sketch. A projection it cannot make fails that whole
-  sketch, so what is plainly turned away is left out first, and a question that
-  fails is halved until the one at fault stands alone. The worker is sent the
+  to the worker in one sketch, and `unseen` of its answer has those that cannot
+  be projected. The worker is sent the
   component where it is in the rocket, in the rocket's axes, and takes those for
   the part's ([part-documents.md](part-documents.md)). `rocket` says so, for a
   page that draws the rocket round the part: placing it where a component has

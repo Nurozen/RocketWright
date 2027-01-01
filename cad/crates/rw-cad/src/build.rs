@@ -865,13 +865,14 @@ fn surroundings(
         fonts: (scene.components.map(Components::fonts).cloned()).unwrap_or_default(),
         ..Outside::default()
     };
-    each(&content.entities, |e| {
+    for e in &content.entities {
         if let Geometry::Projected { from } = &e.geometry {
-            let seen = scene.project(from, &frame)?;
-            outside.projections.insert(e.id.clone(), seen);
+            match scene.project(from, &frame) {
+                Ok(seen) => drop(outside.projections.insert(e.id.clone(), seen)),
+                Err(why) => drop(outside.unseen.insert(e.id.clone(), why)),
+            }
         }
-        Ok(())
-    })?;
+    }
     each(&content.constraints, |c| {
         if let Some(curve) = &c.curve {
             let at = scene.pierce(curve, &frame)?;
@@ -887,7 +888,8 @@ impl Built {
     /// `turn` is the number of its field of that name.
     ///
     /// # Errors
-    /// What it names and is not there, or cannot be projected.
+    /// What it is drawn on, or what a constraint names, is not there. An entity
+    /// that cannot be projected is no error: [`Outside::unseen`] has it.
     pub fn around(
         &self,
         f: &Feature,

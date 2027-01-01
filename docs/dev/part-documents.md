@@ -308,6 +308,12 @@ caller has to know beyond the types.
     where turning either way changes nothing. When such a sketch does not solve,
     one of them is turned first (`Sketch::give_way`) and it is solved again, in a
     build too, so a document that was saved that way builds.
+  - `unseen` has the `projected` entities that cannot be projected, each with
+    the reason. The rest is solved without them, and without the constraints and
+    dimensions on them. A build of such a sketch fails.
+  - An edge is projected as what is seen of it: a round one on its side is a
+    line, and one that is neither straight nor round is the kernel's own spline,
+    with a start and an end that constraints can name.
   - It does not say where the sketch lies: `rw_part::plane`, or a build.
   - `regions.closed` are the regions, with the lists of ids a document's
     `profiles` takes, and `regions.faults` the loops that are open, cross

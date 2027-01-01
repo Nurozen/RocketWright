@@ -3,6 +3,7 @@
 
 use std::f64::consts::PI;
 
+use rw_cad::Code;
 use rw_cad::sketch::{Outside, Projection, Sketcher};
 use rw_part::worker::{
     LoopFaultKind, OutlineCurve, RuleState, SketchDrag, SketchSolved, SketchState, SketchStatus,
@@ -865,5 +866,146 @@ fn a_sketch_finds_what_it_takes_on_the_part_before_it() {
         assert_eq!(said.state, s);
         assert_eq!(said.frame.origin[2], 10.0);
         assert_eq!(said.frame.z, [0.0, 0.0, 1.0]);
+    });
+}
+
+/// A sketch `f9` on `on` with these things in it.
+fn drawn_on(on: &str, entities: &str, rules: &str) -> String {
+    format!(
+        "\n[[features]]\nid = \"f9\"\nname = \"Seen\"\nkind = \"sketch\"\non = {on}\nentities = [\n{entities}]\n{rules}\n"
+    )
+}
+
+fn projected(id: &str, from: &str) -> String {
+    format!("{{ id = \"{id}\", type = \"projected\", from = {{ {from} }} }},\n")
+}
+
+/// What cannot be projected is told of by itself: the rest is there, and what is
+/// put on it has to wait.
+#[test]
+fn what_cannot_be_projected_leaves_the_rest_standing() {
+    deep(|| {
+        let b = sound(&with(block(), []));
+        let (across, up) = (
+            edge(&b, "f2:side:l2", "f2:top"),
+            edge(&b, "f2:side:l1", "f2:side:l2"),
+        );
+        let things = [
+            points(&[("p1", [5.0, 5.0])]),
+            projected("j1", &format!("edge = \"{across}\"")),
+            projected("j2", r#"edge = "f2:gone|f2:top""#),
+            projected("j3", r#"face = "f2:side:l1""#),
+            projected("j4", &format!("edge = \"{up}\"")),
+        ];
+        let rules = r#"constraints = [
+  { id = "k1", type = "coincident", of = ["p1", "j2.end"] },
+  { id = "k2", type = "coincident", of = ["p1", "j1"] },
+]"#;
+        let on = r#"{ face = "f2:top" }"#;
+        let d = with(block(), [drawn_on(on, &things.concat(), rules)]);
+        let f = d.features.last().unwrap();
+        let outside = b.around(f, 0.0, &[]).unwrap();
+        let s = open(&d, "f9", &outside).at_rest().state;
+        assert_eq!(s.unseen.keys().collect::<Vec<_>>(), ["j2", "j3"]);
+        assert!(s.unseen["j2"].contains("`f2:gone|f2:top`"), "{s:?}");
+        let side = "the face `f2:side:l1` cannot be projected: ";
+        assert!(s.unseen["j3"].starts_with(side), "{s:?}");
+        assert_eq!(s.status, SketchStatus::Under);
+        assert_eq!(s.rules.keys().collect::<Vec<_>>(), ["k2"]);
+        near(apart(s.points["j1.start"], s.points["j1.end"]), 40.0);
+        // An edge on its end is a point.
+        assert!(s.points.contains_key("j4"));
+        // A build does not go on without them, and has the same to show.
+        let built = make(&d);
+        let e = failure(&built, "f9");
+        assert!(matches!(e.code, Code::ReferenceLost | Code::Unsupported));
+        assert_eq!(built.sketches.last().unwrap().state, s);
+        // A curve that ends on one is nowhere.
+        let hung = things.concat() + &line("l1", "p1", "j2.start");
+        let d = with(block(), [drawn_on(on, &hung, "")]);
+        let e = failure(&make(&d), "f9").message.clone();
+        assert!(e.contains("`f2:gone|f2:top`"), "{e}");
+    });
+}
+
+/// A round edge on its side is a line, and what is neither straight nor round is
+/// a spline.
+#[test]
+fn edges_are_projected_as_what_is_seen_of_them() {
+    deep(|| {
+        let seen = |on: &str, body: Vec<String>, a: &str, b: &str| {
+            let from = edge(&sound(&doc(&body)), a, b);
+            let from = projected("j1", &format!("edge = \"{from}\""));
+            let built = sound(&with(body, [drawn_on(on, &from, "")]));
+            built.sketches.last().unwrap().state.clone()
+        };
+        let ends = |s: &SketchState| [s.points["j1.start"], s.points["j1.end"]];
+        let is_line = |s: &SketchState| matches!(s.drawn["j1"][..], [OutlineCurve::Line { .. }]);
+        let (side, across) = (r#"{ plane = "xz" }"#, r#"{ plane = "yz" }"#);
+
+        // A whole rim: as wide as the rod, at its height.
+        let rod = vec![
+            circles("f1", XY, &[[3.0, 0.0, 10.0]]),
+            extrude("f2", "f1", "new_body", 20.0),
+        ];
+        let s = seen(side, rod, "f2:side:c1", "f2:top");
+        assert!(is_line(&s), "{s:?}");
+        let [a, b] = ends(&s);
+        near(apart(a, b), 20.0);
+        near(a[1].abs(), 20.0);
+        near(a[1], b[1]);
+
+        let solid = |outline: String| {
+            vec![
+                format!(
+                    "\n[[features]]\nid = \"f1\"\nname = \"Base\"\nkind = \"sketch\"\non = {XY}\nentities = [\n{outline}]\n"
+                ),
+                extrude("f2", "f1", "new_body", 5.0),
+            ]
+        };
+        // A quarter of one, seen along X: from 30 to 120 degrees it goes past its
+        // highest place, and from 0 to 90 it ends there.
+        for (from, to, want) in [(30.0_f64, 120.0_f64, [5.0, 10.0]), (0.0, 90.0, [0.0, 10.0])] {
+            let at = |deg: f64| {
+                let (sin, cos) = deg.to_radians().sin_cos();
+                [10.0 * cos, 10.0 * sin]
+            };
+            let slice = points(&[("p1", [0.0, 0.0]), ("p2", at(from)), ("p3", at(to))])
+                + &arc("a1", "p1", "p2", "p3")
+                + &line("l1", "p1", "p2")
+                + &line("l2", "p3", "p1");
+            let s = seen(across, solid(slice), "f2:side:a1", "f2:top");
+            assert!(is_line(&s), "{s:?}");
+            let mut got = ends(&s).map(|p| p[0].abs());
+            got.sort_by(f64::total_cmp);
+            near(got[0], want[0]);
+            near(got[1], want[1]);
+        }
+
+        // A spline in its own plane is itself, and a line on its side.
+        let wave = || {
+            let outline = points(&[
+                ("p1", [0.0, 0.0]),
+                ("p2", [15.0, 6.0]),
+                ("p3", [30.0, 0.0]),
+                ("p4", [30.0, 20.0]),
+                ("p5", [0.0, 20.0]),
+            ]) + r#"{ id = "s1", type = "spline", through = ["p1", "p2", "p3"] },"#
+                + "\n"
+                + &line("l1", "p3", "p4")
+                + &line("l2", "p4", "p5")
+                + &line("l3", "p5", "p1");
+            solid(outline)
+        };
+        let s = seen(XY, wave(), "f2:side:s1", "f2:top");
+        let [OutlineCurve::Spline { .. }] = &s.drawn["j1"][..] else {
+            panic!("{s:?}");
+        };
+        let [a, b] = ends(&s);
+        near(apart(a, b), 30.0);
+        near(a[1].abs() + b[1].abs(), 0.0);
+        let s = seen(side, wave(), "f2:side:s1", "f2:top");
+        assert!(is_line(&s), "{s:?}");
+        near(apart(ends(&s)[0], ends(&s)[1]), 30.0);
     });
 }
