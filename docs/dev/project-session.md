@@ -136,7 +136,13 @@ file is a single rename and does not use any of this. Order:
 - `HistoryStep.parts` says what a step did to each custom part it changed. The
   features come from the documents before and after (`session/parts/step.rs`),
   so an edit by hand and a restore have them as a `part_edit` does; only that
-  adds what the call expected and the new problems. A snapshot taken on opening
+  adds what the call expected and the new problems. A size somebody set
+  (a field or a dimension in the feature's `sizes`, a parameter in `params`) is
+  there with what it was: `from` and `to`, in mm, degrees or as a plain number,
+  each worked out with the rocket of its own side of the step. A size that is
+  written otherwise and comes to the same is left out, and so is one that came
+  out otherwise because a parameter did: only the parameter was set. Steps of
+  older versions have no sizes. A snapshot taken on opening
   has nothing to compare with and says nothing. `history_list` leaves them out,
   for they are long: `history_show` and `rw://project/history` have them.
 - Tests stop a commit at every boundary with `journal::on_point`
@@ -762,7 +768,10 @@ the STEP kernel's statics under the worker thread.
   from nearer by. It is drawn on the app's dark ground (`ScenePaper::Dark`): the
   cut in the grey of the viewport's cut rocket with a light outline, what is
   behind it faint, and what the step made or changed in the accent, lighter. The
-  card shows it on the same ground, `#171c20`, which both files name. It is
+  card shows it on the same ground, `#171c20`, which both files name, with a key
+  to the accent under it, `#4fd8cc`, which both name too. `visual.marked` is
+  false when the picture has nothing in the accent (most of the part is new, or
+  the build did not say what made a face), and then there is no key. It is
   drawn after the commit, outside the session's lock, from the meshes the build
   left; it builds nothing and its failure fails nothing. It costs 70 to 100 ms
   of processor time on the electronics sled (release speed, a loaded M-series

@@ -87,6 +87,23 @@ fn a_problem_that_is_left_is_in_the_step() {
     assert_eq!(changed(&step.parts[0]), [("Up", Kind::Changed)]);
 }
 
+/// A name with a comma in it does not read as two.
+#[test]
+fn an_edit_names_its_features_one_by_one() {
+    let (_d, _, mut s) = project("told-names", &[("a", plain("10 mm"))]);
+    let plane = json!({ "kind": "plane", "base": { "plane": "xz" }, "offset": "5 mm" });
+    let out = done(
+        &mut s,
+        "a",
+        json!([
+            { "op": "add_feature", "name": "Wall tops, inside", "feature": plane },
+            { "op": "add_feature", "name": "Side", "feature": plane }
+        ]),
+    );
+    let said = "Added “Wall tops, inside” and Side.";
+    assert!(out.summary.contains(said), "{}", out.summary);
+}
+
 /// A step no `part_edit` made says what the documents tell.
 #[test]
 fn every_step_that_changes_a_part_says_so() {
@@ -141,6 +158,142 @@ fn every_step_that_changes_a_part_says_so() {
     );
     assert!(out.applied);
     assert_eq!(changed(&last_step(&s).parts[0]), []);
+}
+
+/// The sizes of what the last step did to its one part, as its readers get them:
+/// those of parameters, then those of each feature.
+fn sizes(s: &Session) -> serde_json::Value {
+    let resource = s.read_resource(URI_HISTORY).unwrap();
+    let step = resource["steps"].as_array().unwrap().last().unwrap();
+    let [part] = &step["parts"].as_array().unwrap()[..] else {
+        panic!("{step}")
+    };
+    let of = (part["features"].as_array().unwrap().iter())
+        .map(|f| json!([f["name"], f["sizes"]]))
+        .collect::<Vec<_>>();
+    json!({ "params": part["params"], "features": of })
+}
+
+const DRAWN: &str = r#"[[features]]
+id = "f2"
+name = "Wire hole position"
+kind = "sketch"
+on = { plane = "xy" }
+entities = [
+    { id = "p3", type = "point", at = [15, 0] },
+    { id = "t4", type = "text", at = "p3", text = "A", font = "Liberation Sans", height = "5 mm" },
+]
+dimensions = [
+    { id = "d5", name = "From the end", type = "distance", of = ["origin", "p3"], along = "x", value = "15 mm" },
+    { id = "d6", type = "distance", of = ["origin", "p3"], along = "y", value = "1 mm" },
+]
+"#;
+
+#[test]
+fn a_step_has_the_sizes_it_changed_and_what_they_were() {
+    let text = part("10 mm", "= params.length + 1 mm", DRAWN);
+    let (d, cad, mut s) = project("told-sizes", &[("a", text)]);
+    let before = last(&s);
+    let size = |name: &str, item: Option<&str>, from: serde_json::Value, to: serde_json::Value| {
+        let mut out = json!({ "name": name, "kind": "length", "from": from, "to": to });
+        if let Some(i) = item {
+            out["item"] = json!(i);
+        }
+        out
+    };
+    let mm = |x: f64| json!({ "value": x });
+    let none = serde_json::Value::Null;
+
+    // A dimension by its name, or its id, and nothing of what was only renamed.
+    done(
+        &mut s,
+        "a",
+        json!([
+            { "op": "edit_sketch", "feature": "Wire hole position", "set": {
+                "From the end": "23 mm", "d6": "0.2 cm"
+            }},
+            { "op": "rename_feature", "feature": "Up", "name": "Lid" }
+        ]),
+    );
+    let drawn = [
+        size("From the end", Some("d5"), mm(15.0), mm(23.0)),
+        size("d6", Some("d6"), mm(1.0), mm(2.0)),
+    ];
+    let want = json!({ "params": none, "features": [
+        ["Lid", none], ["Wire hole position", drawn]
+    ]});
+    assert_eq!(sizes(&s), want);
+
+    // A parameter. What is made with it was not set by anybody.
+    done(
+        &mut s,
+        "a",
+        json!([{ "op": "set_param", "name": "length", "value": "12.5 mm" }]),
+    );
+    let want = json!({
+        "params": [size("length", None, mm(10.0), mm(12.5))], "features": []
+    });
+    assert_eq!(sizes(&s), want);
+
+    // A field, from an expression to one that reads the rocket.
+    done(
+        &mut s,
+        "a",
+        json!([{ "op": "change_feature", "feature": "Lid", "set": {
+            "offset": "= rocket.params.span / 2"
+        }}]),
+    );
+    let was = json!({ "value": 13.5, "expression": "= params.length + 1 mm" });
+    let now = json!({ "value": 25.0, "expression": "= rocket.params.span / 2" });
+    let want = json!({ "params": none, "features": [
+        ["Lid", [size("offset", None, was, now.clone())]]
+    ]});
+    assert_eq!(sizes(&s), want);
+
+    // By hand, to something that comes to nothing, and a text made larger. What
+    // is only written otherwise is no other size.
+    let file = d.path().join(file("a"));
+    let text = std::fs::read_to_string(&file).unwrap();
+    let text = text.replace("params.span", "params.gone");
+    let text = text.replace("\"5 mm\"", "\"0.6 cm\"");
+    let text = text.replace("\"23 mm\"", "\"2.3 cm\"");
+    hand_edit(&d, &mut s, "a", &text);
+    let lost = json!({ "expression": "= rocket.params.gone / 2" });
+    let want = json!({ "params": none, "features": [
+        ["Lid", [size("offset", None, now, lost.clone())]],
+        ["Wire hole position", [size("height", Some("t4"), mm(5.0), mm(6.0))]]
+    ]});
+    assert_eq!(sizes(&s), want);
+
+    // And back to where it began.
+    restore(&mut s, &before);
+    let back = json!({ "value": 11.0, "expression": "= params.length + 1 mm" });
+    let drawn = [
+        size("height", Some("t4"), mm(6.0), mm(5.0)),
+        size("From the end", Some("d5"), mm(23.0), mm(15.0)),
+        size("d6", Some("d6"), mm(2.0), mm(1.0)),
+    ];
+    let want = json!({
+        "params": [size("length", None, mm(12.5), mm(10.0))],
+        "features": [
+            ["Up", [size("offset", None, lost, back)]],
+            ["Wire hole position", drawn]
+        ]
+    });
+    assert_eq!(sizes(&s), want);
+    // The project opened again has them.
+    drop(s);
+    assert_eq!(sizes(&open_with(&d, &cad)), want);
+}
+
+/// Steps recorded before a step had its sizes.
+#[test]
+fn a_step_of_before_reads_without_sizes() {
+    let old = json!({ "part": "a", "features": [
+        { "id": "f1", "name": "Up", "change": "changed" }
+    ]});
+    let read: PartStepRecord = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), old);
 }
 
 // ---- while a call runs ---------------------------------------------------------------

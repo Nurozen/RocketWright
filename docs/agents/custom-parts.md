@@ -428,7 +428,8 @@ written, and the reply says what the volume is instead:
   which radius it still builds with. Tell the person when that is not the one they asked for.
 - Never use `allow_errors` to call a part finished.
 - If a part was deleted or changed by mistake, history_list shows the steps and
-  history_restore goes back.
+  history_restore goes back. history_show says which features a step changed,
+  and of each size it set what it was (`from`) and is (`to`).
 
 ## Things that go wrong
 

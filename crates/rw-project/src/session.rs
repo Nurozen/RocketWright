@@ -40,7 +40,7 @@ use rw_model::{EvalOptions, EvaluatedModel, ModelValue, PatchError, PatchOp, Sou
 use serde_json::Value;
 
 use self::edition::Edition;
-use self::parts::{AskedOpenings, comparable};
+use self::parts::{AskedOpenings, End, comparable};
 use self::runs_cmd::check_options;
 use crate::cad::{CadConfig, CadService, CadSupervisor};
 use crate::check::{Checker, StaticChecker, sort_diagnostics};
@@ -1486,7 +1486,18 @@ impl Session {
             title,
             same,
             kind,
-            parts: parts::steps(Some(&self.store), &next, &model, edited),
+            parts: parts::steps(
+                Some(End {
+                    store: &self.store,
+                    model: &self.model,
+                }),
+                End {
+                    store: &next,
+                    model: &model,
+                },
+                &self.library,
+                edited,
+            ),
         };
         let (before, step) = if journal || writes.len() > 1 {
             let (report, step) =
@@ -1776,6 +1787,21 @@ impl Session {
 
     // ---- external edits -----------------------------------------------------------
 
+    /// What was done to the parts since the files were `was`, evaluated as
+    /// `model`.
+    fn steps_since(
+        &self,
+        was: Option<&TomlStore>,
+        model: &EvaluatedModel,
+    ) -> Vec<rw_api::PartStepRecord> {
+        let was = was.map(|store| End { store, model });
+        let now = End {
+            store: &self.store,
+            model: &self.model,
+        };
+        parts::steps(was, now, &self.library, None)
+    }
+
     /// Makes the files just read from disk the project's state, and records it
     /// as `step`. The headers of the part lock follow the documents, here as in
     /// a commit: a part edited by hand is pending at once, in this evaluator
@@ -1793,11 +1819,12 @@ impl Session {
         self.take_limits();
         let lock = self.refreshed(&self.store);
         let Some(lock) = lock else {
-            self.model = self.evaluate(&self.store, &EvalOptions::default());
+            let model = self.evaluate(&self.store, &EvalOptions::default());
+            let old = std::mem::replace(&mut self.model, model);
             self.report = self.check(&self.model, &self.known);
             return match step {
                 Some((ctx, title)) => {
-                    let parts = parts::steps(was, &self.store, &self.model, None);
+                    let parts = self.steps_since(was, &old);
                     self.record_step(ctx, StepWords::by_hand(title, parts))
                 }
                 None => Ok(None),
@@ -1811,12 +1838,13 @@ impl Session {
             Some(t) => known.insert(PART_LOCK.to_owned(), t.clone()),
             None => known.remove(PART_LOCK),
         };
-        self.model = self.evaluate(&self.store, &EvalOptions::default());
+        let model = self.evaluate(&self.store, &EvalOptions::default());
+        let old = std::mem::replace(&mut self.model, model);
         if let (Some((ctx, title)), true) = (step, self.writable) {
             // `held` is asked for the text on disk, so `known` is set after.
             let model = self.model.clone();
             let writes = [(PART_LOCK.to_owned(), text)];
-            let parts = parts::steps(was, &self.store, &model, None);
+            let parts = self.steps_since(was, &old);
             let written = self.write_journaled(&writes, &known, &model, |s, report| {
                 s.step_meta(&model, report, ctx, StepWords::by_hand(title, parts))
             });
