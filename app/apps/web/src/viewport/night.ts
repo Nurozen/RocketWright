@@ -35,7 +35,7 @@ import type { AssemblyModel } from "./scene.ts";
 
 export const NIGHT = {
   /** What is left of the studio's light: enough to read the body and the fins. */
-  environment: 0.16,
+  environment: 0.14,
   glass: 0.03,
   hemisphere: 0.32,
   key: 0.28,
@@ -43,12 +43,12 @@ export const NIGHT = {
   /** Light that falls on what is in front of the emitting faces, over what they give off as drawn. */
   spill: 0.3,
   /** Light the lit parts give what is next to them, over the same. */
-  glow: 330,
+  glow: 740,
   /** How strongly the edges of a clear part with a light in it are lit. */
-  edges: 0.8,
-  bloom: { strength: 5, radius: 0.5, scale: 0.5 },
+  edges: 1.5,
+  bloom: { strength: 5.5, radius: 0.25, scale: 0.5 },
   /** How far the light of a lit face reaches over its own edge (px), and how strong it is there. */
-  chip: 0.8,
+  chip: 1,
   chipLight: 1,
   /** The most a surface is drawn with, in the light the picture is made in: white and a little over. A pixel half on something far brighter would be as white as one all on it, and every edge a stair. */
   brightest: 1.6,
@@ -56,9 +56,9 @@ export const NIGHT = {
     /** What there is to see of it away from the light. */
     color: "#181919",
     /** Light of the pool, over that of the lines it comes from. */
-    pool: 0.022,
+    pool: 0.017,
     /** How much sooner the pool ends than the light on the rocket: a room is dark a step away from a lamp on the floor. */
-    fall: 2,
+    fall: 1.2,
     /** Grain: the share it takes and adds, and how many grains there are in the floor's reach. */
     grain: 0.3,
     grains: 260,
@@ -179,7 +179,7 @@ export function isLit(model: AssemblyModel | null): boolean {
 
 /** Of two pale paints in the dark one is not seen to be the paler; the light on them is. */
 const PALE = 0.3;
-const PALER = 0.1;
+const PALER = 0.03;
 
 /**
  * The paint of everything under `root` at Night, or its own again. A white tube
