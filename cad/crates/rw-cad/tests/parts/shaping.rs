@@ -800,3 +800,112 @@ fn sweeps_and_lofts_repeat_and_mesh() {
         );
     });
 }
+
+/// A flat of the xy plane at `z`.
+fn level(id: &str, z: f64) -> String {
+    let fields = format!("base = {{ plane = \"xy\" }}\noffset = \"{z} mm\"");
+    feature(id, "plane", &fields)
+}
+
+/// A box of its own sketch `s<n>` on the plane `p<n>`: the feature `b<n>`.
+fn brick(n: u32, operation: &str, [lo, hi]: [[f64; 3]; 2]) -> Vec<String> {
+    let (plane, sketch) = (format!("f{n}0"), format!("f{n}1"));
+    let on = format!("{{ plane = \"{plane}\" }}");
+    vec![
+        level(&plane, lo[2]),
+        rect(&sketch, &on, [lo[0], lo[1], hi[0], hi[1]]),
+        extrude(&format!("f{n}2"), &sketch, operation, hi[2] - lo[2]),
+    ]
+}
+
+/// The edges between the top of `f12` and the sides of other features.
+fn foot(kind: &str, size: f64, sides: &[&str], built: &Built) -> String {
+    let all: Vec<_> = (sides.iter())
+        .map(|side| format!("{{ edge = \"{}\" }}", edge(built, "f12:top", side)))
+        .collect();
+    let of = if kind == "fillet" {
+        "radius"
+    } else {
+        "distance"
+    };
+    let fields = format!("edges = [{}]\n{of} = \"{size} mm\"", all.join(", "));
+    feature("f99", kind, &fields)
+}
+
+/// A pocket with upright walls beside a foot, a round or chamfer of the foot that
+/// is wider than the floor in between: it stands on the floor and stays open over
+/// the pocket. SolidCraft v0.78.0 refuses it or, with a hole under the blend, opens
+/// that; `third_party/solidcraft/patches/0004-upright-openings-together.patch`.
+#[test]
+fn a_blend_stays_open_over_a_pocket_beside_it() {
+    deep(|| {
+        // The whole foot of a boss of 20 x 20, 3 mm from a pocket 10 mm wide.
+        let mut boss = brick(1, "new_body", [[-30.0, -30.0, 0.0], [30.0, 30.0, 10.0]]);
+        boss.extend(brick(2, "add", [[-10.0, -10.0, 10.0], [10.0, 10.0, 20.0]]));
+        boss.extend(brick(3, "remove", [[13.0, -5.0, 5.0], [21.0, 5.0, 30.0]]));
+        let sides = ["f22:side:l1", "f22:side:l2", "f22:side:l3", "f22:side:l4"];
+        let before = sound(&doc(&boss));
+        close(volume(&before), 36_000.0 + 4_000.0 - 400.0);
+        for d in [2.0, 4.0, 6.0_f64] {
+            let b = sound(&with(boss.clone(), [foot("chamfer", d, &sides, &before)]));
+            let over = (d - 3.0).max(0.0).powi(2) / 2.0 * 10.0;
+            let around = 40.0 * d * d + 4.0 / 3.0 * d.powi(3);
+            close(volume(&b), 39_600.0 + around - over);
+        }
+
+        // The feet of two walls that meet, 52 and 30 mm long, and a pocket 3 mm
+        // from one of them.
+        let mut walls = brick(1, "new_body", [[0.0, -40.0, 0.0], [60.0, 0.0, 12.0]]);
+        walls.extend(brick(2, "add", [[0.0, -10.0, 12.0], [60.0, 0.0, 26.0]]));
+        walls.extend(brick(3, "add", [[0.0, -40.0, 12.0], [8.0, -10.0, 26.0]]));
+        walls.extend(brick(
+            4,
+            "remove",
+            [[28.0, -18.0, 6.0], [33.0, -13.0, 46.0]],
+        ));
+        let before = sound(&doc(&walls));
+        let of = |kind: &str| {
+            let sides = ["f22:side:l1", "f32:side:l2"];
+            let b = sound(&with(walls.clone(), [foot(kind, 4.0, &sides, &before)]));
+            volume(&b) - volume(&before)
+        };
+        // The section times both lengths, less where the two meet, less the pocket's.
+        close(of("chamfer"), 8.0 * 82.0 - 64.0 / 3.0 - 2.5);
+        let both = 64.0 * (5.0 / 3.0 - PI / 2.0);
+        let over = 4.0 - (15f64.sqrt() + 16.0 * 0.25f64.asin()) / 2.0;
+        close(
+            of("fillet"),
+            16.0 * (1.0 - PI / 4.0) * 82.0 - both - 5.0 * over,
+        );
+    });
+}
+
+/// Where the blend also covers a boss with a hole from below it takes faces away
+/// that it does not touch, and that is refused (`rounds.rs`). Without the patch the
+/// kernel cut the blend so that the hole came out open, and by hand it is
+/// 16,800 - 48 - 10.5 pi / 4 + 1,280 - 6 mm³ with the hole closed.
+#[test]
+fn a_blend_beside_a_pocket_keeps_a_covered_hole_closed() {
+    deep(|| {
+        let mut part = brick(1, "new_body", [[0.0, -30.0, 0.0], [40.0, 0.0, 10.0]]);
+        part.extend(brick(2, "add", [[0.0, -10.0, 10.0], [40.0, 0.0, 22.0]]));
+        part.extend([
+            circles("f31", "{ plane = \"f20\" }", &[[10.0, -13.0, 1.0]]),
+            extrude("f32", "f31", "add", 1.0),
+            circles("f41", XY, &[[10.0, -13.0, 0.5]]),
+            extrude("f42", "f41", "remove", 10.5),
+        ]);
+        part.extend(brick(
+            5,
+            "remove",
+            [[24.0, -20.0, 6.0], [27.0, -16.0, 46.0]],
+        ));
+        let before = sound(&doc(&part));
+        for kind in ["chamfer", "fillet"] {
+            let all = part.clone();
+            let b = make(&with(all, [foot(kind, 8.0, &["f22:side:l1"], &before)]));
+            refused(&b, "f99", Code::NotTrusted, "it would take the face at");
+            close(volume(&b), volume(&before));
+        }
+    });
+}
