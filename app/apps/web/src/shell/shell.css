@@ -1219,6 +1219,15 @@ button:disabled {
   .rw-shell:not([data-page="results"]) {
     --rw-history-h: var(--rw-history-row-h);
   }
+
+  /* So that an exchange in the chat is in sight from its request on (the embed's own part: desktop `paneStyle.ts`). */
+  .rw-agent[data-embedded="true"] :is(.rw-agent__head, .rw-agent-cover__head) {
+    height: 56px;
+  }
+
+  .rw-agent[data-embedded="true"] .rw-agent__provenance {
+    padding-block: 6px 8px;
+  }
 }
 
 /* The static shell's agent pane picture (no server; `chat/placeholder.ts`, D19). */

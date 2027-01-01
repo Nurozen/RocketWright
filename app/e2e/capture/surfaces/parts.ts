@@ -404,6 +404,13 @@ export function readCutRows(): string[] {
   );
 }
 
+/** How far the newest step card's top is past the conversation's own where the thread rests, in pixels; 0 in sight (runs in the pane's guest). */
+export function readCardPast(): number {
+  const card = [...document.querySelectorAll('[data-testid="mcp-app-card"]')].map((c) => c.getBoundingClientRect().top).toSorted((a, b) => a - b).at(-1);
+  const top = document.querySelector(".messages-timeline-scroll")?.getBoundingClientRect().top;
+  return card === undefined || top === undefined ? 0 : Math.max(0, Math.round(top - card));
+}
+
 /** A canned thread's `part_edit` calls: what its cards say of each step. */
 export function cannedSteps(page: "s-parts-studio" | "s-parts-agent"): { part: string; step: number; title: string; volume: number }[] {
   const { threads } = JSON.parse(readFileSync(join(REPO_ROOT, "app/e2e/fixtures/threads", `${page}.json`), "utf8")) as { threads: { messages: { steps?: { tool: string; input: { part: string; label: string }; output: { numbers: { volume_mm3: number } }; card?: { ref: string } }[] }[] }[] };
@@ -440,7 +447,9 @@ export async function openTold(ctx: DriveContext, page: "s-parts-studio" | "s-pa
     if (rows.length > 0) throw new Error(`capture: the conversation cuts its tool rows: ${rows.join("; ")}`);
     const wrong = cards.flatMap((c) => (c.picture === null ? [] : [wrongPicture(c.picture)])).find((w) => w !== null);
     if (wrong !== undefined) throw new Error(`capture: a card shows ${wrong}: are the canned pictures the session's own (fixtures/step-pictures.ts)?`);
-    if (missing.length === 0 && ((cut.length === 0 && drawn) || Date.now() > whole)) return { chat, cards: cards.map(({ title, rows, picture }) => ({ title, rows, picture })), cut, pictures: cards.filter((c) => c.picture !== null).map((c) => c.title), standIn };
+    const past = missing.length === 0 ? ((await ctx.guest?.()?.evaluate(readCardPast, null)) ?? 0) : 0;
+    if (past > 0 && Date.now() > whole) throw new Error(`capture: the thread rests with its newest card ${past} px past the top of the pane`);
+    if (missing.length === 0 && past === 0 && ((cut.length === 0 && drawn) || Date.now() > whole)) return { chat, cards: cards.map(({ title, rows, picture }) => ({ title, rows, picture })), cut, pictures: cards.filter((c) => c.picture !== null).map((c) => c.title), standIn };
     if (Date.now() > deadline) throw new Error(`capture: the conversation has no card with numbers for ${missing.map((m) => m.title).join(", ")}: ${JSON.stringify(cards)}`);
     await settle(ctx.page, 300);
   }
