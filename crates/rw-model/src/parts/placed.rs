@@ -17,13 +17,14 @@ use super::mount::{mount_of, mounted_on};
 use super::{
     LockedPart, Overrides, PartLock, Resolver, USES_COMPONENT, USES_PART, digest, rounded,
 };
+use crate::anchors::extent;
 use crate::attach::Tree;
 use crate::diag::{self, Diagnostic};
 use crate::expr::Val;
 use crate::shape::Fields;
 use crate::types::{
-    Component, ComponentKind, CustomPart, EvalComponent, EvalInstance, EvalParam, EvalShape,
-    ParamValue, PartBox, PartRow, PartStatus, PlacedPart,
+    AnchorKind, Component, ComponentKind, CustomPart, EvalComponent, EvalInstance, EvalParam,
+    EvalShape, ParamValue, PartBox, PartRow, PartStatus, PlacedPart,
 };
 
 /// What a component looks like to a part that is made with it: its shape and
@@ -34,6 +35,9 @@ pub(crate) struct Look<'a> {
     pub radial: f64,
     pub roll: f64,
     pub instances: &'a [EvalInstance],
+    /// What decides how far out it stands, when it does not say so itself
+    /// ([`ground`]).
+    pub ground: Option<Value>,
     /// In order along the axis.
     pub cuts: Vec<&'a str>,
 }
@@ -41,12 +45,56 @@ pub(crate) struct Look<'a> {
 /// Gives the look of a component, `None` when there is none of that id.
 pub(crate) type LookOf<'a> = dyn Fn(&str) -> Option<Look<'a>> + 'a;
 
+/// What the radius is made from at which a component without one stands on its
+/// body: a fin set, and whatever else is on a surface at radius 0. Who makes the
+/// solid finds that radius on the outline of the body (`host_radius` of
+/// `rw-geom`), under the middle of the component. `holders`: the shape and the
+/// station of what it is attached to, and of what holds that, outwards.
+///
+/// `None` for all others, whose keys are as they were before this was in them.
+pub(crate) fn ground<'a>(
+    shape: &EvalShape,
+    x_fore: f64,
+    on_surface: bool,
+    holders: impl Iterator<Item = (&'a EvalShape, f64)>,
+) -> Option<Value> {
+    let fins = matches!(
+        shape,
+        EvalShape::TrapezoidalFinSet { .. }
+            | EvalShape::EllipticalFinSet { .. }
+            | EvalShape::FreeformFinSet { .. }
+    );
+    if !fins && !on_surface {
+        return None;
+    }
+    // To a picometre, as in [`solid_digest`].
+    let holders = holders.map(|(s, x)| (s, ((x - x_fore) * 1e12).round() / 1e12));
+    let holders: Vec<(&EvalShape, f64)> = holders.collect();
+    // The same all along a tube, however long that is. Past its end, and on a
+    // cone, it is a matter of where.
+    if let Some((EvalShape::BodyTube { od, length, .. }, x)) = holders.first()
+        && *x <= 0.0
+        && extent(shape) <= x + length
+    {
+        return serde_json::to_value(od).ok();
+    }
+    serde_json::to_value(holders).ok()
+}
+
 /// The look of a component of an evaluated model.
 pub(super) fn look_in<'a>(components: &'a [EvalComponent], id: &str) -> Option<Look<'a>> {
     let find = |id: &str| components.iter().find(|c| c.id == id);
     let c = find(id)?;
+    let holders = std::iter::successors(Some(c), |c| find(c.parent.as_deref()?));
+    let on_surface = c.containment == AnchorKind::Surface && c.radial <= 0.0;
     Some(Look {
         shape: &c.shape,
+        ground: ground(
+            &c.shape,
+            c.x_fore,
+            on_surface,
+            holders.skip(1).map(|h| (&h.shape, h.x_fore)),
+        ),
         x_fore: c.x_fore,
         radial: c.radial,
         roll: c.roll,
@@ -60,7 +108,7 @@ pub(super) fn look_in<'a>(components: &'a [EvalComponent], id: &str) -> Option<L
 
 /// What a component looks like from outside, for a part that is cut with it
 /// or drawn from it: its shape, the components that cut it, and where they all
-/// sit. Not its mass, its name or its finish.
+/// sit, which for fins is where their body has its surface. Not its mass, its name or its finish.
 pub(crate) fn shape_digest(look: &LookOf<'_>, id: &str) -> Option<String> {
     let mut out = String::new();
     describe(look, id, &mut out)?;
@@ -84,6 +132,9 @@ fn describe(look: &LookOf<'_>, id: &str, out: &mut String) -> Option<()> {
         shape => serde_json::to_value((shape, place.0, place.1, place.2, place.3)),
     };
     canonical(&made.ok()?, out);
+    if let Some(ground) = &c.ground {
+        canonical(ground, out);
+    }
     for cut in c.cuts {
         describe(look, cut, out);
     }
@@ -100,6 +151,9 @@ pub(crate) fn solid_digest(look: &LookOf<'_>, id: &str) -> Option<String> {
         let x = ((c.x_fore - from) * 1e12).round() / 1e12;
         let made = serde_json::to_value((c.shape, x, c.radial, c.roll, c.instances));
         canonical(&made.ok()?, &mut out);
+        if let Some(ground) = &c.ground {
+            canonical(ground, &mut out);
+        }
         Some(())
     };
     add(&c, c.x_fore)?;

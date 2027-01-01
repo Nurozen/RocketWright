@@ -3,6 +3,7 @@
 
 use rw_units::DimKind;
 
+use super::placed::{look_in, shape_digest, solid_digest};
 use super::tests::{ROCKET, key, lock, model, rocket, row, sled};
 use super::*;
 use crate::types::{AnchorKind, EvalComponent, EvalShape, PartStatus, PlacedPart};
@@ -454,4 +455,78 @@ fn a_use_has_a_name_people_can_read() {
         [("= params.half", DimKind::Length)],
     );
     assert_eq!(values, [Ok(0.025)]);
+}
+
+/// Fins have no radius of their own: they stand where the body is, and so do the
+/// solid that cuts a part and the face one is mounted on.
+#[test]
+fn what_stands_on_a_body_looks_different_on_a_thicker_one() {
+    let fins = |kind: &str, on: &str| {
+        let own = match kind {
+            "tube_fin_set" => "length = \"40 mm\"\nod = \"20 mm\"\nid = \"19 mm\"\ncount = 6",
+            _ => {
+                "count = 3\nthickness = \"3 mm\"\nroot_chord = \"40 mm\"\ntip_chord = \"30 mm\"\n\
+                 span = \"30 mm\"\nsweep = \"5 mm\""
+            }
+        };
+        let at = if kind == "tube_fin_set" {
+            "fore"
+        } else {
+            "root_le"
+        };
+        format!(
+            "{ROCKET}\n[c.fins]\ntype = \"{kind}\"\n{own}\n\
+             attach = {{ to = \"{on}.fore\", at = \"{at}\", offset = \"10 mm\" }}\n"
+        )
+    };
+    let keys = |text: &str| {
+        let m = model(text, &PartLock::default());
+        assert_eq!(codes(&m), [], "{text}");
+        assert_eq!(at(&m, "fins").radial, 0.0);
+        let look = |id: &str| look_in(&m.components, id);
+        (
+            shape_digest(&look, "fins").unwrap(),
+            solid_digest(&look, "fins").unwrap(),
+        )
+    };
+    for kind in ["trapezoidal_fin_set", "tube_fin_set"] {
+        let text = fins(kind, "body");
+        let was = keys(&text);
+        let now = keys(&text.replace("od = \"30 mm\"", "od = \"36 mm\""));
+        assert_ne!(was.0, now.0, "{kind}");
+        assert_ne!(was.1, now.1, "{kind}");
+        // A longer tube is the same one where they are.
+        let now = keys(&text.replace("300 mm", "310 mm"));
+        assert_eq!(was, now, "{kind}");
+    }
+}
+
+/// On a cone it is a matter of where they are and how the cone goes, and a part
+/// that is placed finds the same key for it as its document does.
+#[test]
+fn a_part_cut_with_fins_waits_when_their_body_changes() {
+    let text = format!(
+        "{ROCKET}\n[c.tail]\ntype = \"transition\"\nattach = {{ to = \"body.aft\" }}\nshape = \"ogive\"\n\
+         length = \"60 mm\"\nfore_od = \"30 mm\"\naft_od = \"20 mm\"\nthickness = \"1 mm\"\n\
+         [c.fins]\ntype = \"trapezoidal_fin_set\"\ncount = 3\nthickness = \"3 mm\"\n\
+         root_chord = \"40 mm\"\ntip_chord = \"30 mm\"\nspan = \"30 mm\"\nsweep = \"5 mm\"\n\
+         attach = {{ to = \"tail.fore\", at = \"root_le\", offset = \"10 mm\" }}\n\
+         [c.a_clamp]\ntype = \"part\"\ndocument = \"clamp\"\nmass = \"5 g\"\n\
+         attach = {{ to = \"nose.base\", at = \"fore\" }}\n"
+    );
+    let l = filled(&text, lock([("clamp", made_with("component:fins"))]), 0.03);
+    let now = model(&text, &l);
+    assert_eq!(codes(&now), []);
+    assert_eq!(placed(&now, "a_clamp").status, PartStatus::Current);
+    for (from, to) in [
+        ("shape = \"ogive\"\nlength", "shape = \"conical\"\nlength"),
+        ("aft_od = \"20 mm\"", "aft_od = \"24 mm\""),
+    ] {
+        let other = text.replace(from, to);
+        assert_ne!(other, text);
+        let m = model(&other, &l);
+        let p = placed(&m, "a_clamp");
+        assert_eq!(p.status, PartStatus::Pending, "{to}");
+        assert_eq!(p.key, m.parts["clamp"].key);
+    }
 }

@@ -131,7 +131,10 @@ value, every expression in `uses`, the shape and place of every component
 changes, the key is another one, there is no row, and the part is `pending`. An
 older row is never shown in its place. Whatever is added to a document that the
 shape depends on has to reach the key: a new kind of reference to something
-outside the document goes into `lock_header` and `Resolver::inputs`.
+outside the document goes into `lock_header` and `Resolver::inputs`. The same
+goes for a component: fins say no radius, the producer finds it on their body, so
+what it finds it from is in `shape_digest` and in the key of a face
+(`solid_digest`) too (`ground`).
 
 Three identities, one job each:
 

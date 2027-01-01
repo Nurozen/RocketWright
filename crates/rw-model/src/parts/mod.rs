@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 
 pub use lock::{HEADER, LOCK_FORMAT, LockedFace, LockedParam, LockedPart, PartLock};
 pub(crate) use mount::{Attached, mount};
-pub(crate) use placed::{Known, Look, place, place_order};
+pub(crate) use placed::{Known, Look, ground, place, place_order};
 pub use resolve::{
     FaceUse, Order, Overrides, PartUse, PartValues, Resolver, Rocket, evaluate, order, used_by,
 };

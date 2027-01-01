@@ -287,8 +287,17 @@ fn look<'a>(
         .filter_map(|k| Some((k, placed.get(k)?)))
         .collect();
     cuts.sort_by(|a, b| a.1.x_fore.total_cmp(&b.1.x_fore).then_with(|| a.0.cmp(b.0)));
+    let up = |id: &str| tree.nodes.get(id)?.parent.as_deref();
+    let holders = std::iter::successors(up(id), |id| up(id));
+    let on_surface = tree.nodes[id].containment == AnchorKind::Surface && p.radial <= 0.0;
     Some(parts::Look {
         shape: &p.shape,
+        ground: parts::ground(
+            &p.shape,
+            p.x_fore,
+            on_surface,
+            holders.filter_map(|h| placed.get(h).map(|h| (&h.shape, h.x_fore))),
+        ),
         x_fore: p.x_fore,
         radial: p.radial,
         roll: p.roll,
