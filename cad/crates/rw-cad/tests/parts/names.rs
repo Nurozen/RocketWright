@@ -683,3 +683,44 @@ fn a_turn_starts_at_its_sketch_whichever_way_it_goes() {
         }
     });
 }
+
+#[test]
+fn a_direction_from_an_edge_does_not_turn_round() {
+    deep(|| {
+        let of = |top: f64, record: Option<&serde_json::Map<String, serde_json::Value>>| {
+            let plate = format!(
+                "\n[[features]]\nid = \"f1\"\nname = \"Plate\"\nkind = \"sketch\"\non = {XY}\nentities = [\n  {{ id = \"p1\", type = \"point\", at = [0, 0] }},\n  {{ id = \"p2\", type = \"point\", at = [40, 0] }},\n  {{ id = \"p3\", type = \"point\", at = [{top:?}, 40] }},\n  {{ id = \"p4\", type = \"point\", at = [0, 40] }},\n  {{ id = \"l1\", type = \"line\", start = \"p1\", end = \"p2\" }},\n  {{ id = \"l2\", type = \"line\", start = \"p2\", end = \"p3\" }},\n  {{ id = \"l3\", type = \"line\", start = \"p3\", end = \"p4\" }},\n  {{ id = \"l4\", type = \"line\", start = \"p4\", end = \"p1\" }},\n]\n"
+            );
+            let mut d = doc(&[
+                plate,
+                extrude("f2", "f1", "new_body", 5.0),
+                circles("f3", XY, &[[20.0, 20.0, 2.0]]),
+                feature(
+                    "f4",
+                    "extrude",
+                    "profiles = { sketch = \"f3\", pick = \"material\" }\noperation = \"remove\"\nextent = \"through_all\"",
+                ),
+                feature(
+                    "f5",
+                    "linear_pattern",
+                    "features = [{ feature = \"f4\" }]\ndirection = { edge = \"f2:side:l2|f2:top\" }\ncount = 2\nspacing = \"10 mm\"",
+                ),
+            ]);
+            d.feature_mut("f5").unwrap().record = record.cloned();
+            sound(&d)
+        };
+        let first = of(41.0, None);
+        let copy = "f4:side:c1@f5(1)";
+        assert!(middle_of(&first, copy)[1] > 29.0);
+        let second = of(39.0, Some(&first.records["f5"]));
+        assert!(middle_of(&second, copy)[1] > 29.0, "{:?}", second.records);
+        // It follows the edge on, and nothing else is written down.
+        let third = of(20.0, Some(&second.records["f5"]));
+        assert!(middle_of(&third, copy)[1] > 28.0);
+        assert_eq!(second.records.len(), 1);
+        assert_eq!(
+            of(39.0, Some(&second.records["f5"])).records,
+            second.records
+        );
+    });
+}

@@ -1,6 +1,7 @@
 //! What a reference stands for in space: a plane, a line, a position, a
 //! frame, or something seen in a sketch's plane.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rw_model::PartFrame;
@@ -11,6 +12,7 @@ use solidcraft_kernel::{self as kernel, EdgeCurveKind, FaceSurface};
 
 use crate::fault::Fault;
 use crate::names::{Index, Spot};
+use crate::record::Ways;
 use crate::sketch::{Curve, Drawing, P2};
 use crate::typed::Components;
 use crate::vector::{
@@ -62,6 +64,15 @@ impl Made {
     }
 }
 
+/// The directions a feature takes from things that have none of their own.
+#[derive(Debug, Default)]
+pub struct Directions {
+    /// As they were when the part was last built.
+    pub known: Ways,
+    /// Those it takes now.
+    pub used: RefCell<Ways>,
+}
+
 /// The model as it is when a feature looks at it.
 pub struct Scene<'a> {
     pub state: &'a ModelState,
@@ -69,6 +80,8 @@ pub struct Scene<'a> {
     pub made: &'a Made,
     /// The components of the rocket the part was sent with.
     pub components: Option<&'a Components<'a>>,
+    /// Of the feature that looks. `None` for somebody who only looks.
+    pub directions: Option<&'a Directions>,
 }
 
 impl Frame {
@@ -170,7 +183,9 @@ fn built_in_plane(name: &str) -> Option<Frame> {
 }
 
 /// One way for a line that has none of its own: its first part that is not
-/// nothing is positive, so the same edge always gives the same direction.
+/// nothing is positive, whichever way the kernel runs along it. That is only good
+/// for a start, because a line near to an axis plane turns round when it tilts
+/// through it: see [`Scene::axis`].
 fn one_way(d: V3) -> V3 {
     let first = d.into_iter().find(|c| c.abs() > SAME_DIRECTION);
     if first.is_some_and(|c| c < 0.0) {
@@ -270,8 +285,27 @@ impl<'a> Scene<'a> {
         found.ok_or_else(|| missing(r))
     }
 
-    /// A line with a direction.
+    /// A line with a direction. That of an edge or a round face stays the one a
+    /// feature took first, as near as the line still is to it.
     pub fn axis(&self, r: &Reference) -> Result<Line, Fault> {
+        let mut line = self.line(r)?;
+        let own = match r.kind {
+            RefKind::Edge => false,
+            RefKind::Face => self.flat(self.face(r)?).is_some(),
+            _ => true,
+        };
+        if let (false, Some(all)) = (own, self.directions) {
+            let before = all.known.get(&r.name);
+            if before.is_some_and(|d| dot(*d, line.along) < -SAME_DIRECTION) {
+                line.along = neg(line.along);
+            }
+            (all.used.borrow_mut()).insert(r.name.clone(), line.along);
+        }
+        Ok(line)
+    }
+
+    /// A line whose direction means nothing where it has none of its own.
+    fn line(&self, r: &Reference) -> Result<Line, Fault> {
         match r.kind {
             RefKind::Axis => {
                 let built_in = built_in_axis(&r.name).map(|along| Line {
@@ -379,7 +413,7 @@ impl<'a> Scene<'a> {
             }
             // The point of the line nearest the part's origin.
             RefKind::Axis => {
-                let l = self.axis(r)?;
+                let l = self.line(r)?;
                 Ok(foot(ORIGIN, l.point, l.along))
             }
             _ => Err(wrong_kind(r, "a position")),
@@ -411,7 +445,7 @@ impl<'a> Scene<'a> {
 
     /// Where the straight curve `r` passes through `on`.
     pub fn pierce(&self, r: &Reference, on: &Frame) -> Result<P2, Fault> {
-        let l = self.axis(r)?;
+        let l = self.line(r)?;
         let round = matches!(r.kind, RefKind::Edge)
             && !matches!(self.edge(r), Ok((b, e))
                 if self.at(b).body.edge_curve_kind(e) == EdgeCurveKind::Line);

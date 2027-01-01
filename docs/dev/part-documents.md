@@ -30,7 +30,9 @@ time, so a file outlives any one kernel.
   namespace per sketch.
 - **Two hashes.** `content_hash` covers everything but records and comments;
   `record_hash` covers the records. A record is what the adapter noted about a
-  feature when it built it; writing one must never make the part look edited.
+  feature when it built it: which of several bodies has which name, and which
+  way an edge or a round face points that gives the feature a direction.
+  Writing one must never make the part look edited.
 - **Persistent names are opaque.** `{ face = "...", label = "..." }`: the
   adapter makes the name and finds the thing by it. The label is for people, as
   things were when it was picked. A name says which body a face is on

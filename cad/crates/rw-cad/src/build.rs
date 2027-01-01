@@ -29,8 +29,8 @@ use crate::finishing;
 use crate::label::{self, Says};
 use crate::names::{History, Index};
 use crate::outside::Given;
-use crate::place::{Frame, Line, Made, Scene, through};
-use crate::record::{self, Bodies};
+use crate::place::{Directions, Frame, Line, Made, Scene, through};
+use crate::record::{self, Bodies, Ways};
 use crate::sketch::{self, Freedom, Outside, SketchReport};
 use crate::solids::{self, Fields, Plan, Spread, Through};
 use crate::trust::{self, Asked, Measured};
@@ -99,6 +99,8 @@ struct Builder<'a> {
     sketches: Vec<SketchReport>,
     threads: BTreeMap<String, ThreadReport>,
     records: BTreeMap<String, Map<String, Value>>,
+    /// Of the feature being built.
+    directions: Directions,
     warnings: Vec<Warning>,
     /// The cuts through everything, by the kernel's number.
     through: BTreeMap<u64, Through>,
@@ -191,6 +193,7 @@ pub fn build_with(
         threads: BTreeMap::new(),
         records: BTreeMap::new(),
         warnings: Vec::new(),
+        directions: Directions::default(),
         through: BTreeMap::new(),
         starts: BTreeMap::new(),
         clock,
@@ -202,8 +205,15 @@ pub fn build_with(
         let status = if f.suppressed {
             Status::Suppressed
         } else {
+            b.directions = Directions {
+                known: record::read(f.record.as_ref()).1,
+                ..Directions::default()
+            };
             match b.feature(i, f) {
-                Ok(()) => Status::Ok,
+                Ok(()) => {
+                    b.keep_directions(f);
+                    Status::Ok
+                }
                 Err(fault) => Status::Failed(b.with_candidates(fault)),
             }
         };
@@ -245,6 +255,7 @@ pub fn operands(
         index: &built.index,
         made: &built.made,
         components: None,
+        directions: None,
     };
     each(given, |r| {
         let b = scene.body(r)?;
@@ -282,6 +293,7 @@ impl Builder<'_> {
             index: &self.index,
             made: &self.made,
             components: Some(&self.components),
+            directions: Some(&self.directions),
         }
     }
 
@@ -385,6 +397,20 @@ impl Builder<'_> {
                 .collect();
         }
         fault
+    }
+
+    /// Writes the directions `f` took from edges and round faces into its record,
+    /// beside the bodies it has there.
+    fn keep_directions(&mut self, f: &Feature) {
+        let ways = self.directions.used.take();
+        if ways.is_empty() {
+            return;
+        }
+        let noted = self.records.get(&f.id).or(f.record.as_ref());
+        let (bodies, _) = record::read(noted);
+        if let Some(r) = record::write(&bodies, &ways) {
+            self.records.insert(f.id.clone(), r);
+        }
     }
 
     /// Refuses a feature that uses one that is not there.
@@ -901,7 +927,7 @@ impl Builder<'_> {
         let kept = if settled {
             Bodies::new()
         } else {
-            record::read(f.feature.record.as_ref())
+            record::read(f.feature.record.as_ref()).0
         };
         if !new.is_empty() {
             for (name, face) in &kept {
@@ -944,7 +970,7 @@ impl Builder<'_> {
             let bodies: Bodies = touched
                 .filter_map(|b| Some((names[b].clone()?, marks[b].clone()?)))
                 .collect();
-            if let Some(r) = record::write(&bodies) {
+            if let Some(r) = record::write(&bodies, &Ways::new()) {
                 self.records.insert(id.clone(), r);
             }
         }
@@ -1033,6 +1059,7 @@ impl Built {
             index: &self.index,
             made: &self.made,
             components: Some(&components),
+            directions: None,
         };
         let fields = Fields {
             feature: f,
@@ -1069,6 +1096,7 @@ pub(crate) fn imported(id: &str, first: u64, all: Vec<Linked>) -> Result<Built, 
         threads: BTreeMap::new(),
         records: BTreeMap::new(),
         warnings: Vec::new(),
+        directions: Directions::default(),
         through: BTreeMap::new(),
         starts: BTreeMap::new(),
         clock: &|| 0.0,
@@ -1202,8 +1230,10 @@ fn axis(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Line, Fault> {
     let l = match f.choice("by") {
         "round_face" => {
             let r = f.reference("face")?;
-            let line = scene.round_axis(scene.face(r)?);
-            line.ok_or_else(|| Fault::lost(r, "it has no middle line"))?
+            if scene.flat(scene.face(r)?).is_some() {
+                return Err(Fault::lost(r, "it has no middle line"));
+            }
+            scene.axis(r)?
         }
         "two_points" => {
             let at = each(f.feature.references("points"), |r| scene.point(r))?;

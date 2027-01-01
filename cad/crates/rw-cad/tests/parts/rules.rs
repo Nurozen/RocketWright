@@ -2,7 +2,7 @@
 
 use rw_cad::kernel_versions;
 use rw_cad::names::{Copies, History, add_neighbour, faces_in, likeness};
-use rw_cad::record::{Bodies, read, write};
+use rw_cad::record::{Bodies, Ways, read, write};
 use serde_json::json;
 use solidcraft_doc::persistent_name::FaceName;
 
@@ -61,9 +61,16 @@ fn a_neighbour_goes_in_its_place() {
 #[test]
 fn a_record_reads_back() {
     let b = Bodies::from([("f6".to_owned(), "f1:side:l2".to_owned())]);
-    assert_eq!(read(write(&b).as_ref()), b);
-    assert_eq!(write(&Bodies::new()), None);
-    let mut other = write(&b).unwrap();
+    let w = Ways::from([("f2:side:l2|f2:top".to_owned(), [-0.02, 0.999_96, 0.0])]);
+    let short = Ways::from([("f2:side:l2|f2:top".to_owned(), [-0.02, 1.0, 0.0])]);
+    assert_eq!(read(write(&b, &w).as_ref()), (b.clone(), short.clone()));
+    // Each says nothing of the other where that has nothing to keep.
+    let only =
+        |r: serde_json::Map<String, serde_json::Value>| r.keys().cloned().collect::<Vec<_>>();
+    assert_eq!(only(write(&b, &Ways::new()).unwrap()), ["v", "bodies"]);
+    assert_eq!(only(write(&Bodies::new(), &w).unwrap()), ["v", "ways"]);
+    assert_eq!(write(&Bodies::new(), &Ways::new()), None);
+    let mut other = write(&b, &w).unwrap();
     other.insert("v".to_owned(), json!(2));
-    assert!(read(Some(&other)).is_empty());
+    assert_eq!(read(Some(&other)), (Bodies::new(), Ways::new()));
 }

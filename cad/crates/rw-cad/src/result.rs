@@ -62,6 +62,7 @@ impl Built {
             index,
             made: &self.made,
             components: None,
+            directions: None,
         }
     }
 
