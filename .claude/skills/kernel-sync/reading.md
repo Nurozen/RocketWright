@@ -17,7 +17,9 @@ upstream's name of each, such as `Combine` for our `boolean` and `Coil` for `hel
 | `rust-toolchain.toml` | the compiler upstream builds NEW with |
 
 `upstream/git` holds the commits **between the two tags and no others**. Ask it only
-about `$OLD..$NEW`; a search that leaves them ends in an error [v0.79.0].
+about `$OLD..$NEW`; a search that leaves them ends in an error [v0.79.0]. It has the files'
+contents only as they are asked for, so `up grep` fetches them one by one and does not
+end. Search `$R/diff.patch`, or `src/` once it is at NEW [v0.79.0].
 
 ## In this order
 
@@ -28,11 +30,17 @@ gh release view $NEW --repo tangency-labs/solidcraft --json body -q .body >"$W/n
 grep -niE 'wrong part|known problems|format' "$W/notes.md"
 ```
 
-Read them for two things that no `pending/` file has to say:
+Read them for three things that no `pending/` file has to say:
 
 - **Refusals that were lifted.** They stand under new features. Where a font has no bold
   the kernel began to fatten the letters; our test that it is an error failed, and
   nobody had expected it [v0.78.0].
+- **What got worse.** Search for OLD's own number (`grep -nF "${OLD#v}" "$W/notes.md"`):
+  "refused in some cases, where OLD worked", "refused again", and among the known problems
+  "OLD kept it". Each of these that fits our kinds goes on the list and is made in step 7
+  with both pairs. Then read its issue: others may have found more parts with the same
+  cause, and where it is. No line of the gate saw that v0.78.0 refused the foot of a boss
+  beside a pocket, which v0.77.0 built right [v0.78.0].
 - **"Could give a wrong part"**, both the fixed ones and the known problems. Hold
   **every** entry against our kinds and give each that fits a line on the list. A
   chamfer that came out far too deep was in the notes, was left off the list, and is the

@@ -21,6 +21,9 @@ For anything else find which side is off, and stop with that:
   neither.
 - `agreement` fails: this build of OLD does not repeat its own evidence.
 - `workspace` fails: run the one test alone. A test that fails twice has failed.
+  `ERR_PNPM_BAD_PM_VERSION` is this machine: `pnpm --dir app --version`, asked at the
+  root, must be the `packageManager` of `app/package.json`. Put a `pnpm` that runs
+  `corepack pnpm@<that version>` first in your `PATH`, and repeat `ONLY=workspace`.
 
 ## By line
 
@@ -55,8 +58,9 @@ Then one of three:
 
 - **`rw-cad` calls it wrongly.** Fix it there, back to step 4. Say why in the commit.
 - **Upstream has a fault.** A small patch in `third_party/solidcraft/patches/` with its
-  reason on top, a test, and a draft issue in `docs/dev/cad-upstream-gaps.md`. If it is
-  not small, or you are not sure: stop.
+  reason on top, a test, and a draft issue in `docs/dev/cad-upstream-gaps.md`. To take
+  one condition back counts as small when random parts show that nothing is lost against
+  OLD [v0.78.0]. If it is not small, or you are not sure: stop.
 - **Upstream meant it.** Stop, also when the new number is better.
 
 ## The stop report

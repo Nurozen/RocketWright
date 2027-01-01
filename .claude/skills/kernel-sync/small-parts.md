@@ -4,7 +4,8 @@ The fixtures are five parts. For each thing the notes call wrong before, of a ki
 have, make the smallest part that shows it. Take the size from the notes, and work out
 by hand what the volume should be. Vary the number that matters (2, 3, 4, 5 mm): on the
 last move a chamfer was right at some sizes, still wrong at one and refused at the next
-[v0.79.0].
+[v0.79.0]. Upstream's own issue often says how it means the size: a chamfer past a short
+round was off by 0.03 % from our number, and right by theirs [v0.79.0].
 
 ```sh
 mkdir "$W/p" && cd "$W/p"
@@ -36,6 +37,30 @@ cd "$REPO"
 - A case the old kernel refused has no saved part. Send the same ops with each of the
   two programs, each to a project of its own.
 - `part names plate` of both shows whether names moved.
+- An edge or face without a name of its own cannot be picked: two edges between the same
+  two faces, say. Draw the part so that it has one.
+- `a part was built and its result was not kept` is ours, not the kernel's. Send the
+  features one call at a time.
+- A refusal can be our own (`cad/crates/rw-cad/src/blend.rs`, `trust.rs`), with either
+  kernel. It hides what the kernel makes, so look at the words.
+
+## Parts at random
+
+A few parts show what you thought of. For each kind that the notes or the diff touch,
+make some hundred at random with both pairs, each in a project of its own, five at a
+time: 460 blends took 6 minutes. Two things make them worth it:
+
+- **Vary what is beside the feature**, not only its size: a blend with a pocket, a hole, a
+  slot or another wall near its foot, one or two of them, upright and leaning.
+- **Let the order of the features give the right volume.** The blend before the pocket is
+  the same solid as the blend after it, and the easier one to build. Right is within 0.001
+  mm³ and a ten-millionth of it.
+
+Count right, refused and wrong for both pairs, and list each part that OLD built right and
+NEW does not. One such part is a stop or a patch; 156 of 460 were one condition in one
+function [v0.78.0]. After a patch the same parts must give the same numbers as OLD.
+
+## What to make of it
 
 Then, for each part:
 

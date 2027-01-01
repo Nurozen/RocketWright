@@ -20,6 +20,12 @@ Put `tag`, `commit` and `tree` into `third_party/solidcraft/PIN`, all three, the
   Only the lines moved: remake it as README.md says. Its purpose cannot be kept: stop.
   Patches that keep upstream's name and mark out of what we ship are never dropped.
 
+A patch added, changed or taken out is part of the name a built part is kept under
+(`cad/identity.rs`), so CLI and worker must both be built again and every saved part is
+compared once. The gate compares the fixtures' locks and the evidence by the kernel's
+source alone, so they stay as they are. Change the patch file's text, its reason included,
+before the build and not after: one changed word compiles the crate anew, 20 minutes.
+
 `src/` is replaced at each fetch. Never edit it.
 
 ## The compiler
@@ -87,11 +93,15 @@ find $S -name package-inputs.txt -exec grep -hv '^#' {} + | sort -u | while read
 
 Each new field of something `rw-cad` writes out ([reading.md](reading.md), 4) gets the
 value that means **"as before"**: `None`, `false`, an empty list, whatever makes NEW
-behave as OLD did. So names and saved numbers do not depend on the release. A new
-behaviour worth having is a change of its own, later. Look at the field's own comment,
+behave as OLD did. It is not always the empty one: upstream sets some fields in designs
+saved before, and `true` is then "as before". If you take the other value, show with
+parts made both ways that nothing we read differs, and say so at the field, as for
+`guessed_side_names` [v0.78.0]. So names and saved numbers do not depend on the release. A
+new behaviour worth having is a change of its own, later. Look at the field's own comment,
 its format note and what upstream gives a design from before. With all of them set the
 first build, half an hour, compiled at once on both moves [v0.78.0], [v0.79.0]; each one
-missed costs a try.
+missed costs a try. To see that the code is formatted name our crates, `cargo fmt -p rw-cad
+-p rw-cad-worker --check` in `cad/`: `--all` goes into the kernel's manifests and fails.
 
 The same holds for a **lifted refusal**: where we refused and the kernel now answers,
 keep refusing in `rw-cad` and let the test ask for that too. Whether users should get it

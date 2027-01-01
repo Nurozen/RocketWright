@@ -31,11 +31,12 @@ the source is pinned and patched, and
 the gate means. A checkout at an older pin has an older text of that page. Where it and
 this skill differ, follow the skill.
 
-Lessons marked [v0.78.0] and [v0.79.0] come from the two moves made by hand, written up
-in `docs/dev/cad-kernel-bump-v0.78.0.md` and `docs/dev/cad-kernel-bump-v0.79.0.md`. Each
-lesson is told here in full, so go on without those files where the checkout is too old
-to have them. If a write-up of the very release you move to exists on another branch, do
-not open it: a report copied from it proves nothing.
+Lessons marked [v0.78.0] and [v0.79.0] come from those two moves, each made twice, by hand
+and with this skill, and written up in `docs/dev/cad-kernel-bump-v0.78.0.md` and
+`docs/dev/cad-kernel-bump-v0.79.0.md`. Each lesson is told here in full, so go on without
+those files where the checkout is too old to have them. If a write-up of the very release
+you move to exists on another branch, do not open it: a report copied from it proves
+nothing.
 
 ## Rules that do not bend
 
@@ -141,6 +142,8 @@ make cad-pin-evidence CHECK=1
 make cad-sync-gate AGAINST=$OLD
 ```
 
+- If `third_party/solidcraft/src/` was at another pin, `make cad-worker` compiles the
+  whole kernel first, 20 minutes or more.
 - **Keep the old pair.** Run beside the new one it tells in a minute whether a
   difference is the kernel's [v0.78.0].
 - **The evidence of OLD**, `tests/bar/cad/pins/$OLD.json`, must exist and the check must
@@ -181,7 +184,9 @@ first line must say that this is OLD.
 
 ### 5. The tests of our adapter
 
-`make cad-test`. The quick lines do not run these tests: on the first move all of them
+`make cad-test`. For one test, build as `scripts/cad/test.sh` does and give the program
+its name; a plain `cargo test` compiles the kernel anew, without optimisation, into
+`cad/target/debug`. The quick lines do not run these tests: on the first move all of them
 passed and a test here failed [v0.78.0]. A failure here means another worker, so it
 comes before any evidence.
 
@@ -209,6 +214,13 @@ that may change a part, make a small one with the old pair and open it with the 
 was asked for**, not only against the old number. This took ten minutes and found what
 the notes said and nobody had put on the list.
 
+**Then parts at random**, as [small-parts.md](small-parts.md#parts-at-random) says, some
+hundred of each kind of blend, offset or cut that the notes or the diff touch, with both
+pairs. No line of the gate does this, and it is what finds a loss. The move to v0.78.0 made
+by hand passed the gate whole, twice, and had lost 156 of the 397 random blends beside a
+pocket that the old kernel built right; the same move with these parts found it in an
+hour [v0.78.0].
+
 A part that changed for the better is no stop: it goes into the upgrade report. A part
 that was right and is now wrong, or cannot be built, is one.
 
@@ -235,6 +247,11 @@ commit of its own.
 ```sh
 make cad-bench ONLY=size,memory,bytes
 ```
+
+It builds the CLI with OpenCascade and so needs `make occt`. Without that, run the same
+with the plain pair, and with the old one in the same hour:
+`RW_BIN=<full path>/rocketwright RW_CAD_WORKER=<full path>/rw-cad-worker
+scripts/cad/bench.py --only size,memory,bytes`.
 
 Then, as [report.md](report.md) says: the report `docs/dev/cad-kernel-bump-$NEW.md`; the
 numbers in `docs/dev/cad-foundation.md`; every entry of `docs/dev/cad-upstream-gaps.md`
