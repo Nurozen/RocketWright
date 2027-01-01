@@ -14,7 +14,7 @@ import { overlayOpen } from "../assembly/partOps.ts";
 import { formProblems, isRequired, refKey, refsOf, refTarget, shownFields, shownNumber, type Choice, type FormField, type Ref } from "./featureForm.ts";
 import { beyondReach } from "../../state/slices/partFeatures.ts";
 import { byAgent, stepsOn } from "./coedit.ts";
-import { explain, fixed, fixText, ROLL_PAST, tightText, type Fix } from "./featureText.ts";
+import { explain, fixed, ROLL_PAST, tightText, useText, type Fix } from "./featureText.ts";
 import { kindIcon, type PartDoc } from "./model.ts";
 import { inUnits } from "./partUnits.ts";
 import { usePartsUi, type PartsUi } from "./partsUi.ts";
@@ -260,8 +260,7 @@ function Why({ text, fix, past, use }: { text: string; fix: Fix | null; past: bo
             <>
               {" "}
               <button type="button" className="rw-part-link" data-testid="parts.dialog.fix" onClick={() => use(fixed(fix))}>
-                Use {fixText(fix)}
-                {text.includes(fixText(fix)) ? "" : ", which builds"}
+                {useText(fix, text)}
               </button>
             </>
           )}

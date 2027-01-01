@@ -67,17 +67,17 @@ test("features are rolled back, changed with a preview, moved and renamed, and o
   await radius.fill(real ? "1.5 mm" : "12 mm");
   await expect(dialog).toHaveAttribute("data-state", "failed", SLOW);
   const said = page.getByTestId("parts.dialog.said");
-  await expect(said).toContainText(real ? /Too large: “Wall tops, inside” leaves 1 mm of the top face\. Use 0\.9\d* mm, which builds/ : /10 mm/);
+  await expect(said).toContainText(real ? /Too large: “Wall tops, inside” leaves 1 mm of the top face\. Use 1 mm, which builds/ : /10 mm/);
   // The view shows the one that builds, and says which it is, on the tag too; the stand-in names none, and has no edge to put a tag at.
   await expect(page.getByTestId("parts.view")).toHaveAttribute("data-showing", real ? "would" : "before", SLOW);
-  await expect(page.getByTestId("parts.view.preview")).toHaveText(real ? /Preview at 0\.9\d* mm · not applied/ : "Preview · not applied");
-  if (real) await expect(page.getByTestId("parts.handle.tag")).toHaveText(/^R 0\.9\d* mm$/);
+  await expect(page.getByTestId("parts.view.preview")).toHaveText(real ? "Preview at 1 mm · not applied" : "Preview · not applied");
+  if (real) await expect(page.getByTestId("parts.handle.tag")).toHaveText("R 1 mm");
   await expect(page.getByTestId("parts.rollback")).toBeInViewport({ ratio: 0.9 });
   await expect(said).not.toContainText(/`|part_edit|\bf\d+[:/]/);
   if (real) {
     await page.getByTestId("parts.dialog.fix").click();
     await expect(dialog).toHaveAttribute("data-state", "ready", SLOW);
-    await expect(radius).toHaveValue(/^0\.9\d* mm$/);
+    await expect(radius).toHaveValue("1 mm");
   }
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);

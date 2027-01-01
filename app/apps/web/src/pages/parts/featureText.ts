@@ -41,6 +41,9 @@ export interface Fix {
 export const fixed = (fix: Fix): Record<string, string> => ({ [fix.field]: fix.value, ...(fix.second === undefined ? {} : { [fix.second.field]: fix.second.value }) });
 export const fixText = (fix: Fix): string => (fix.second === undefined ? fix.value : `${fix.value} and ${fix.second.value}`);
 
+/** The offer of a fix after `said`, which says what builds unless that was said: the same size can be there as the width of a face. */
+export const useText = (fix: Fix, said: string): string => `Use ${fixText(fix)}${said.includes(`builds at ${fixText(fix)}`) ? "" : ", which builds"}`;
+
 /** The field that lets a round or a cut run over the edges beside it. */
 export const ROLL_PAST = { overflow: "roll_past" } as const;
 
