@@ -14,35 +14,35 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rw_api::{ApiError, ApiErrorCode, Origin};
 use rw_check::{
-    CheckReport, SolidCover, SolidFit, SolidLimits, SolidMeeting, SolidMeets, SolidOpening,
-    SolidOpeningEnd, SolidRef, SolidWall, SolidsReport, SolidsState, solid_diags,
+    CheckReport, SolidCover, SolidLimits, SolidMeeting, SolidMeets, SolidOpening, SolidOpeningEnd,
+    SolidRef, SolidWall, SolidsReport, SolidsState, solid_diags,
 };
 use rw_geom::{ComponentGeometry, Geometry};
 use rw_model::anchors::inner_radius;
 use rw_model::diag::Diagnostic;
 use rw_model::parts::{PartUse, Rocket};
 use rw_model::{
-    AnchorKind, CadSettings, EvalComponent, EvalShape, EvaluatedModel, MountStatus, PartStatus,
-    PlacedPart, SourceDoc, SourceSet,
+    CadSettings, EvalComponent, EvalShape, EvaluatedModel, MountStatus, PartStatus, PlacedPart,
+    SourceDoc, SourceSet,
 };
 use rw_part::document::{FeatureKind, FieldValue, PartDoc, RefKind};
 use rw_part::looks::faces_of;
 use rw_part::worker::{
-    Bore, BuildPart, Call, CheckSolids, ComponentShape, Meets, Motion, Named, Output, PlacedSolid,
-    STAY, SolidAnswer, SolidAsk, SolidScene, SolidSource,
+    BuildPart, Call, CheckSolids, ComponentShape, Meets, Motion, Named, Output, PlacedSolid, STAY,
+    SolidAnswer, SolidAsk, SolidScene, SolidSource,
 };
 use rw_solid::tree::compose;
 use rw_units::{Qty, UnitDim};
 
 use super::settle::{Kernel, asked, request};
 use super::shapes::{self, Taken};
-use super::{BuildTicket, Missing, Session, Task, err, with_hint};
+use super::{BuildTicket, Missing, Session, Task, err, room, with_hint};
 use crate::cad::{CadError, CadRole};
 use crate::export_parts::six;
 use crate::store::TomlStore;
 
 /// How far from the mouth of an opening something covers it, in mm (R9.1).
-const REACH_MM: f64 = 5.0;
+pub(super) const REACH_MM: f64 = 5.0;
 /// How many questions the filler has answered before it looks what else there is
 /// to do.
 const AT_ONCE: usize = 8;
@@ -181,7 +181,7 @@ fn si<D: UnitDim>(q: &Option<Qty<D>>) -> Result<Option<f64>, (&'static str, Stri
 /// The custom parts and components of a rocket, and where they reach; mm in the
 /// rocket's axes.
 pub(super) struct Body<'m> {
-    c: &'m EvalComponent,
+    pub c: &'m EvalComponent,
     /// `None`: the component with all of its copies.
     copy: Option<u32>,
     pub min: [f64; 3],
@@ -189,11 +189,11 @@ pub(super) struct Body<'m> {
     /// Nothing of it is closer to the rocket's axis than this.
     hollow: f64,
     /// For a custom part: where this copy is, and its place in [`Table::uses`].
-    part: Option<(Motion, usize)>,
+    pub part: Option<(Motion, usize)>,
 }
 
 impl Body<'_> {
-    fn is(&self) -> SolidRef {
+    pub fn is(&self) -> SolidRef {
         let several = self.c.instances.len() > 1;
         SolidRef {
             component: self.c.id.clone(),
@@ -202,7 +202,7 @@ impl Body<'_> {
     }
 
     /// Its name in a question: what an export calls it.
-    fn id(&self) -> String {
+    pub fn id(&self) -> String {
         match self.is() {
             SolidRef {
                 component,
@@ -235,9 +235,9 @@ struct Used<'m> {
 }
 
 /// Answers from the cache, and what is not in it.
-struct Table<'a> {
+pub(super) struct Table<'a> {
     kernel: &'a Kernel<'a>,
-    model: &'a EvaluatedModel,
+    pub model: &'a EvaluatedModel,
     uses: Vec<Used<'a>>,
     /// The model from the station of each part asked about, by its bits.
     from: BTreeMap<u64, EvaluatedModel>,
@@ -248,7 +248,7 @@ struct Table<'a> {
 impl Table<'_> {
     /// `a` where its own axes are, and `others` around it. Why there is no such
     /// scene, when one of them has no shape.
-    fn scene(&mut self, a: &Body<'_>, others: &[&Body<'_>]) -> Result<SolidScene, String> {
+    pub fn scene(&mut self, a: &Body<'_>, others: &[&Body<'_>]) -> Result<SolidScene, String> {
         let Some((at, of)) = a.part else {
             return Err("it is no custom part".to_owned());
         };
@@ -311,7 +311,7 @@ impl Table<'_> {
     }
 
     /// The answer to one question; `None` while there is none.
-    fn ask(&mut self, scene: Result<SolidScene, String>, ask: SolidAsk) -> Option<SolidAnswer> {
+    pub fn ask(&mut self, scene: Result<SolidScene, String>, ask: SolidAsk) -> Option<SolidAnswer> {
         let scene = match scene {
             Ok(s) => s,
             Err(why) => return Some(SolidAnswer::NotChecked(why)),
@@ -340,7 +340,7 @@ impl Table<'_> {
     }
 
     /// The faces of a part, by name; `None` while its build is not at hand.
-    fn faces(&mut self, of: usize) -> Option<Result<Vec<Named>, String>> {
+    pub fn faces(&mut self, of: usize) -> Option<Result<Vec<Named>, String>> {
         let request = &self.uses[of].request;
         if let Some(b) = self.kernel.cache.get(&request.key) {
             let faces = b.named.iter().filter(|n| n.kind == RefKind::Face);
@@ -370,12 +370,12 @@ pub(super) fn apply(m: &Motion, p: [f64; 3]) -> [f64; 3] {
 }
 
 /// A length of the worker's (mm) in m, to a nanometre.
-fn metres(v: f64) -> f64 {
+pub(super) fn metres(v: f64) -> f64 {
     (v * 1e6).round() / 1e9 + 0.0
 }
 
 /// A point told in the axes that `at` leads out of.
-fn in_rocket(at: &Motion, p: [f64; 3]) -> [f64; 3] {
+pub(super) fn in_rocket(at: &Motion, p: [f64; 3]) -> [f64; 3] {
     apply(at, p).map(metres)
 }
 
@@ -423,49 +423,6 @@ pub(super) fn typed<'m>(c: &'m EvalComponent, g: &ComponentGeometry) -> Option<B
         hollow: bore * 1000.0,
         part: None,
     })
-}
-
-/// The tube whose bore `c` is in: the first one above it that has one.
-fn tube_of<'m>(model: &'m EvaluatedModel, c: &EvalComponent) -> Option<&'m EvalComponent> {
-    if c.containment != AnchorKind::Inner {
-        return None;
-    }
-    let mut up = c.parent.as_deref();
-    while let Some(id) = up {
-        let t = model.components.iter().find(|c| c.id == id)?;
-        if matches!(
-            t.shape,
-            EvalShape::BodyTube { .. } | EvalShape::InnerTube { .. } | EvalShape::Coupler { .. }
-        ) {
-            return Some(t);
-        }
-        up = t.parent.as_deref();
-    }
-    None
-}
-
-/// Which ends of a tube have nothing after them. A tube in another one has the
-/// room of that one.
-fn open_ends(model: &EvaluatedModel, tube: &EvalComponent) -> [bool; 2] {
-    if !matches!(tube.shape, EvalShape::BodyTube { .. }) {
-        return [false; 2];
-    }
-    let goes_on = |x: f64, end: fn(&EvalComponent) -> f64| {
-        (model.components.iter()).any(|c| {
-            c.id != tube.id
-                && matches!(
-                    c.shape,
-                    EvalShape::BodyTube { .. }
-                        | EvalShape::NoseCone { .. }
-                        | EvalShape::Transition { .. }
-                )
-                && (end(c) - x).abs() < 1e-6
-        })
-    };
-    [
-        !goes_on(tube.x_fore, |c| c.x_aft),
-        !goes_on(tube.x_aft, |c| c.x_fore),
-    ]
 }
 
 /// The features of a part whose mouths nothing may cover.
@@ -566,10 +523,12 @@ fn look(
         for b in rest.filter(|b| a.near(b, 0.0)) {
             out.meetings.extend(table.meeting(a, b, limits));
         }
-        if let Some(tube) = tube_of(model, a.c)
+        if let Some(tube) = room::tube_of(model, a.c)
             && let Some(g) = of(&tube.id)
         {
-            out.fits.extend(table.fit(a, tube, g));
+            let met = &out.meetings;
+            let fit = table.fit(a, (tube, g), &parts, &others, of, met);
+            out.fits.extend(fit);
         }
         let near: Vec<&Body<'_>> = (parts.iter().enumerate())
             .filter(|(k, _)| *k != i)
@@ -633,57 +592,6 @@ impl Table<'_> {
                 Some(Meets::NotChecked { why }) => out.why = Some(why),
                 None => {}
             },
-            SolidAnswer::NotChecked(why) => out.why = Some(why),
-            _ => {}
-        }
-        Some(out)
-    }
-
-    fn fit(
-        &mut self,
-        a: &Body<'_>,
-        tube: &EvalComponent,
-        g: &ComponentGeometry,
-    ) -> Option<SolidFit> {
-        let at = a.part?.0;
-        let radius = inner_radius(&tube.shape) * 1000.0;
-        let middle = [1, 2].map(|k| (a.min[k] + a.max[k]) / 2.0);
-        // Of several tubes, the one it is in.
-        let off = |o: [f64; 3]| (middle[0] - o[1] * 1000.0).hypot(middle[1] - o[2] * 1000.0);
-        let axis =
-            (g.instances.iter().map(|i| i.offset)).min_by(|a, b| off(*a).total_cmp(&off(*b)))?;
-        // Mounted on its outside, or beside it.
-        if radius <= 0.0 || off(axis) > radius {
-            return None;
-        }
-        let end = |x: f64| [(x + axis[0]) * 1000.0, axis[1] * 1000.0, axis[2] * 1000.0];
-        let home = shapes::back(&at);
-        let clean = |p: [f64; 3]| p.map(|v| (v * 1e9).round() / 1e9 + 0.0);
-        let bore = Bore {
-            from: clean(apply(&home, end(tube.x_fore))),
-            to: clean(apply(&home, end(tube.x_aft))),
-            radius: (radius * 1e9).round() / 1e9,
-        };
-        let scene = self.scene(a, &[]);
-        let ask = SolidAsk::BoreFit {
-            solid: a.id(),
-            bore,
-        };
-        let mut out = SolidFit {
-            a: a.is(),
-            tube: tube.id.clone(),
-            clearance: None,
-            beyond: [0.0; 2],
-            open: open_ends(self.model, tube),
-            at: None,
-            why: None,
-        };
-        match self.ask(scene, ask)? {
-            SolidAnswer::Fit(f) => {
-                out.clearance = Some(metres(f.clearance));
-                out.beyond = f.beyond.map(metres);
-                out.at = Some(in_rocket(&at, f.at));
-            }
             SolidAnswer::NotChecked(why) => out.why = Some(why),
             _ => {}
         }

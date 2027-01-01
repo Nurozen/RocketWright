@@ -489,10 +489,15 @@ put right or report what you find:
 - **Interference.** design_check lists solids that overlap (`RW-E158`), with how
   much they share. A part that meant to slide in must not. Faces that only touch
   are no problem.
-- **Fit.** `solids.fits` has the room each part leaves on every side in the tube
-  around it, at its widest corner; `RW-E159` says a part does not go in and by
-  how much. For a rod in a hole, compare the two yourself with part_measure.
-  Quote both numbers.
+- **Fit.** `solids.fits` has the least room each part has over its whole length
+  (`clearance`) and what that is to (`wall`): the tube it is in, or a coupler, a
+  shoulder, a ring or another custom part that is around it there. Quote both:
+  "10 mm to the payload coupler". `tube_clearance` is the room in the tube alone.
+  `RW-E159` says a part does not go in its tube and by how much. A `clearance`
+  below zero to anything else in the tube is an overlap, listed as one. For a rod
+  in a hole of a part it is mounted on, compare the two yourself with
+  part_measure. Inside a nosecone or a transition, where the wall tapers, no room
+  is given; an overlap there is still found.
 - **Openings that have to stay clear.** Wire holes, vent holes, and the way in
   for a screwdriver or a rod. A hole can be the right size in the right place
   and still end against the part beside it, and no overlap shows it. Give
@@ -508,7 +513,7 @@ warning too (`RW-W158`), never silence. The limits are in `rocketwright.toml`:
 
 ```toml
 [cad]
-clearance = "0.2 mm"        # the least room on each side of a part in its tube (0)
+clearance = "0.2 mm"        # the least room from a part to any wall around it (0)
 interference = "0.01 mm^3"  # the least shared volume that counts
 min_wall = "0.8 mm"         # the thinnest printable wall
 bed = ["256 mm", "256 mm", "256 mm"]

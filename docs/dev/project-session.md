@@ -362,6 +362,20 @@ The findings are ordinary diagnostics, and the numbers behind them are
   solids beside it told from that part. An answer then holds while the whole
   assembly moves, and one that takes too long costs no other. Only pairs with a
   custom part in them, whose boxes come near, are asked about.
+- **The room of a part** (`parts/room.rs`) is to the nearest wall over its whole
+  length, not to the bore of its tube alone: a coupler or a shoulder that reaches
+  over the last 10 mm of a part is what it has to pass. Each straight stretch of
+  a bore around the part (`ComponentGeometry::inner`, and the round holes along
+  the rocket of other custom parts) is one `bore_fit` of the real part.
+  - Whether the part runs into something is the meeting's to say. A part that is
+    wider than a ring without overlapping it is around it, and the ring is no wall.
+  - Two custom parts of which one is mounted on the other are joined, and neither
+    is a wall of the other.
+  - A wall that tapers (the cavity of a nose cone) is left out, because a cylinder
+    does not say how far it is. That would take an ask for the distance of two
+    solids, which the worker does not have.
+  - `RW-E159` goes by `tube_clearance`. What is in the tube and in the way is
+    `RW-E158`, once.
 - **Who asks.** `design_check` always waits for the answers, and so do the edits
   of an agent or the CLI that change the model (`waits_for_solids`): the ticket
   has `Task::Solids`, and the command runs again when they are kept. An edit from

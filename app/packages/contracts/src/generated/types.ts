@@ -372,7 +372,7 @@ export interface CadKernel {
  */
 export interface CadSettings {
   /**
-   * The least room between a custom part and the wall of the tube it is in
+   * The least room between a custom part and any wall around it in its tube
    * (`RW-W154`). Absent or 0: any.
    */
   clearance?: (string | 0) | null;
@@ -7417,10 +7417,23 @@ export interface SolidFit {
    */
   tube: string;
   /**
-   * What is left between the part and the wall; below zero, by how much too
-   * far out the part reaches. Absent when it was not checked.
+   * The least that is left between the part and any wall around it, over its
+   * whole length: the bore of `tube`, and every coupler, shoulder, ring and
+   * other custom part around the part there. `wall` says which. Below zero
+   * the part does not fit: by how much too far out it reaches, or how deep it
+   * is in something that has no bore around it. A wall that tapers, as
+   * inside a nose cone, is not counted. Absent when it was not checked.
    */
   clearance?: number | null;
+  /**
+   * What `clearance` is to: `tube`, or what is nearer to the part than that.
+   */
+  wall?: SolidRef | null;
+  /**
+   * What is left between the part and the bore of `tube` alone, as if it were
+   * bare.
+   */
+  tube_clearance?: number | null;
   /**
    * How far it reaches out of the front and the rear end of the tube.
    *
@@ -7437,7 +7450,7 @@ export interface SolidFit {
    */
   open?: [boolean, boolean];
   /**
-   * Where it is closest to the wall, or farthest out.
+   * Where it is closest to `wall`, or farthest out.
    *
    * @minItems 3
    * @maxItems 3

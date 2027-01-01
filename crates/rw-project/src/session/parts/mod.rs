@@ -43,6 +43,7 @@ mod place;
 mod preview;
 mod read;
 mod rocket;
+mod room;
 mod settle;
 mod shapes;
 mod sketch;

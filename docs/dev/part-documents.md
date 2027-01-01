@@ -412,7 +412,8 @@ caller has to know beyond the types.
     ([cad-upstream-gaps.md](cad-upstream-gaps.md)).
   - `bore_fit`: what is left between a solid and a bore's wall, below zero by how
     much it is too wide, and how far it reaches beyond the bore's ends. The bore
-    is given in numbers, so the tube need not be built.
+    is given in numbers, so the tube need not be built, and a stretch of a wall
+    can be asked about as well as a whole tube.
   - `openings`: each round hole with what is in the way at either end, over the
     distance asked for. It is told by a pin a little thinner than the hole, so a
     part that only touches the rim covers nothing, and a hole that is only half

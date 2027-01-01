@@ -1532,7 +1532,27 @@
             "null"
           ],
           "format": "double",
-          "description": "What is left between the part and the wall; below zero, by how much too\nfar out the part reaches. Absent when it was not checked.",
+          "description": "The least that is left between the part and any wall around it, over its\nwhole length: the bore of `tube`, and every coupler, shoulder, ring and\nother custom part around the part there. `wall` says which. Below zero\nthe part does not fit: by how much too far out it reaches, or how deep it\nis in something that has no bore around it. A wall that tapers, as\ninside a nose cone, is not counted. Absent when it was not checked.",
+          "x-unit-dimension": "length"
+        },
+        "wall": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SolidRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What `clearance` is to: `tube`, or what is nearer to the part than that."
+        },
+        "tube_clearance": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "What is left between the part and the bore of `tube` alone, as if it were\nbare.",
           "x-unit-dimension": "length"
         },
         "beyond": {
@@ -1574,7 +1594,7 @@
           },
           "minItems": 3,
           "maxItems": 3,
-          "description": "Where it is closest to the wall, or farthest out.",
+          "description": "Where it is closest to `wall`, or farthest out.",
           "x-unit-dimension": "length"
         },
         "why": {

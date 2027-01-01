@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use super::super::{
     BodyReport, Bore, BoreFit, CadError, CadErrorCode, CheckSolids, Cover, ExportSolids,
-    FeatureStatus, Meeting, Meets, Motion, Opening, OpeningEnd, PlacedSolid, SolidAnswer, SolidAsk,
-    SolidScene, SolidSource, SolidsChecked, SolidsExported, ThinWall,
+    FeatureStatus, Meeting, Meets, Motion, NOT_IN_BORE, Opening, OpeningEnd, PlacedSolid,
+    SolidAnswer, SolidAsk, SolidScene, SolidSource, SolidsChecked, SolidsExported, ThinWall,
 };
 use super::{no_such, shape, whole};
 
@@ -207,7 +207,10 @@ pub fn check(request: &CheckSolids) -> Result<SolidsChecked, CadError> {
             }
             SolidAsk::BoreFit { solid, bore } => match get(solid)?.placed() {
                 Err(why) => SolidAnswer::NotChecked(why),
-                Ok(around) => SolidAnswer::Fit(fit(around, bore)),
+                Ok(around) => match fit(around, bore) {
+                    Some(f) => SolidAnswer::Fit(f),
+                    None => SolidAnswer::NotChecked(format!("nothing of `{solid}`{NOT_IN_BORE}")),
+                },
             },
             SolidAsk::Openings { solid, reach, .. } => {
                 let s = get(solid)?;
@@ -246,11 +249,13 @@ pub fn check(request: &CheckSolids) -> Result<SolidsChecked, CadError> {
     Ok(SolidsChecked { answers })
 }
 
-fn fit((min, max): Box3, bore: &Bore) -> BoreFit {
+/// `None`: nothing of it is between the ends of the bore.
+fn fit((min, max): Box3, bore: &Bore) -> Option<BoreFit> {
     let along = [0, 1, 2].map(|i| bore.to[i] - bore.from[i]);
     let length = along.iter().map(|d| d * d).sum::<f64>().sqrt();
     let (mut far, mut at) = (-1.0, min);
     let mut ends = [0.0f64; 2];
+    let mut reach = (f64::INFINITY, f64::NEG_INFINITY);
     for bits in 0..8usize {
         let p = [0, 1, 2].map(|i| if bits >> i & 1 == 1 { max[i] } else { min[i] });
         let from: [f64; 3] = [0, 1, 2].map(|i| p[i] - bore.from[i]);
@@ -258,16 +263,17 @@ fn fit((min, max): Box3, bore: &Bore) -> BoreFit {
         let r = (from.iter().map(|d| d * d).sum::<f64>() - x * x)
             .max(0.0)
             .sqrt();
+        reach = (reach.0.min(x), reach.1.max(x));
         ends = [ends[0].max(-x), ends[1].max(x - length)];
         if r > far {
             (far, at) = (r, p);
         }
     }
-    BoreFit {
+    (reach.0 < length && reach.1 > 0.0).then_some(BoreFit {
         clearance: bore.radius - far,
         at,
         beyond: ends,
-    }
+    })
 }
 
 fn hole(all: &[Placed<'_>], s: &Placed<'_>, (min, max): Box3, reach: f64) -> Opening {

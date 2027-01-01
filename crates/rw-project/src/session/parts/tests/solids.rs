@@ -192,6 +192,44 @@ fn a_part_is_held_to_its_bore_and_to_the_clearance_of_the_project() {
     assert!(got[1].1.starts_with(says), "{got:?}");
 }
 
+/// A coupler in the tube is nearer than the tube, where it is around the part.
+#[test]
+fn the_room_of_a_part_is_told_with_the_wall_it_is_to() {
+    let (_d, _, mut s) = project("so-room", &[("a", cube("10 mm", ""))]);
+    let coupler = json!({ "op": "add", "path": "/c/joint", "value": {
+        "type": "coupler", "material": "test_pla", "length": "20 mm", "od": "39.8 mm", "id": "24 mm",
+        "attach": { "to": "body.fore", "at": "fore", "offset": "70 mm" }
+    }});
+    patch(
+        &mut s,
+        json!([material(), coupler, add("one", "a", "60 mm")]),
+    )
+    .unwrap();
+    let mut room = |offset: &str| {
+        let to = json!([{ "op": "replace", "path": "/c/one/attach/offset", "value": offset }]);
+        patch(&mut s, to).unwrap();
+        let r = usual(&mut s);
+        assert_eq!(found(&r), []);
+        let f = r.solids.unwrap().fits.remove(0);
+        assert_eq!(f.tube, "body");
+        let wall = f.wall.unwrap().component;
+        (wall, f.clearance.unwrap(), f.tube_clearance.unwrap())
+    };
+    let far = edge(10.0) * 2.0_f64.sqrt();
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-8;
+    let (wall, least, bare) = room("61 mm");
+    assert!(
+        wall == "body" && near(least, 0.0199 - far) && least == bare,
+        "{least} to {wall}"
+    );
+    // Half in.
+    let (wall, least, bare) = room("69 mm");
+    assert!(
+        wall == "joint" && near(least, 0.012 - far) && near(bare, 0.0199 - far),
+        "{least} to {wall}, {bare}"
+    );
+}
+
 const HOLE: &str = r#"[[features]]
 id = "f2"
 name = "Wire hole"

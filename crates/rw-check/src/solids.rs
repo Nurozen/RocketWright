@@ -107,11 +107,23 @@ pub struct SolidFit {
     pub a: SolidRef,
     /// The component whose bore it is in.
     pub tube: String,
-    /// What is left between the part and the wall; below zero, by how much too
-    /// far out the part reaches. Absent when it was not checked.
+    /// The least that is left between the part and any wall around it, over its
+    /// whole length: the bore of `tube`, and every coupler, shoulder, ring and
+    /// other custom part around the part there. `wall` says which. Below zero
+    /// the part does not fit: by how much too far out it reaches, or how deep it
+    /// is in something that has no bore around it. A wall that tapers, as
+    /// inside a nose cone, is not counted. Absent when it was not checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-unit-dimension" = "length"))]
     pub clearance: Option<f64>,
+    /// What `clearance` is to: `tube`, or what is nearer to the part than that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall: Option<SolidRef>,
+    /// What is left between the part and the bore of `tube` alone, as if it were
+    /// bare.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-unit-dimension" = "length"))]
+    pub tube_clearance: Option<f64>,
     /// How far it reaches out of the front and the rear end of the tube.
     #[serde(default)]
     #[schemars(extend("x-unit-dimension" = "length"))]
@@ -120,7 +132,7 @@ pub struct SolidFit {
     /// is outside the rocket.
     #[serde(default)]
     pub open: [bool; 2],
-    /// Where it is closest to the wall, or farthest out.
+    /// Where it is closest to `wall`, or farthest out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-unit-dimension" = "length"))]
     pub at: Option<[f64; 3]>,
@@ -192,7 +204,7 @@ pub struct SolidWall {
 pub struct SolidLimits {
     /// Less shared volume than this is contact.
     pub interference: f64,
-    /// The least room between a part and the wall of its tube; 0: any.
+    /// The least room between a part and any wall around it; 0: any.
     pub clearance: f64,
     pub min_wall: f64,
     pub bed: [f64; 3],
@@ -292,11 +304,19 @@ pub fn solid_diags(r: &SolidsReport, limits: &SolidLimits) -> Vec<Diagnostic> {
         ));
     }
     for f in &r.fits {
-        let Some(clearance) = f.clearance else {
+        let own = f.tube_clearance.or(f.clearance);
+        let Some(own) = own else {
             continue;
         };
+        let nearest = f.wall.as_ref().is_none_or(|w| w.component == f.tube);
+        let wall = match &f.wall {
+            Some(w) if !nearest => w.to_string(),
+            _ => format!("`{}`", f.tube),
+        };
         let at = f.at.map_or_else(String::new, place);
-        if clearance < -TOUCH {
+        // What it runs into inside the tube is interference, and told as that.
+        if own < -TOUCH {
+            let at = if nearest { at.as_str() } else { "" };
             out.push(diag(
                 diag::E_PART_BORE_FIT,
                 Some(format!("/c/{}", f.a.component)),
@@ -304,20 +324,21 @@ pub fn solid_diags(r: &SolidsReport, limits: &SolidLimits) -> Vec<Diagnostic> {
                     "{} does not fit the bore of `{}`: it reaches {} mm beyond the wall{at}",
                     f.a,
                     f.tube,
-                    number(-clearance * 1e3)
+                    number(-own * 1e3)
                 ),
                 "Make the part narrower, or move it toward the axis of the tube.".into(),
             ));
-        } else if clearance < limits.clearance - TOUCH {
+        } else if let Some(clearance) = f.clearance
+            && (-TOUCH..limits.clearance - TOUCH).contains(&clearance)
+        {
             out.push(diag(
                 diag::W_PART_CLEARANCE,
                 Some(format!("/c/{}", f.a.component)),
                 format!(
-                    "{} has {} mm to the wall of `{}`, less than the {} mm this project asks \
+                    "{} has {} mm to the wall of {wall}, less than the {} mm this project asks \
                      for{at}",
                     f.a,
                     number(clearance * 1e3),
-                    f.tube,
                     number(limits.clearance * 1e3)
                 ),
                 "Make the part narrower, or change `clearance` in the `[cad]` table of \
@@ -486,6 +507,8 @@ mod tests {
             a: one("sled"),
             tube: "bay".into(),
             clearance: Some(0.0002),
+            wall: Some(one("bay")),
+            tube_clearance: Some(0.0002),
             beyond: [0.0; 2],
             open: [false; 2],
             at: None,
@@ -558,6 +581,7 @@ mod tests {
         assert_eq!(usual(|r| r.fits = vec![fit()]), []);
         let wide = SolidFit {
             clearance: Some(-0.0003),
+            tube_clearance: Some(-0.0003),
             ..fit()
         };
         is(
@@ -565,6 +589,13 @@ mod tests {
             "RW-E159",
             "`sled` does not fit the bore of `bay`: it reaches 0.3 mm beyond the wall",
         );
+        // What it runs into in there is told as interference, and not again.
+        let blocked = SolidFit {
+            clearance: Some(-0.0003),
+            wall: Some(one("coupler")),
+            ..fit()
+        };
+        assert_eq!(usual(|r| r.fits = vec![blocked]), []);
         // Out of an end that another tube goes on from is no fault.
         let long = |open| SolidFit {
             beyond: [0.0, 0.004],
@@ -590,6 +621,18 @@ mod tests {
             &said(|r| r.fits = vec![fit()], &limits),
             "RW-W154",
             "`sled` has 0.2 mm to the wall of `bay`, less than the 0.5 mm this project asks for",
+        );
+        // The wall it names is the nearest one.
+        let near = SolidFit {
+            wall: Some(one("coupler")),
+            tube_clearance: Some(0.003),
+            ..fit()
+        };
+        is(
+            &said(|r| r.fits = vec![near], &limits),
+            "RW-W154",
+            "`sled` has 0.2 mm to the wall of `coupler`, less than the 0.5 mm this project asks \
+             for",
         );
     }
 
@@ -662,6 +705,8 @@ mod tests {
     fn what_was_not_checked_is_never_a_pass() {
         let none = SolidFit {
             clearance: None,
+            wall: None,
+            tube_clearance: None,
             why: Some("the kernel gave no answer".into()),
             ..fit()
         };

@@ -235,10 +235,30 @@ fn the_lit_rocket_has_no_interference_and_its_sled_fits() {
         .find(|f| f.a.component == "sled")
         .unwrap();
     assert_eq!(sled.tube, "electronics_bay");
-    // Its corners are 29.15 mm out in a bore of 63.
-    assert!(
-        (sled.clearance.unwrap() - 0.002345).abs() < 1e-6,
-        "{sled:?}"
+    // Each part, mm: the room over its length and what it is to, and the room in
+    // a tube that were bare. The payload coupler is 58 mm inside and reaches over
+    // the last 10 mm of the carrier. Over a strip it has only the bare end of the
+    // tape, so the LEDs are nearer to the nose cone's shoulder, 59 mm inside.
+    let room: Vec<(&str, f64, &str, f64)> = (solids.fits.iter())
+        .map(|f| {
+            let mm = |v: Option<f64>| (v.unwrap() * 1e6).round() / 1e3;
+            let wall = &f.wall.as_ref().unwrap().component;
+            let bare = mm(f.tube_clearance);
+            (&*f.a.component, mm(f.clearance), &**wall, bare)
+        })
+        .collect();
+    let strip = ("light_strip", 9.171, "nose", 11.171);
+    assert_eq!(
+        room,
+        [
+            ("carrier", 10.0, "payload_coupler", 12.5),
+            strip,
+            strip,
+            strip,
+            strip,
+            // Its corners are 29.15 mm out in a bore of 63.
+            ("sled", 2.345, "electronics_bay", 2.345),
+        ]
     );
     // Each LED shines out: 16 windows on each of 4 strips.
     assert_eq!(solids.openings.len(), 64);
@@ -330,6 +350,151 @@ fn what_is_planted_is_found() {
         "{got:?}"
     );
     assert!(has("RW-E158", "`long` and `thin` share"), "{got:?}");
+}
+
+/// Round pieces about the x axis, each from, to, its radius and that of the bore
+/// in it (0: none), in mm. Each is a body of its own unless it touches the one
+/// before.
+fn turned(pieces: &[[f64; 4]]) -> String {
+    let mut text = format!(
+        "format = 1\nname = \"Turned\"\nnext_id = {}\n",
+        2 * pieces.len() + 1
+    );
+    for (i, [from, to, outer, inner]) in pieces.iter().enumerate() {
+        let (sketch, body) = (2 * i + 1, 2 * i + 2);
+        let bore = match *inner > 0.0 {
+            true => format!(
+                "  {{ id = \"c2\", type = \"circle\", center = \"p1\", radius = {inner:?} }},\n"
+            ),
+            false => String::new(),
+        };
+        let joined = i > 0 && pieces[i - 1][1] == *from;
+        let operation = if joined { "add" } else { "new_body" };
+        text += &format!(
+            r#"
+[[features]]
+id = "f{sketch}"
+name = "Outline {i}"
+kind = "sketch"
+on = {{ plane = "yz" }}
+entities = [
+  {{ id = "p1", type = "point", at = [0, 0] }},
+  {{ id = "c1", type = "circle", center = "p1", radius = {outer:?} }},
+{bore}]
+
+[[features]]
+id = "f{body}"
+name = "Piece {i}"
+kind = "extrude"
+profiles = {{ sketch = "f{sketch}" }}
+start_offset = "{from} mm"
+distance = "{} mm"
+operation = "{operation}"
+"#,
+            to - from
+        );
+    }
+    rw_part::document::format_text("parts/x.part.toml", &text).unwrap()
+}
+
+/// The room of a part is that to the nearest wall around it over its whole
+/// length, and it is told which that is.
+#[test]
+fn the_room_of_a_part_is_to_the_nearest_wall_along_it() {
+    let parts = [
+        ("parts/rod.part.toml", &*turned(&[[0.0, 100.0, 5.0, 0.0]])),
+        (
+            "parts/step.part.toml",
+            &*turned(&[[0.0, 60.0, 5.0, 0.0], [60.0, 100.0, 9.0, 0.0]]),
+        ),
+        (
+            "parts/gap.part.toml",
+            &*turned(&[[0.0, 30.0, 5.0, 0.0], [70.0, 100.0, 5.0, 0.0]]),
+        ),
+        ("parts/collar.part.toml", &*turned(&[[0.0, 8.0, 14.0, 7.0]])),
+    ];
+    let Some((_d, mut s)) = with_kernel("rk-room", "simple", &parts) else {
+        return;
+    };
+    let place = |id: &str, document: &str, offset: &str| {
+        json!({ "op": "add", "path": format!("/c/{id}"), "value": {
+            "type": "part", "document": document, "material": "cardboard",
+            "attach": { "to": "body.fore", "at": "fore", "offset": offset }
+        }})
+    };
+    let inside = |id: &str, value: serde_json::Value| {
+        let mut value = value;
+        value["attach"] = json!({ "to": "body.fore", "at": "fore", "offset": "100 mm" });
+        value["material"] = json!("cardboard");
+        json!({ "op": "add", "path": format!("/c/{id}"), "value": value })
+    };
+    let ring = |id: &str| {
+        inside(
+            "stop",
+            json!({ "type": "centering_ring", "length": "5 mm", "id": id }),
+        )
+    };
+    let gone = |id: &str| json!({ "op": "remove", "path": format!("/c/{id}") });
+    // The bore of the body is 28.2 mm: a rod of 10 mm has 9.1 mm.
+    let mut look = |ops: Vec<serde_json::Value>, id: &str| {
+        patch(&mut s, json!(ops));
+        let r = check(&mut s, DesignCheckIn::default());
+        let codes: Vec<String> = found(&r).iter().map(|(c, _)| (*c).to_owned()).collect();
+        let fits = r.solids.unwrap().fits;
+        let f = fits.into_iter().find(|f| f.a.component == id).unwrap();
+        assert_eq!((f.tube.as_str(), f.why.as_deref()), ("body", None));
+        let mm = |v: Option<f64>| (v.unwrap() * 1e6).round() / 1e3;
+        let wall = f.wall.unwrap().component;
+        (mm(f.clearance), wall, mm(f.tube_clearance), codes)
+    };
+    let is = |room: f64, wall: &str, tube: f64, codes: &[&str]| {
+        let codes: Vec<String> = codes.iter().map(|c| (*c).to_owned()).collect();
+        (room, wall.to_owned(), tube, codes)
+    };
+    assert_eq!(
+        look(vec![place("rod", "rod", "60 mm")], "rod"),
+        is(9.1, "body", 9.1, &[])
+    );
+    assert_eq!(look(vec![ring("20 mm")], "rod"), is(5.0, "stop", 9.1, &[]));
+    // Before the ring, and right up to it, it is not around the rod.
+    let moved = json!({ "op": "replace", "path": "/c/stop/attach/offset", "value": "160 mm" });
+    assert_eq!(look(vec![moved], "rod"), is(9.1, "body", 9.1, &[]));
+
+    // A rod that is thicker behind the ring is held to each wall where it is.
+    let step = vec![gone("rod"), gone("stop"), place("step", "step", "60 mm")];
+    assert_eq!(look(step, "step"), is(5.1, "body", 5.1, &[]));
+    assert_eq!(look(vec![ring("20 mm")], "step"), is(5.0, "stop", 5.1, &[]));
+    assert_eq!(
+        look(vec![gone("stop"), ring("22 mm")], "step"),
+        is(5.1, "body", 5.1, &[])
+    );
+
+    // The ring is between the two bodies of this one and around neither.
+    let gap = vec![
+        gone("step"),
+        gone("stop"),
+        ring("8 mm"),
+        place("gap", "gap", "60 mm"),
+    ];
+    assert_eq!(look(gap, "gap"), is(9.1, "body", 9.1, &[]));
+
+    // Into a ring, and into what has no bore at all: one finding, and no fit.
+    let into = vec![gone("gap"), place("rod", "rod", "60 mm")];
+    assert_eq!(look(into, "rod"), is(-1.0, "stop", 9.1, &["RW-E158"]));
+    let disc = vec![
+        gone("stop"),
+        inside("stop", json!({ "type": "bulkhead", "length": "5 mm" })),
+        json!({ "op": "replace", "path": "/c/rod/attach/offset", "value": "3 mm" }),
+    ];
+    assert_eq!(look(disc, "rod"), is(-3.0, "stop", 9.1, &["RW-E158"]));
+
+    // A custom part with a hole around the rod is a wall like any other.
+    let collar = vec![
+        gone("stop"),
+        json!({ "op": "replace", "path": "/c/rod/attach/offset", "value": "60 mm" }),
+        place("collar", "collar", "100 mm"),
+    ];
+    assert_eq!(look(collar, "rod"), is(2.0, "collar", 9.1, &[]));
 }
 
 /// An edit of the tube builds the carrier and the strips anew and checks them,

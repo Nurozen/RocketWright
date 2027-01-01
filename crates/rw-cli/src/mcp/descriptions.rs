@@ -65,7 +65,8 @@ fn when(name: &str) -> &'static str {
              checks that involve it. What is wrong elsewhere is counted, not listed. With custom \
              parts in the rocket it waits for the CAD worker, a minute or more the first time, and solids \
              in the report holds, in meters: meetings (what overlaps, with its volume in m^3, or touches), \
-             fits (clearance on each side of the tube around a part), walls (the thinnest one of each \
+             fits (clearance: the least room from a part to any wall around it, over its whole length; \
+             wall: what that is to, its tube or a coupler, shoulder, ring or other part in it), walls (the thinnest one of each \
              printed part, and its size) and openings (what lies within 5 mm of each end of a hole). \
              openings: holes of part to look at besides those marked keep_clear, each by the id of its \
              feature. The limits are the [cad] table of rocketwright.toml: clearance, interference, \

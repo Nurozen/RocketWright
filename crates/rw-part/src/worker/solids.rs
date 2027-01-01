@@ -21,6 +21,13 @@ pub const COVER_MM3: f64 = 0.01;
 /// opening, in mm, so that it is clear of the hole's own wall.
 pub const PIN_GAP_MM: f64 = 0.1;
 
+/// How the worker's words end when a bore is asked about that the solid is not
+/// in: there is no room to tell, which is no fault.
+pub const NOT_IN_BORE: &str = " is between the bore's ends";
+
+/// How they end when a face is asked about that is the wall of no round hole.
+pub const NO_ROUND_HOLE: &str = " is not the wall of a round hole";
+
 /// Custom parts and components, each where it sits. The axes the poses lead to
 /// are the caller's to choose, one set for all of them.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

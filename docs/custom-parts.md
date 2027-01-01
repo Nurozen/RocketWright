@@ -185,8 +185,9 @@ carrier in the payload tube, 20 mm shorter than the tube".
 
 The Placement panel answers two questions about the solids themselves:
 
-- **Fit in bore**: the room left between the part and the wall of its tube, at
-  its widest corner, or by how much it is too wide.
+- **Fit in bore**: the least room between the part and any wall around it, over
+  its whole length: its tube, and the couplers, shoulders and rings that reach
+  into the tube there. Or by how much it is too wide.
 - **Interference**: which parts it overlaps. Faces that only touch are fine.
 
 **Check model** looks at the whole rocket again and lists what it finds:
@@ -205,7 +206,7 @@ need:
 
 ```toml
 [cad]
-clearance = "0.2 mm"        # the least room on each side of a part in its tube
+clearance = "0.2 mm"        # the least room from a part to any wall around it
 interference = "0.01 mm^3"  # the least shared volume that counts
 min_wall = "0.8 mm"         # the thinnest wall you print
 bed = ["256 mm", "256 mm", "256 mm"]
