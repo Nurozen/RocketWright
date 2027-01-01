@@ -17,7 +17,7 @@ use rw_api::ProjectCopy;
 use serde::{Deserialize, Serialize};
 
 use crate::layout::{self, DiskProject, sha256_hex};
-use crate::{clock, fsutil};
+use crate::{clock, fsutil, text};
 
 /// How many a project keeps; the oldest go.
 const KEPT: usize = 50;
@@ -113,8 +113,8 @@ impl Copies {
         let _ = std::fs::remove_dir_all(dir);
         let all = dir.join(FILES);
         std::fs::create_dir_all(&all)?;
-        let sources = files.sources.iter().map(|(p, t)| (p, t.as_bytes()));
-        let lib = files.lib.iter().map(|(p, b)| (p, b.as_slice()));
+        let sources = files.sources.iter().map(|(p, t)| (p, text::bytes(t)));
+        let lib = files.lib.iter().map(|(p, b)| (p, b.into()));
         for (path, bytes) in sources.chain(lib) {
             let to = all.join(path);
             if let Some(parent) = to.parent() {

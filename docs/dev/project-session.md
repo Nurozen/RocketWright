@@ -551,6 +551,13 @@ what. None of this is written into the project.
 
 - Private bare repo `.rw/history.git` (gix, opened isolated), one linear ref
   `refs/rw/history`, `commit_as` with CAS retry (first parent must be the head).
+- A blob is the file byte for byte, also of a file that is not UTF-8. The session
+  works on text, so `text.rs` stands a private character in for each such byte
+  when a file is read and turns it back wherever one is written: an edit, a
+  restore, a journal, a copy. Use it in place of `from_utf8_lossy` and
+  `as_bytes` for the text of a source. Steps from before this have U+FFFD
+  there; a restore takes such a text for the file it was made from
+  (`Session::writes_to`).
 - Commit message trailer `Rw-Step: <HistoryStep JSON>`; `.rw/history/steps.jsonl`
   is a cache rebuilt from the trailers when it does not end at the head.
 - Revisions: `refs/rw/rev/<NN>` -> commit (parent = tagged step) with an

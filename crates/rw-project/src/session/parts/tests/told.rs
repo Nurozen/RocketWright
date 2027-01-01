@@ -273,7 +273,7 @@ pub(super) fn copies(s: &mut Session) -> Vec<ProjectCopy> {
     }
 }
 
-fn put_back(
+pub(super) fn put_back(
     s: &mut Session,
     id: &str,
     by: Origin,

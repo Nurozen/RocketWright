@@ -10,6 +10,7 @@ mod commands;
 mod drawing;
 mod faces;
 mod fonts;
+mod kept;
 mod looks;
 mod mounts;
 mod outlines;

@@ -27,6 +27,7 @@
 //! Keys the schema does not know (reported as `RW-W001`) are never in the
 //! typed JSON, so the diff never touches them. Every write is TOML 1.0.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -43,6 +44,7 @@ use toml_edit::{
 };
 
 use crate::library::Fonts;
+use crate::text;
 use crate::tomlpatch::{
     Seg, default_array_decor, insert_new, max_position, replace_preserving, surface_implicit,
     to_toml10_string,
@@ -130,7 +132,9 @@ struct PartFile {
 enum Holds {
     Doc(Box<PartDoc>),
     Lock,
-    Body(BodyFile),
+    /// With the file itself, for the CAD worker. Of a file that is UTF-8 it is
+    /// the text, in the same place.
+    Body(BodyFile, Arc<[u8]>),
 }
 
 impl PartFile {
@@ -184,7 +188,14 @@ impl TomlStore {
             // What is in it only the CAD worker can say.
             Some(SourceKind::Body) => {
                 let id = rw_part::bodies::named(&path)?;
-                Holds::Body(BodyFile::new(id, text.as_bytes()))
+                let text: Arc<str> = text.into();
+                let bytes: Arc<[u8]> = match text::bytes(&text) {
+                    Cow::Borrowed(_) => text.clone().into(),
+                    Cow::Owned(b) => b.into(),
+                };
+                let holds = Holds::Body(BodyFile::new(id, &bytes), bytes);
+                self.parts.insert(path, PartFile { text, holds });
+                return Ok(());
             }
             Some(SourceKind::Rocket(..)) | None => return self.insert_rocket(path, text),
         };
@@ -257,15 +268,15 @@ impl TomlStore {
     pub fn body(&self, id: &str) -> Option<&BodyFile> {
         let path = rw_part::bodies::path_of(id);
         match &self.parts.get(&path)?.holds {
-            Holds::Body(b) => Some(b),
+            Holds::Body(b, _) => Some(b),
             _ => None,
         }
     }
 
     /// Every body made by another program, by id, with its file.
-    pub fn bodies(&self) -> impl Iterator<Item = (&BodyFile, &Arc<str>)> {
+    pub fn bodies(&self) -> impl Iterator<Item = (&BodyFile, &Arc<[u8]>)> {
         self.parts.values().filter_map(|f| match &f.holds {
-            Holds::Body(b) => Some((b, &f.text)),
+            Holds::Body(b, bytes) => Some((b, bytes)),
             _ => None,
         })
     }

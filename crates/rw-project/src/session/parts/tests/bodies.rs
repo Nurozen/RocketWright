@@ -11,7 +11,7 @@ use super::told::{copies, open_keeping, turn};
 use super::*;
 
 /// Not STEP: the stand-in makes up a cube from how long a file is.
-const SMALL: &str = "a file of a cube";
+pub(super) const SMALL: &str = "a file of a cube";
 const LARGE: &str = "a file of a cube, and it is longer";
 
 fn step(d: &TempDir, name: &str, text: &str) -> String {

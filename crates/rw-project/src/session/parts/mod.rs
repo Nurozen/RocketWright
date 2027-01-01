@@ -630,7 +630,7 @@ impl Session {
     /// the kernel.
     pub(super) fn give_files(&self, store: &mut TomlStore) {
         store.set_fonts(self.library.fonts.clone());
-        let bodies = store.bodies().map(|(f, text)| (f, text.clone().into()));
+        let bodies = store.bodies().map(|(f, bytes)| (f, bytes.clone()));
         let fonts = store.fonts().values().map(|f| (&f.file, f.bytes.clone()));
         self.parts.cache.hold(bodies.chain(fonts));
     }

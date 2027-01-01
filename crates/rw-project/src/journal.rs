@@ -29,9 +29,8 @@ use std::path::{Path, PathBuf};
 use rw_api::{HistoryStep, Origin, PartStepRecord, StepMetrics};
 use serde::{Deserialize, Serialize};
 
-use crate::fsutil;
 use crate::history::{History, HistoryError, Snapshot, StepMeta};
-use crate::layout;
+use crate::{fsutil, layout, text};
 
 /// The journal of a commit under way, relative to the project.
 pub const JOURNAL: &str = ".rw/journal.json";
@@ -242,10 +241,10 @@ impl Journal {
                 Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
                 Err(e) => return Err(JournalError::File(w.staged.clone(), e)),
             };
-            match String::from_utf8(bytes) {
-                Ok(t) if content_hash(t.as_bytes()) == w.hash => out.push(t),
-                _ => return Ok(None),
+            if content_hash(&bytes) != w.hash {
+                return Ok(None);
             }
+            out.push(text::decode(&bytes));
         }
         Ok(Some(out))
     }
@@ -375,9 +374,10 @@ fn prepare(
             });
             continue;
         };
+        let bytes = text::bytes(text);
         let (dir, _) = split(&c.path);
         at(&c.path, staging.make_dir(&folder(root, &c.path)))?;
-        let file = at(&c.path, fsutil::stage(&root.join(&c.path), text.as_bytes()))?;
+        let file = at(&c.path, fsutil::stage(&root.join(&c.path), &bytes))?;
         let name = file
             .file_name()
             .unwrap_or_default()
@@ -392,7 +392,7 @@ fn prepare(
             } else {
                 format!("{dir}/{name}")
             },
-            hash: content_hash(text.as_bytes()),
+            hash: content_hash(&bytes),
         });
     }
     sync_folders(root, journal.write.iter().map(|w| w.staged.as_str()));
@@ -431,7 +431,7 @@ fn finish(
             }
             // As expected, or deleted from outside: no text to lose.
             Found::File(_) | Found::Nothing => {
-                at(&w.path, fsutil::write_atomic(&abs, text.as_bytes()))?;
+                at(&w.path, fsutil::write_atomic(&abs, &text::bytes(text)))?;
             }
             Found::Folder => conflicts.push(ConflictCopy {
                 path: w.path.clone(),

@@ -54,7 +54,7 @@ use crate::library::{Library, manifest_lib};
 use crate::lock::{LockError, ProjectLock};
 use crate::runs::RunStore;
 use crate::store::TomlStore;
-use crate::{clock, fsutil};
+use crate::{clock, fsutil, text};
 
 /// Resources a recorded mutation changes (`rw://project/*`).
 pub const URI_MODEL: &str = "rw://project/model";
@@ -382,8 +382,9 @@ fn patch_error(e: PatchError) -> ApiError {
     )
 }
 
+/// Of the file `s` is the text of.
 fn blake3_hex(s: &str) -> String {
-    blake3::hash(s.as_bytes()).to_hex().to_string()
+    blake3::hash(&text::bytes(s)).to_hex().to_string()
 }
 
 // ---- session ------------------------------------------------------------------
@@ -1225,16 +1226,32 @@ impl Session {
         self.patch(&ops, i.dry_run, ctx, "component_move", title)
     }
 
-    /// What has to be written for the sources to be `snap`. It is compared with
-    /// the disk, not the last good text: a corrupted file the session still
-    /// knows as good is repaired by a restore.
-    fn writes_to(&self, snap: &BTreeMap<String, String>) -> Vec<(String, Option<String>)> {
+    /// What has to be written for the sources to be `snap`, which `next` was
+    /// read from. It is compared with the disk, not the last good text: a
+    /// corrupted file the session still knows as good is repaired by a restore.
+    fn writes_to(
+        &self,
+        snap: &BTreeMap<String, String>,
+        next: &mut TomlStore,
+    ) -> Vec<(String, Option<String>)> {
         let mut writes = Vec::new();
         for (p, t) in snap {
-            let on_disk = std::fs::read_to_string(self.root.join(p)).ok();
-            if on_disk.as_ref() != Some(t) {
-                writes.push((p.clone(), Some(t.clone())));
+            let on_disk = std::fs::read(self.root.join(p)).ok();
+            let now = on_disk.as_deref().map(text::decode);
+            if now.as_ref() == Some(t) {
+                continue;
             }
+            // A step or a copy from before they held every byte: it has this
+            // very file, as far as it could say it.
+            if let (Some(b), Some(now)) = (&on_disk, &now)
+                && t.contains(char::REPLACEMENT_CHARACTER)
+                && String::from_utf8_lossy(b) == *t
+                && self.known.get(p) == Some(now)
+                && next.insert(p.clone(), now).is_ok()
+            {
+                continue;
+            }
+            writes.push((p.clone(), Some(t.clone())));
         }
         for p in self.known.keys() {
             if !snap.contains_key(p) {
@@ -1250,7 +1267,7 @@ impl Session {
         dry_run: bool,
         ctx: &CallCtx,
     ) -> Result<MutationOut, ApiError> {
-        let (next, snap) = self.store_at(version)?;
+        let (mut next, snap) = self.store_at(version)?;
         if let Some(bad) = snap.keys().find(|p| !layout::is_safe_rel(p)) {
             return Err(err(
                 ApiErrorCode::InvalidInput,
@@ -1259,7 +1276,7 @@ impl Session {
                 ),
             ));
         }
-        let writes = self.writes_to(&snap);
+        let writes = self.writes_to(&snap, &mut next);
         let title = ctx
             .label
             .clone()
@@ -1398,7 +1415,7 @@ impl Session {
                 let abs = self.root.join(p);
                 match t {
                     Some(t) => {
-                        fsutil::write_atomic(&abs, t.as_bytes()).map_err(|e| io_err(p, e))?;
+                        fsutil::write_atomic(&abs, &text::bytes(t)).map_err(|e| io_err(p, e))?;
                         self.own_writes.insert(p.clone(), Some(blake3_hex(t)));
                     }
                     None => {
@@ -1558,13 +1575,11 @@ impl Session {
     fn held(&self, path: &str) -> Option<String> {
         let known = self.known_on_disk(path);
         if let Ok(b) = std::fs::read(self.root.join(path))
-            && (self.external.contains_key(path)
-                // The text of a file that is not UTF-8 is not its bytes.
-                || known.is_some_and(|k| *k == String::from_utf8_lossy(&b)))
+            && (self.external.contains_key(path) || known.is_some_and(|k| *k == text::decode(&b)))
         {
             return Some(journal::content_hash(&b));
         }
-        known.map(|k| journal::content_hash(k.as_bytes()))
+        known.map(|k| journal::content_hash(&text::bytes(k)))
     }
 
     /// Finishes a commit that failed after its journal was written. The

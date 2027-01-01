@@ -33,6 +33,8 @@ use gix::refs::transaction::PreviousValue;
 use rw_api::{FileChange, FileStatus, HistoryStep, Origin, PartStepRecord, Revision, StepMetrics};
 use serde::{Deserialize, Serialize};
 
+use crate::text;
+
 /// The linear step ref.
 pub const HISTORY_REF: &str = "refs/rw/history";
 /// Prefix of revision refs (`refs/rw/rev/07`).
@@ -46,7 +48,8 @@ const STEP_TRAILER: &str = "Rw-Step: ";
 const REV_TRAILER: &str = "Rw-Rev: ";
 const CAS_ATTEMPTS: u32 = 50;
 
-/// A snapshot: project-relative path → file text.
+/// A snapshot: project-relative path → file text ([`crate::text`]; the blobs
+/// are the files byte for byte).
 pub type Snapshot = BTreeMap<String, String>;
 
 #[derive(Debug, thiserror::Error)]
@@ -197,7 +200,7 @@ impl History {
                         .insert(rest.to_string(), text.clone());
                 }
                 None => {
-                    let id = repo.write_blob(text.as_bytes()).map_err(git)?.detach();
+                    let id = repo.write_blob(text::bytes(text)).map_err(git)?.detach();
                     blobs.insert(path.clone(), id);
                 }
             }
@@ -275,7 +278,7 @@ impl History {
         let mut out = Snapshot::new();
         for (path, oid) in self.tree_blobs(tree)? {
             let blob = repo.find_blob(oid).map_err(git)?;
-            out.insert(path, String::from_utf8_lossy(&blob.data).into_owned());
+            out.insert(path, text::decode(&blob.data));
         }
         Ok(out)
     }

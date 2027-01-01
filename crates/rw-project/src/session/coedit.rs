@@ -209,7 +209,7 @@ impl Session {
     ) -> Result<MutationOut, ApiError> {
         let files = self.snapshot_files(&i.id)?;
         let (mut next, texts, said) = Self::snapshot_sources(&files);
-        let mut writes = self.writes_to(&texts);
+        let mut writes = self.writes_to(&texts, &mut next);
         for path in self.known.keys() {
             if files.sources.contains_key(path) && !texts.contains_key(path) {
                 writes.retain(|(p, _)| p != path);
