@@ -50,12 +50,16 @@ enum Told {
     NotChecked(String),
 }
 
-/// The tubes `c` is in, the nearest above it first.
-pub(super) fn tubes_of<'m>(model: &'m EvaluatedModel, c: &EvalComponent) -> Vec<&'m EvalComponent> {
+/// The tubes `c` is in, the nearest above it first. The tube in front, which a
+/// body tube is only fixed to, holds nothing of what is in that one.
+pub(super) fn tubes_of<'m>(
+    model: &'m EvaluatedModel,
+    c: &'m EvalComponent,
+) -> Vec<&'m EvalComponent> {
     let mut out = Vec::new();
-    let mut up = (c.containment == AnchorKind::Inner)
-        .then_some(c.parent.as_deref())
-        .flatten();
+    let holder =
+        |c: &'m EvalComponent| (c.parent.as_deref()).filter(|_| c.containment == AnchorKind::Inner);
+    let mut up = holder(c);
     while let Some(t) = up.and_then(|id| model.components.iter().find(|c| c.id == id)) {
         if matches!(
             t.shape,
@@ -63,7 +67,7 @@ pub(super) fn tubes_of<'m>(model: &'m EvaluatedModel, c: &EvalComponent) -> Vec<
         ) {
             out.push(t);
         }
-        up = t.parent.as_deref();
+        up = holder(t);
     }
     out
 }

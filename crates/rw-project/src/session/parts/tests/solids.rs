@@ -275,6 +275,29 @@ fn a_part_on_the_wall_of_a_tube_inside_does_not_go_through_the_body() {
     assert_eq!(usual(&mut s).solids.unwrap().fits, []);
 }
 
+/// The tube in front holds nothing of what is in the one behind it.
+#[test]
+fn a_part_outside_the_second_of_two_tubes_is_held_to_that_one() {
+    let (_d, _, mut s) = project("so-stacked", &[("a", cube("10 mm", ""))]);
+    let second = json!({ "op": "add", "path": "/c/second", "value": {
+        "type": "body_tube", "material": "test_pla", "length": "100 mm", "od": "42 mm", "id": "40 mm",
+        "attach": { "to": "body.aft", "at": "fore" }
+    }});
+    let mut one = add("one", "a", "20 mm");
+    one["value"]["attach"]["to"] = json!("second.fore");
+    one["value"]["mount"] =
+        json!({ "on": "second.axis", "offset": { "x": "30 mm", "y": "60 mm" } });
+    patch(&mut s, json!([material(), second, one])).unwrap();
+    let r = usual(&mut s);
+    assert!(
+        r.diagnostics.iter().any(|d| d.code == "RW-E159"),
+        "{:?}",
+        found(&r)
+    );
+    assert!(!r.diagnostics.iter().any(|d| d.code == "RW-W158"));
+    assert_eq!(r.solids.unwrap().fits[0].tube, "second");
+}
+
 /// What hangs on a motor tube and is beside it is in the tube around both.
 #[test]
 fn a_part_beside_an_inner_tube_is_held_to_the_one_around_it() {
