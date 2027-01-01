@@ -73,6 +73,25 @@ const grown = ({ min, max }: { min: P2; max: P2 }, by: number, least = 5): [P2, 
   ];
 };
 
+/** A step of the keys that move the view: an eighth of a right angle, and pixels. */
+const TURN = Math.PI / 16;
+const SLIDE_PX = 40;
+
+/**
+ * How a key moves the view: + and - closer and further, Shift and an arrow
+ * turned, Alt with them slid. A sketch is looked at square, so it is not
+ * turned, and there = begins an expression.
+ */
+export function steering(e: Pick<KeyboardEvent, "key" | "shiftKey" | "altKey">, sketching: boolean): Parameters<PreviewView["steer"]>[0] | null {
+  if (!e.altKey && (e.key === "+" || (e.key === "=" && !sketching))) return { closer: 1.2 };
+  if (!e.altKey && (e.key === "-" || e.key === "_")) return { closer: 1 / 1.2 };
+  const [x, y] = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key] ?? [0, 0];
+  if (!e.shiftKey || (x === 0 && y === 0)) return null;
+  // What is looked at goes with the arrow.
+  if (e.altKey) return { slide: [0 - x! * SLIDE_PX, 0 - y! * SLIDE_PX] };
+  return sketching ? null : { turn: [0 - x! * TURN, 0 - y! * TURN] };
+}
+
 /** A part that is drawn on is whole. */
 const cutOf = (ui: PartsUi, store: AppStore) => ({ ...ui.get().section, ...(store.getState().parts.sketch?.fields == null ? {} : { on: false }) });
 
@@ -364,7 +383,14 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   latest.current = model;
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !pageKey(e) || overlayOpen(document)) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || !pageKey(e) || overlayOpen(document)) return;
+      const by = steering(e, store.getState().parts.sketch?.fields != null);
+      if (by !== null && (by.closer !== undefined || e.target === canvasRef.current || e.target === document.body)) {
+        e.preventDefault();
+        viewRef.current?.steer(by);
+        return;
+      }
+      if (e.altKey || e.shiftKey) return;
       if (e.code === "KeyF") fit();
       else if (store.getState().parts.sketch !== null) {
         if (e.code !== "KeyN") return;

@@ -38,6 +38,9 @@ const MARKS_PX = 52;
 /** A step of the arrow keys; Alt takes the small one. */
 const KEY_PX = 8;
 
+/** Right and down by a step, as an arrow key says. */
+const arrow = (key: string, step: number): [number, number] => [key === "ArrowRight" ? step : key === "ArrowLeft" ? -step : 0, key === "ArrowDown" ? step : key === "ArrowUp" ? -step : 0];
+
 export interface SketchViewProps {
   store: AppStore;
   ui: SketchUi;
@@ -59,6 +62,8 @@ interface Pointer {
   y: number;
   /** Shift: what is under it is taken for nothing but the place. */
   free: boolean;
+  /** The arrow keys put it here, so the place is shown: no cursor is there. */
+  keyed?: true;
 }
 
 export function SketchView({ store, ui, sketch, view, host, at, base, onFit, frame }: SketchViewProps) {
@@ -69,6 +74,8 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
   const [pointer, setPointer] = useState<Pointer | null>(null);
   const [box, setBox] = useState<{ from: Pointer; to: Pointer } | null>(null);
   const [near, setNear] = useState<string | null>(null);
+  /** What the keys have taken hold of, and where. */
+  const [grip, setGrip] = useState<{ of: string; from: P2 } | null>(null);
   const camera = view.current?.pickCamera() ?? null;
   const sheet = camera === null ? null : sheetOf(at ?? SHEET, camera);
   const all = useMemo(() => geometryNow(deck), [deck, sketch.fields, sketch.solved, sketch.drawn]);
@@ -93,6 +100,8 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
 
   useEffect(() => {
     ui.reset();
+    // The next one begins with nothing in hand, while its plane is chosen too.
+    return () => ui.reset();
   }, [ui, sketch.part, sketch.feature === null]);
 
   /** The pointer is here, by hand or by the arrow keys. */
@@ -278,6 +287,15 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
       const canvas = host.current?.querySelector("canvas") ?? null;
       const atView = e.target === canvas || e.target === document.body;
       const take = (): void => e.preventDefault();
+      const letGo = (): void => {
+        setGrip(null);
+        void store.getState().parts.drag(null);
+      };
+      if (grip !== null && (e.key === "Escape" || e.key === "Enter" || e.code === "KeyG")) {
+        take();
+        letGo();
+        return;
+      }
       if (e.key === "Escape") {
         take();
         // A curve that goes on is done when it is left, as a run of lines is.
@@ -289,10 +307,16 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
         return;
       }
       if (e.key.startsWith("Arrow") && atView && canvas !== null) {
+        // Both slide the view.
+        if (e.altKey && e.shiftKey) return;
         take();
         const step = e.altKey ? 1 : KEY_PX;
         const from = pointer ?? { x: canvas.clientWidth / 2 || (sheet?.w ?? 0) / 2, y: canvas.clientHeight / 2 || (sheet?.h ?? 0) / 2, free: false };
-        goTo({ x: from.x + (e.key === "ArrowRight" ? step : e.key === "ArrowLeft" ? -step : 0), y: from.y + (e.key === "ArrowDown" ? step : e.key === "ArrowUp" ? -step : 0), free: e.shiftKey });
+        const [dx, dy] = arrow(e.key, step);
+        const to = { x: from.x + dx, y: from.y + dy, free: e.shiftKey, keyed: true as const };
+        goTo(to);
+        const q = grip === null ? null : place(to);
+        if (q !== null) void store.getState().parts.drag({ of: grip!.of, from: grip!.from, to: q });
         return;
       }
       if (e.altKey) return;
@@ -320,6 +344,12 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
         return;
       }
       if (e.shiftKey) return;
+      if (e.code === "KeyG" && atView) {
+        take();
+        const q = pointer === null ? null : place(pointer);
+        if (q !== null && s.tool === "select" && over !== null && over.builtIn !== true && !sketch.stale && !sketch.working) setGrip({ of: over.id, from: q });
+        return;
+      }
       if (e.code === "KeyQ") {
         take();
         construction(deck);
@@ -430,7 +460,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
           return c === null ? null : <circle key={i} className="rw-sketch__placed" cx={c.x} cy={c.y} r={3} />;
         })}
         {snap !== null && <SnapMark sheet={sheet} snap={snap} />}
-        {pointer !== null && (d !== null || state.tool !== "select") && <Cross at={snap === null ? pointer : (sheet.to(snap.at) ?? pointer)} />}
+        {pointer !== null && (d !== null || state.tool !== "select" || pointer.keyed === true) && <Cross at={snap === null ? pointer : (sheet.to(snap.at) ?? pointer)} />}
         {box !== null && <rect className="rw-sketch__box" data-testid="sketch.box" data-mode={box.to.x >= box.from.x ? "inside" : "touch"} x={Math.min(box.from.x, box.to.x)} y={Math.min(box.from.y, box.to.y)} width={Math.abs(box.to.x - box.from.x)} height={Math.abs(box.to.y - box.from.y)} />}
       </svg>
       <div className="rw-sketch__labels">
@@ -481,7 +511,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
       {text !== undefined && <TextPanel key={text.id} deck={deck} id={text.id} sketch={sketch} />}
       {state.tool === "project" && <ProjectPanel deck={deck} why={state.wordingWhy} />}
       {state.tool === "import" && <ImportPanel deck={deck} onDone={onFit} />}
-      <SketchStatus deck={deck} sketch={sketch} known={at !== null} hint={state.field !== null ? (state.field.twice ? "" : "Type a size or an expression; Enter accepts, Escape leaves it") : under !== null ? `${base!.words.full(under)}${under.name === "" ? ": it has no lasting name, so nothing can follow it" : ""}` : hintOf(d, state.tool, state.picks.length, over === null ? null : thingWords(sketch.fields, over.id))} />
+      <SketchStatus deck={deck} sketch={sketch} known={at !== null} hint={state.field !== null ? (state.field.twice ? "" : "Type a size or an expression; Enter accepts, Escape leaves it") : under !== null ? `${base!.words.full(under)}${under.name === "" ? ": it has no lasting name, so nothing can follow it" : ""}` : grip !== null ? `The arrows move ${thingWords(sketch.fields, grip.of).toLowerCase()}; G lets go` : hintOf(d, state.tool, state.picks.length, over === null ? null : thingWords(sketch.fields, over.id))} />
     </div>
   );
 }
@@ -704,6 +734,13 @@ function DimensionLabel({ deck, sheet, dimension: x, all, offset, gap, sketch, u
       }}
       onDoubleClick={open}
       onKeyDown={(e) => {
+        if (e.key.startsWith("Arrow")) {
+          e.preventDefault();
+          e.stopPropagation();
+          const [a, b] = [sheet.from(0, 0), sheet.from(...arrow(e.key, e.altKey ? 1 : KEY_PX))];
+          if (a !== null && b !== null) ui.set({ labels: { ...ui.get().labels, [x.id]: add(offset, sub(b, a)) } });
+          return;
+        }
         if (e.key !== "Enter" && e.key !== "F2") return;
         e.preventDefault();
         e.stopPropagation();

@@ -12,10 +12,10 @@ import type { PartScene } from "./partScene.ts";
 
 export const SIZE = { w: 800, h: 600 };
 
-export const canvas = { backend: "webgl", look: null as PreviewLook | null, scene: null as PartScene | null, kept: [] as boolean[], fits: 0, frames: 0 };
+export const canvas = { backend: "webgl", look: null as PreviewLook | null, scene: null as PartScene | null, kept: [] as boolean[], fits: 0, frames: 0, steered: [] as object[] };
 
 export function resetCanvas(): void {
-  Object.assign(canvas, { backend: "webgl", look: null, scene: null, kept: [], fits: 0, frames: 0 });
+  Object.assign(canvas, { backend: "webgl", look: null, scene: null, kept: [], fits: 0, frames: 0, steered: [] });
 }
 
 export const scene = (): PartScene => canvas.scene!;
@@ -46,6 +46,7 @@ export class PreviewView {
     canvas.fits++;
     this.invalidate();
   };
+  steer = (by: object) => void canvas.steered.push(by);
   basis = () => cameraBasis(canvas.look!.pose!);
   pickCamera = (): PickCamera => {
     const { dir, up } = canvas.look!.pose!;

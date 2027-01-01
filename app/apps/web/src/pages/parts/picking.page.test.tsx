@@ -240,6 +240,24 @@ describe("the menu on what is pointed at", () => {
 });
 
 describe("keys of the view", () => {
+  it("turns, slides and nears the view by the keys, and leaves the arrows alone to step", async () => {
+    await openPage();
+    const view = document.querySelector("[data-testid='parts.view'] canvas")!;
+    await key("ArrowRight", { shiftKey: true }, view);
+    await key("ArrowDown", { shiftKey: true, altKey: true }, view);
+    await key("+", { shiftKey: true });
+    await key("-");
+    expect(canvas.steered).toEqual([{ turn: [Math.PI / 16, 0] }, { slide: [0, 40] }, { closer: 1.2 }, { closer: 1 / 1.2 }]);
+    expect(q("parts.tip")).toBeNull();
+    await key("ArrowRight", {}, view);
+    expect(canvas.steered).toHaveLength(4);
+    expect(q("parts.tip")).not.toBeNull();
+    // Not from a field, which takes them as typed.
+    const field = document.querySelector<HTMLInputElement>("[data-testid='parts.param.value']")!;
+    await key("+", {}, field);
+    expect(canvas.steered).toHaveLength(4);
+  });
+
   it("F fits, N looks square at the picked face, M measures, and none of them fires while a field has the focus", async () => {
     const { ui } = await openPage();
     const field = document.querySelector<HTMLInputElement>("[data-testid='parts.param.value']")!;

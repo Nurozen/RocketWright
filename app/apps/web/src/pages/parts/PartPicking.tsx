@@ -239,7 +239,8 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     const canvas = host.current?.querySelector("canvas");
     if (canvas == null) return;
     const onKey = (e: KeyboardEvent): void => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // Shift and the arrows turn the view (PartView).
+      if (e.metaKey || e.ctrlKey || e.altKey || (e.shiftKey && e.key.startsWith("Arrow"))) return;
       const h = ui.hover.get();
       const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
       if (step !== 0 && all.length > 0) {

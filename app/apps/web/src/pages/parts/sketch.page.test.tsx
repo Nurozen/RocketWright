@@ -338,6 +338,32 @@ describe("a sketch", () => {
     expect(sheet()).toMatchObject({ tool: "constrain:concentric", picks: [] });
   });
 
+  it("moves what can still move, and a size's number, by the keys as the pointer does", async () => {
+    const { drawn, sheet, parts } = await open();
+    await edit("f6");
+    const at = (id: string) => (drawn().entities.find((e) => e.id === id) as { at: P2 }).at;
+    await over([24, 20]);
+    await key("g", {}, view());
+    expect(q("sketch.hint")!.textContent).toMatch(/^The arrows move .*; G lets go$/);
+    const was = at("p3");
+    for (let i = 0; i < 3; i++) await key("ArrowRight", {}, view());
+    await key("g", {}, view());
+    await settle();
+    expect(at("p3")[0]).toBeGreaterThan(was[0]);
+    expect(parts().sketch!.past).toHaveLength(1);
+    expect(q("sketch.hint")?.textContent ?? "").not.toContain("lets go");
+    // On nothing there is nothing to hold.
+    await over([-20, -20]);
+    await key("g", {}, view());
+    expect(q("sketch.hint")?.textContent ?? "").not.toContain("lets go");
+    const label = q("sketch.dimension")!;
+    await key("ArrowDown", {}, label);
+    const [low] = [sheet().labels["d13"]!];
+    await key("ArrowDown", { altKey: true }, label);
+    expect(low[1]).toBeLessThan(0);
+    expect(sheet().labels["d13"]![1]).toBeLessThan(low[1]);
+  });
+
   it("fits the view to what is drawn by now", async () => {
     await open();
     await edit("f6");

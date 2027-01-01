@@ -251,6 +251,18 @@ export class PreviewView {
     return points;
   }
 
+  /** Moves the camera as a drag or the wheel does, for the keys: turned by angles (rad), slid by pixels, or closer by a factor. */
+  steer(by: { turn?: readonly [number, number]; slide?: readonly [number, number]; closer?: number }): void {
+    const c = this.controls;
+    if (c === null) return;
+    if (by.turn !== undefined) {
+      c.rotateLeft(by.turn[0]);
+      c.rotateUp(by.turn[1]);
+    }
+    if (by.slide !== undefined) c.pan(...by.slide);
+    if (by.closer !== undefined) c.dollyOut(by.closer);
+  }
+
   /** Frames the subject again from where the camera looks now: the person's own turn of it is kept. */
   fitView(): void {
     const { up, back } = this.basis();
