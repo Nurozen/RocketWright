@@ -637,3 +637,17 @@
   row-gap: 10px;
   margin-top: 6px;
 }
+
+.rw-fab-threads {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rw-fab-threads__size {
+  display: block;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}

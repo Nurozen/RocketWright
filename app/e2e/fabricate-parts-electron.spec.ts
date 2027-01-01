@@ -81,9 +81,24 @@ test.describe.serial("custom parts in Fabricate on the desktop", () => {
     await expect(row).toHaveCount(1);
     await expect(row).toHaveAttribute("data-file", "sled.stl");
     await expect(row).toContainText("Electronics sled");
-    // The picture of the solid comes from the worker's mesh.
+    // The picture of the solid is the session's own preview of the part.
     await expect(page.getByTestId("fabricate.files")).not.toHaveAttribute("data-preview-triangles", "0");
     await expect(page.getByTestId("fabricate.files")).toHaveAttribute("data-preview-triangles", /^\d+$/, { timeout: 30_000 });
+
+    // On a bed: the session lays it down and says whether it fits the size given, which the panel has no more for a STEP file.
+    await page.getByTestId("fabricate.placement").selectOption("print");
+    await expect(page.getByTestId("fabricate.bed-fit")).toHaveAttribute("data-fits", "true", { timeout: 30_000 });
+    await page.getByTestId("fabricate.bed.x").fill("1");
+    await page.getByTestId("fabricate.bed.x").press("Enter");
+    await expect(page.getByTestId("fabricate.bed-fit")).toHaveAttribute("data-fits", "false", { timeout: 30_000 });
+    await expect(page.getByTestId("fabricate.warning.lead")).toHaveText("Electronics sled is larger than the print bed.");
+    await format("step").click();
+    await ready();
+    await expect(page.getByTestId("fabricate.bed.x")).toHaveCount(0);
+    await expect(row).toHaveAttribute("data-file", "sled.step");
+    await format("stl").click();
+    await page.getByTestId("fabricate.placement").selectOption("design");
+    await ready();
   });
 
   test("the Parts page exports the open part to STEP", async () => {

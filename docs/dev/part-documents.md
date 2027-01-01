@@ -622,9 +622,11 @@ one step of the history.
   meshes; the worker writes the STEP, and it moves nothing) and compares it with
   `bed`, or with the one of `[cad]`. It chooses no side to print on: down is
   down in the drawing. `export_preview` answers for a part as for components
-  (`session/parts/preview.rs`) and files no row for it. The panel does not offer
-  the placement and the bed yet, and `partPreviews.ts` still draws the preview
-  from the worker's meshes, which are where the part was drawn.
+  (`session/parts/preview.rs`) and files no row for it. So the panel offers the
+  placement and the bed for STL and 3MF only, and never sends `print` with STEP,
+  which the engine refuses. `ExportOut.threads` has the part's threads: one that
+  is not `modelled` is in no file, and the panel, the result and Quick export
+  say that it is still to be tapped or cut.
 
 The Playwright specs `app/e2e/parts-*.spec.ts` and
 `fabricate-parts-electron.spec.ts` run with the stand-in worker that

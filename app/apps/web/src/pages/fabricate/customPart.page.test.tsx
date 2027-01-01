@@ -4,16 +4,13 @@
  * custom part is exported by itself, whether or not a component places it,
  * with the formats the engine says it can be written as.
  */
-import { decodePreviewSolid, type ExportFileRequest, type ExportPreview, type schema } from "@rw/contracts";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import type { ExportFileRequest, schema } from "@rw/contracts";
 import { act } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { componentRef } from "../../state/index.ts";
 import type { RpcLike } from "../../state/rpc.ts";
 import type { AppStore } from "../../state/store.ts";
 import { allByTestId as qa, byTestId as q, renderInto, unmountAll } from "../../testing/render.tsx";
-import type { KernelMeshDeps } from "../../viewport/kernel-source.ts";
 import { clearQuickAnswer, clearQuickPictures, QuickExport, QuickExportContext } from "../assembly/QuickExport.tsx";
 import { exportPart } from "../parts/exportPart.ts";
 import { entry } from "../parts/fixtures.ts";
@@ -21,12 +18,16 @@ import { choiceOf } from "./customPart.ts";
 import { ExportPartsBody, ExportPartsFooter, type ExportParts } from "./ExportPartsPanel.tsx";
 import { FabricatePage } from "./FabricatePage.tsx";
 import { fakeExportClient, kitDry, KIT_COMPONENTS, OPTIONS, sha, storeWith } from "./fixtures.ts";
-import { withPartPreviews } from "./partPreviews.ts";
 import { clearRowThumbs } from "./rowThumbs.ts";
 
 const place = (id: string, document: string, params: object = {}) => ({ id, name: id === "tray" ? "Tray" : "Light carrier", containment: "inner", cut: false, instances: [{}, {}], shape: { type: "part", document, params } });
 const COMPONENTS = [...KIT_COMPONENTS, place("tray", "sled"), place("lights", "carrier", { gap: { value: 0.002, dim: "length" } })] as unknown as schema.EvalComponent[];
 const PARTS = [entry("sled", { name: "Electronics sled", placed_by: ["tray"] }), entry("carrier", { name: "Carrier", placed_by: ["lights"] }), entry("spare", { name: "Spare bracket" })];
+
+const THREADS: schema.PartThread[] = [
+  { feature: "Cap thread", size: "M6", diameter_mm: 6, pitch_mm: 1, length_mm: 12, internal: false, modelled: true },
+  { feature: "Insert", size: "1/4-20 UNC", diameter_mm: 6.35, pitch_mm: 1.27, length_mm: 8, internal: true, modelled: false },
+];
 
 /** What the engine answers for one custom part: no component, where it was drawn, and why a flat file cannot be. */
 function partDry(id: string, format = "stl", bodies = 1): schema.ExportOut {
@@ -102,8 +103,8 @@ describe("a custom part in Fabricate", () => {
     expect(text("fabricate.files.row")).toContain("Spare bracket");
     expect(text("fabricate.summary.file")).toContain("1 body");
     // Only what a custom part has: no children, merge, instances, slots, bed or wall.
-    for (const id of ["include-children", "merge", "instances", "tab-slots", "advanced"]) expect(q(`fabricate.${id}`), id).toBeNull();
-    expect(text("fabricate.placement")).toBe("PlacementAs drawn");
+    for (const id of ["include-children", "merge", "instances", "tab-slots", "advanced", "bed.x", "summary.threads"]) expect(q(`fabricate.${id}`), id).toBeNull();
+    expect((q("fabricate.placement") as HTMLSelectElement).value).toBe("design");
     expect((q("fabricate.tolerance") as HTMLInputElement).value).toBe("0.02");
     expect((q("fabricate.export") as HTMLButtonElement).disabled).toBe(false);
   });
@@ -112,13 +113,13 @@ describe("a custom part in Fabricate", () => {
     const store = storeOf();
     const { client, calls } = fake();
     store.getState().fabricate.setPart("spare");
-    store.getState().fabricate.setPanel({ tolerance: "0.1", bed: ["200", "200", "200"], includeChildren: true, merge: true });
+    store.getState().fabricate.setPanel({ tolerance: "0.1", bed: ["200", "200", "200"], includeChildren: true, merge: true, placement: "print" });
     const asked: ExportFileRequest[] = [];
     await mount(store, client, async (r) => {
       asked.push(r);
       return { canceled: false, out: { ...partDry("spare", "step", 2), dry_run: false }, written: ["/x/spare.step"] };
     });
-    expect(calls[0]!.params).toEqual({ projectId: "p", format: "stl", part: "spare", tolerance: "0.1 mm", dry_run: true });
+    expect(calls[0]!.params).toEqual({ projectId: "p", format: "stl", part: "spare", placement: "print", tolerance: "0.1 mm", bed: ["200 mm", "200 mm", "200 mm"], dry_run: true });
     await act(async () => calls[0]!.resolve(partDry("spare", "stl", 2)));
     // One file for each body, none of them amiss.
     expect(qa("fabricate.files.row").map((r) => r.dataset["status"])).toEqual(["ready", "ready"]);
@@ -127,12 +128,64 @@ describe("a custom part in Fabricate", () => {
     expect(calls[1]!.params).toEqual({ projectId: "p", format: "step", part: "spare", dry_run: true });
     await act(async () => calls[1]!.resolve(partDry("spare", "step", 2)));
     expect(q("fabricate.tolerance")).toBeNull();
+    // Never turned for a printer: another CAD program reads it.
+    expect(text("fabricate.placement")).toBe("PlacementAs drawn");
+    expect(q("fabricate.bed.x")).toBeNull();
     expect(qa("fabricate.files.row").map((r) => r.dataset["status"])).toEqual(["ready"]);
     expect(text("fabricate.summary.file")).toContain("2 bodies · 49 faces");
     await click(q("fabricate.export"));
     await settle();
     expect(asked).toEqual([{ projectId: "p", format: "step", part: "spare", fileNames: ["spare.step"], defaultName: "spare.step", approved: partDry("spare", "step").approval }]);
     expect(text("fabricate.result.settings")).toBe("Export settingsSpare bracketAs drawn · Exact surfaces");
+  });
+
+  it("lays the part on a bed of the person's size, and says by its name that it is too long for it", async () => {
+    const store = storeOf();
+    const { client, calls, previews } = fake();
+    store.getState().fabricate.setPart("spare");
+    await mount(store, client);
+    await act(async () => calls[0]!.resolve(partDry("spare")));
+    await settle();
+    // The picture is of what will be written: the engine is asked about the part as about components.
+    expect(previews).toEqual([{ projectId: "p", format: "stl", part: "spare" }]);
+    await act(async () => {
+      const select = q("fabricate.placement") as HTMLSelectElement;
+      select.value = "print";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(calls[1]!.params).toEqual({ projectId: "p", format: "stl", part: "spare", placement: "print", dry_run: true });
+    const flat = { ...OPTIONS, placement: "print", tolerance_mm: 0.02 } as schema.ExportOptionsUsed;
+    await act(async () => calls[1]!.resolve({ ...partDry("spare"), options: flat }));
+    await settle();
+    expect(previews.at(-1)).toEqual({ projectId: "p", format: "stl", part: "spare", placement: "print" });
+    expect(text("fabricate.bed-fit")).toBe("Fits the 256 × 256 × 256 mm bed");
+    expect((q("fabricate.bed.x") as HTMLInputElement).value).toBe("256");
+    act(() => store.getState().fabricate.setPanel({ bed: ["120", "120", "120"] }));
+    expect(calls[2]!.params).toMatchObject({ bed: ["120 mm", "120 mm", "120 mm"] });
+    const message = "`spare` is 150 x 58 x 33 mm, larger than the 120 x 120 x 120 mm bed along x";
+    await act(async () => calls[2]!.resolve({ ...partDry("spare"), options: { ...flat, bed_mm: [120, 120, 120] }, diagnostics: [{ code: "RW-W301", severity: "warning", message, hint: "pass bed with your printer's size" }] } as schema.ExportOut));
+    expect(text("fabricate.warning.lead")).toBe("Spare bracket is larger than the print bed.");
+    expect(text("fabricate.warning")).toContain("Set your printer's bed size, or split the part in the model.");
+    // The bed is no part of the picture.
+    expect(previews).toHaveLength(2);
+  });
+
+  it("says which threads the file has and which are still to be cut, before and after it is written", async () => {
+    const store = storeOf();
+    const { client, calls } = fake();
+    store.getState().fabricate.setPart("spare");
+    const out = { ...partDry("spare"), threads: THREADS };
+    await mount(store, client, async () => ({ canceled: false, out: { ...out, dry_run: false }, written: ["/x/spare.stl"] }));
+    await act(async () => calls[0]!.resolve(out));
+    const lines = (id: string) => qa(`${id}.line`).map((l) => [l.textContent, l.dataset["tone"]]);
+    const said = [
+      ["Cap thread · M6 thread is in the filePitch 1 mm · 12 mm long", undefined],
+      ["Insert · 1/4-20 UNC thread is not in the file: still to be tappedPitch 1.27 mm · 8 mm long", "warning"],
+    ];
+    expect(lines("fabricate.summary.threads")).toEqual(said);
+    await click(q("fabricate.export"));
+    await settle();
+    expect(lines("fabricate.result.threads")).toEqual(said);
   });
 
   it("lists every custom part once, unused ones too, and takes one or components, not both", async () => {
@@ -217,43 +270,11 @@ describe("ways in", () => {
       </QuickExportContext.Provider>,
     );
     expect(calls[0]!.params).toEqual({ projectId: "p", format: "stl", part: "carrier", dry_run: true });
-    await act(async () => calls[0]!.resolve(partDry("carrier")));
+    await act(async () => calls[0]!.resolve({ ...partDry("carrier"), threads: [THREADS[1]!] }));
+    expect(q("quick-export.threads")!.textContent).toContain("still to be tapped");
     expect(q("quick-export.instances")).toBeNull();
     expect(q("quick-export")!.textContent).toContain("As drawn · Tolerance 0.02 mm");
     expect(q("quick-export.own-values")).not.toBeNull();
     expect(q("quick-export.format.step")!.dataset["state"]).toBe("enabled");
-  });
-});
-
-describe("the preview of a custom part", () => {
-  const wedge = new Uint8Array(readFileSync(join(import.meta.dirname, "../../../../../../crates/rw-part/tests/mesh/wedge.rwmesh")));
-  const KEY = "7ba4b0bb2c82263510178dd53d19c06ac186a4489323fdc5363d95e993e37a7a";
-  const deps: KernelMeshDeps = { fetchMesh: async () => wedge, hash: async () => KEY };
-
-  const ask = async (bodies: number, format: "stl" | "step"): Promise<ExportPreview> => {
-    const asked: string[] = [];
-    const client = { call: async (method: string) => (asked.push(method), { meshes: Array.from({ length: bodies }, (_, i) => ({ body: `f${i}`, key: KEY, bytes: 1 })) }) } as unknown as RpcLike;
-    const out = await withPartPreviews(client, "http://h", deps).call("export.preview", { projectId: "p", format, part: "sled" });
-    expect(asked).toEqual(["part.get"]);
-    return out;
-  };
-
-  it("is the worker's meshes under the names of the export's solids", async () => {
-    expect((await ask(1, "stl")).solids.map((s) => s.name)).toEqual(["sled"]);
-    const apart = (await ask(2, "stl")).solids;
-    expect(apart.map((s) => s.name)).toEqual(["sled-part1", "sled-part2"]);
-    const [one] = (await ask(2, "step")).solids;
-    const half = decodePreviewSolid(apart[0]!);
-    const whole = decodePreviewSolid(one!);
-    expect(one!.name).toBe("sled");
-    expect([whole.positions.length, whole.indices.length]).toEqual([2 * half.positions.length, 2 * half.indices.length]);
-    expect(whole.indices[half.indices.length]).toBe(half.indices[0]! + half.positions.length / 3);
-  });
-
-  it("says when there is nothing to draw, and lets every other question through", async () => {
-    await expect(ask(0, "stl")).rejects.toThrow("not at hand");
-    const { client, previews } = fake();
-    await withPartPreviews(client, "http://h", deps).call("export.preview", { projectId: "p", format: "stl", components: ["body"] });
-    expect(previews).toEqual([{ projectId: "p", format: "stl", components: ["body"] }]);
   });
 });

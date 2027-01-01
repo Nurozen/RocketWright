@@ -57,13 +57,16 @@ export function mmQuantity(text: string | null): string | null {
 /**
  * The part request of the panel: what `export_file` (dry run or real) and
  * `ExportFileRequest` take. Null with nothing chosen: Fabricate never sends
- * an empty selection (R7.4). `part` is a custom part, exported by itself: of
- * the panel's options only the format and a mesh's tolerance are its (R6.11).
+ * an empty selection (R7.4). `part` is a custom part, exported by itself: the
+ * options of a component are not its, and a STEP file has neither facets nor
+ * a place on the bed (R6.11).
  */
 export function partRequest(components: readonly string[], panel: PanelOptions, part: string | null = null): (ExportPartOptions & { format: PartFormat }) | null {
   if (part !== null) {
     const fine = panel.format === "step" ? null : mmQuantity(panel.tolerance);
-    return { format: panel.format, part, ...(fine === null ? {} : { tolerance: fine }) };
+    const placement = isMesh(panel.format) ? panel.placement : null;
+    const bed = placement === "print" ? bedOf(panel) : null;
+    return { format: panel.format, part, ...(placement === null ? {} : { placement }), ...(fine === null ? {} : { tolerance: fine }), ...(bed === null ? {} : { bed }) };
   }
   if (components.length === 0) return null;
   const out: ExportPartOptions & { format: PartFormat } = { format: panel.format, components: [...components] };
@@ -79,11 +82,18 @@ export function partRequest(components: readonly string[], panel: PanelOptions, 
   if (clearance !== null) out.slot_clearance = clearance;
   const minWall = mmQuantity(panel.minWall);
   if (minWall !== null) out.min_wall = minWall;
-  if (panel.bed !== null) {
-    const bed = panel.bed.map(mmQuantity);
-    if (bed.every((b) => b !== null)) out.bed = bed as [string, string, string];
-  }
+  const bed = bedOf(panel);
+  if (bed !== null) out.bed = bed;
   return out;
+}
+
+/** A format a slicer reads: what can be laid on a printer's bed. */
+export const isMesh = (format: PartFormat): boolean => format === "stl" || format === "3mf";
+
+/** The bed as the sidecar takes it; null for its own. */
+function bedOf(panel: PanelOptions): [string, string, string] | null {
+  const sides = (panel.bed ?? []).map(mmQuantity);
+  return sides.length === 3 && sides.every((b) => b !== null) ? (sides as [string, string, string]) : null;
 }
 
 /** The dry run of the panel's request (`export.file` params, less `projectId`). */
@@ -313,9 +323,15 @@ function partOf(solid: OutSolid | undefined, parts: PartNames): { id: string; bo
   return nth === null ? { id: solid.name, body: null } : { id: nth[1]!, body: nth[2]! };
 }
 
-function rowLabel(index: ComponentIndex, parts: PartNames, solid: OutSolid | undefined, file: OutFile): string {
+/** What a solid of a custom part is called, `Bracket` or `Bracket, body 2`; null for a component's. */
+export function partSolidName(solid: OutSolid | undefined, parts: PartNames): string | null {
   const custom = partOf(solid, parts);
-  if (custom !== null) return `${parts.get(custom.id) ?? custom.id}${custom.body === null ? "" : `, body ${custom.body}`}`;
+  return custom === null ? null : `${parts.get(custom.id) ?? custom.id}${custom.body === null ? "" : `, body ${custom.body}`}`;
+}
+
+function rowLabel(index: ComponentIndex, parts: PartNames, solid: OutSolid | undefined, file: OutFile): string {
+  const custom = partSolidName(solid, parts);
+  if (custom !== null) return custom;
   const ids = solid?.component_ids ?? file.component_ids ?? [];
   if (ids.length > 1) return ids.map((id) => nameOf(index, id)).join(" + ");
   const name = nameOf(index, ids[0] ?? baseName(file.path));
@@ -530,20 +546,23 @@ export function pageTitle(o: { merge: boolean; written: number | null; subject?:
   return o.merge ? "Merged preview" : "Export preview";
 }
 
-/** Where a custom part is in its file: the export does not turn it for a printer. */
+/** Where a custom part is in its file: where it was drawn, or set down on the bed with the side down that is down in the drawing. */
 export const AS_DRAWN = "As drawn";
+export const ON_THE_BED = "On the print bed";
+
+const partPlace = (out: ExportOut): string => (out.options?.placement === "print" ? ON_THE_BED : AS_DRAWN);
 
 /** How a custom part's file was made, in words: a STEP file has no facets to be off by. */
 export function partSettings(out: ExportOut): string {
   const mm = out.options?.tolerance_mm ?? 0;
-  return `${AS_DRAWN} · ${mm > 0 ? `Tolerance ${fmtMm(mm)} mm` : "Exact surfaces"}`;
+  return `${partPlace(out)} · ${mm > 0 ? `Tolerance ${fmtMm(mm)} mm` : "Exact surfaces"}`;
 }
 
 /** The line under a preview's heading, which names the part already: how it is placed and what it writes (`Design position · 1 STEP file`). */
 export function previewSubtitle(out: ExportOut | null, format: string, files: number | null): string {
   const flat = format === "dxf" || format === "svg";
   const placement = out?.options?.placement;
-  const how = flat ? "Drawn 1:1" : ofPart(out) ? AS_DRAWN : placement === "design" ? "Design position" : placement === "print" ? "Print orientation" : null;
+  const how = flat ? "Drawn 1:1" : out !== null && ofPart(out) ? partPlace(out) : placement === "design" ? "Design position" : placement === "print" ? "Print orientation" : null;
   const count = files === null ? null : `${files} ${formatLabel(format)} ${files === 1 ? "file" : "files"}`;
   return [how, count].filter((x): x is string => x !== null).join(" · ");
 }
@@ -776,7 +795,7 @@ export function folderLabel(folder: string, keep = Number.POSITIVE_INFINITY): st
 export function settingsLines(out: ExportOut, subject: string): string[] {
   const o = out.options;
   if (o === null || o === undefined) return [subject];
-  if (ofPart(out)) return [subject, partSettings(out)];
+  if (ofPart(out)) return [subject, partSettings(out), ...(o.placement === "print" ? [`Bed ${fmtBed(o.bed_mm)} mm`] : [])];
   const lines = [subject];
   lines.push(o.merge ? "Merged into one solid" : o.instances === "all" ? "Every fin instance" : "One instance per fin set");
   // An outline is drawn flat at 1:1 whatever the placement (the engine does not place it).

@@ -81,18 +81,18 @@ export function geometryPanel(panel: PanelOptions): PanelOptions {
 /**
  * The solids the export writes, as one preview: STL for STL and STEP (the
  * same solids under the same names), 3MF for 3MF (its bed layout). The 3D
- * preview and the row thumbnails both ask this, so one call serves both.
+ * preview and the row thumbnails both ask this, so one call serves both. A
+ * custom part's STEP file is asked as itself: it has its bodies as one solid.
  */
 export function solidsRequest(components: readonly string[], panel: PanelOptions, part: string | null = null): ReturnType<typeof partRequest> {
-  // A custom part's STEP file holds its bodies as one solid; the mesh is the worker's own, whatever the tolerance.
-  if (part !== null) return partRequest([], { ...geometryPanel(panel), tolerance: null }, part);
-  return partRequest(components, { ...geometryPanel(panel), format: panel.format === "3mf" ? "3mf" : "stl" });
+  const own = panel.format === "3mf" || (part !== null && panel.format === "step");
+  return partRequest(components, { ...geometryPanel(panel), format: own ? panel.format : "stl" }, part);
 }
 
 /** The preview request for the panel's state: the solids (`solidsRequest`), or the outline for DXF and SVG. */
 export function previewRequest(components: readonly string[], panel: PanelOptions, part: string | null = null): ReturnType<typeof partRequest> {
   const flat = panel.format === "dxf" || panel.format === "svg";
-  return flat && part === null ? partRequest(components, geometryPanel(panel)) : solidsRequest(components, panel, part);
+  return flat ? partRequest(components, geometryPanel(panel), part) : solidsRequest(components, panel, part);
 }
 
 /**

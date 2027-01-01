@@ -27,6 +27,7 @@ import { fetchPreview } from "../fabricate/previewFetch.ts";
 import { renderSolidThumbs } from "../../render/solidThumbs.ts";
 import { iconFor } from "./ComponentTree.tsx";
 import { FitPhrases } from "../fabricate/FitPhrases.tsx";
+import { ThreadLines } from "../fabricate/ThreadLines.tsx";
 import { instanceCount, openExportPart, QUICK_DEFAULT, QUICK_FORMAT_DESCRIPTION, quickRequest, quickSettings, quickSummary, type QuickChoice } from "./quickExport.ts";
 import "./quickExport.css";
 
@@ -290,6 +291,7 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
             </span>
           </p>
         )}
+        <ThreadLines out={out} testId="quick-export.threads" />
         {refused !== null && (
           <p className="rw-qx__note" data-tone="danger" data-testid="quick-export.refused">
             {refused}
