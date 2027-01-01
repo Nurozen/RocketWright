@@ -1186,6 +1186,9 @@ Quote them; never work out a part's size or volume yourself.
   the side down that is down (-Z) in the drawing, so draw it the way it is to be
   printed or turn it in the slicer. `RW-W301` then says when it is larger than
   the bed, which is `--bed`, or else `bed` of `[cad]` in `rocketwright.toml`.
+  The file has the values of the part's document. Where the rocket gives the
+  part others, `RW-W307` says so, and `--part <id> --component <component>`
+  writes it with those.
   A part with a feature that does not build is not exported, alone or in an
   assembly (`RW-E160`).
 - **Selection.** Repeat `--component` for several parts. `--children` adds
@@ -1499,4 +1502,5 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-W304` | `export-sealed-cavity` | warning | An exported part encloses a sealed cavity, which a printer fills with support or trapped material. |
 | `RW-W305` | `export-step-volume-mismatch` | warning | A STEP solid's volume differs from the mesh of the same part by more than the tolerance allows. |
 | `RW-W306` | `export-bed-row` | warning | The solids of one 3MF file in print placement are laid out in one row along X that is longer than the printer bed (`bed`, 256 x 256 x 256 mm unless set). |
+| `RW-W307` | `export-own-values` | warning | A component of the rocket gives the exported custom part values of its own, and the file has those of the part's document. |
 <!-- /generated:diagnostics -->

@@ -47,7 +47,8 @@ impl Session {
         let id = i.part.as_deref().unwrap_or_default();
         let mut chord = gate(i)?;
         let doc = self.document(id)?.clone();
-        let looked = self.look(id, &doc, GaveUp::IsAnError)?;
+        let (used, name) = self.exported_use(i)?;
+        let looked = self.look_at(&used, &doc, GaveUp::IsAnError, false)?;
         let built =
             (looked.built).ok_or_else(|| bad_answer("a part was looked at and is not there"))?;
         refuse_failed(id, &doc, &built)?;
@@ -81,11 +82,11 @@ impl Session {
             // A STEP file has the part as one solid, however many bodies it is.
             let solids = if i.format == ExportFormat::Step {
                 let s = &built.summary;
-                vec![preview_solid(id, &placed, [s.min, s.max])]
+                vec![preview_solid(&name, &placed, [s.min, s.max])]
             } else {
                 (built.bodies.iter().zip(&placed).enumerate())
                     .map(|(n, (b, mesh))| {
-                        let name = solid_name(id, built.bodies.len(), n);
+                        let name = solid_name(&name, built.bodies.len(), n);
                         preview_solid(&name, std::slice::from_ref(mesh), laid.span(n, b))
                     })
                     .collect()

@@ -2461,8 +2461,9 @@ export interface ExportFileIn {
   /**
    * A custom part of the project (`part_list`) to export by itself, whether
    * or not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when
-   * it is flat, with no component selected. It is written where it was drawn
-   * unless `placement` is `print`. A STEP file has the part's exact surfaces,
+   * it is flat. It has the values of its document; with the id of one component
+   * that places it in `components`, those the component gives it. It is
+   * written where it was drawn unless `placement` is `print`. A STEP file has the part's exact surfaces,
    * also where this build cannot write STEP for components.
    */
   part?: string | null;

@@ -357,6 +357,10 @@ rw export dxf exports/plate.dxf --part camera_plate
 rw export step exports/rocket.step --assembly
 ```
 
+A file has the values of the part's own document. If a component gives the part
+values of its own, the export says so; add `--component` with the name of that
+component to write the part with its values.
+
 The rest of the commands:
 
 | Command | What it does |

@@ -167,14 +167,20 @@ impl Session {
     /// its row is written down before the command goes on ([`super::fill`]), so
     /// that the revision in the answer is the one the part keeps.
     pub(super) fn look_now(&mut self, id: &str) -> Result<Looked, ApiError> {
+        self.look_now_at(&PartUse::plain(id))
+    }
+
+    /// [`Session::look_now`] at a part with the values of `used`.
+    pub(super) fn look_now_at(&mut self, used: &PartUse) -> Result<Looked, ApiError> {
+        let id = used.document.as_str();
         let doc = self.document(id)?.clone();
-        let looked = self.look(id, &doc, GaveUp::IsAnError)?;
-        if !self.file_built(id) {
+        let looked = self.look_at(used, &doc, GaveUp::IsAnError, false)?;
+        if !self.file_built(&used.id()) {
             return Ok(looked);
         }
         // The build may have added records.
         let doc = self.document(id)?.clone();
-        self.look(id, &doc, GaveUp::IsAnError)
+        self.look_at(used, &doc, GaveUp::IsAnError, false)
     }
 
     /// The document of the part `id`, or why there is none.

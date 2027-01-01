@@ -535,7 +535,9 @@ Say which of the three you looked at. If one could not be checked, say that
 too.
 
 To print a part, export_file with `"placement": "print"` lays an `stl` or `3mf`
-of it on the bed, the side down that is down in the drawing.
+of it on the bed, the side down that is down in the drawing. The file has the
+values of the document: for a component that gives the part values of its own
+(`params`), name it in `components` beside `part`.
 
 To give all of it to somebody who works in another CAD program, export it as one
 STEP file: export_file with `{"format": "step", "assembly": true, "path":
