@@ -210,9 +210,20 @@ pub fn operation(name: &str) -> Operation {
     }
 }
 
-/// The kernel's names of the bodies in a list of references.
+/// The references of a list, each once. One body has one name.
+pub fn once(list: &[Reference]) -> Vec<&Reference> {
+    let mut out: Vec<&Reference> = Vec::new();
+    for r in list {
+        if !out.iter().any(|o| o.kind == r.kind && o.name == r.name) {
+            out.push(r);
+        }
+    }
+    out
+}
+
+/// The kernel's names of the bodies in a list of references, each once.
 fn bodies(list: &[Reference], scene: &Scene<'_>) -> Result<Vec<String>, Fault> {
-    each(list, |r| Ok(scene.at(scene.body(r)?).name.clone()))
+    each(once(list), |r| Ok(scene.at(scene.body(r)?).name.clone()))
 }
 
 pub fn body_names(list: &[Reference], scene: &Scene<'_>) -> Result<Vec<BodyName>, Fault> {
@@ -1044,7 +1055,7 @@ pub fn brought_in(
     scene: &Scene<'_>,
 ) -> Result<Vec<(u64, Linked)>, Fault> {
     let mut out = Vec::new();
-    for r in list.iter().filter(|r| r.kind != RefKind::Body) {
+    for r in once(list).into_iter().filter(|r| r.kind != RefKind::Body) {
         let sent = scene.components.map(|c| c.of(r));
         let solids = sent.unwrap_or_else(|| Err(Fault::lost(r, "its shape was not sent")))?;
         if out.len() + solids.len() > 255 {

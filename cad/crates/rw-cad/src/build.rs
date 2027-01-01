@@ -975,12 +975,12 @@ fn asked<'a>(f: &Fields<'a>) -> Asked<'a> {
             .fold(0.0, f64::max),
         of_features: f.choice("of") == "features",
         keep_tools: f.flag("keep_tools"),
-        tools: (f.feature.references("tools").iter())
+        tools: (solids::once(f.feature.references("tools")).iter())
             .filter(|r| r.kind == RefKind::Body)
             .count(),
         join: f.flag("join"),
         copy: f.flag("copy"),
-        bodies: f.feature.references("bodies").len(),
+        bodies: solids::once(f.feature.references("bodies")).len(),
         inside: f.choice("side") == "inside",
         outward: (f.feature.kind == Kind::OffsetFace).then(|| f.number("distance") > 0.0),
     }

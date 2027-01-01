@@ -3,6 +3,8 @@
 
 use std::f64::consts::PI;
 
+use rw_cad::Code;
+
 use super::*;
 
 #[test]
@@ -78,5 +80,50 @@ fn a_feature_that_left_nothing_is_repeated_as_nothing() {
         ));
         let e = failure(&b, "f8");
         assert!(e.message.contains("`f3` makes no solid"), "{e:?}");
+    });
+}
+
+#[test]
+fn a_body_named_twice_is_one_body() {
+    deep(|| {
+        let of = |more: String| {
+            make(&with(
+                block(),
+                [
+                    rect("f3", XY, [100.0, 0.0, 110.0, 10.0]),
+                    extrude("f4", "f3", "new_body", 10.0),
+                    more,
+                ],
+            ))
+        };
+        let twice = "bodies = [{ body = \"f4\" }, { body = \"f4\" }]";
+        let b = of(feature(
+            "f5",
+            "transform",
+            &format!("{twice}\ny = \"30 mm\"\ncopy = true"),
+        ));
+        all_ok(&b);
+        assert_eq!(b.bodies(), ["f2", "f4", "f5"]);
+        close(volume(&b), BLOCK + 2000.0);
+        let b = of(feature("f5", "delete_body", twice));
+        all_ok(&b);
+        assert_eq!(b.bodies(), ["f2"]);
+        let b = of(feature(
+            "f5",
+            "linear_pattern",
+            &format!(
+                "of = \"bodies\"\n{twice}\ndirection = {{ axis = \"y\" }}\ncount = 2\nspacing = \"30 mm\""
+            ),
+        ));
+        all_ok(&b);
+        close(volume(&b), BLOCK + 2000.0);
+        // As a tool, kept or not.
+        let b = of(feature(
+            "f5",
+            "boolean",
+            "operation = \"subtract\"\ntarget = { body = \"f2\" }\ntools = [{ body = \"f4\" }, { body = \"f4\" }]\nkeep_tools = true",
+        ));
+        let e = failure(&b, "f5");
+        assert_ne!(e.code, Code::NotTrusted, "{e:?}");
     });
 }
