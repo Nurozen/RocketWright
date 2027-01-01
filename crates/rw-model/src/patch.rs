@@ -296,6 +296,23 @@ fn op_path(op: &PatchOp) -> &str {
     }
 }
 
+/// An `add` of `value` at `path` one level up, for a table that is not there
+/// yet: `/a/b/c/d = v` is `/a/b/c = {"d": v}`. `None` when that would be
+/// `/<root>/<id>` or above, so a mistyped component, configuration or sim stays
+/// an error.
+#[must_use]
+pub fn nested(path: &str, value: Value) -> Option<(String, Value)> {
+    let (parent, last) = path.rsplit_once('/')?;
+    if parent.matches('/').count() < 3 {
+        return None;
+    }
+    let last = last.replace("~1", "/").replace("~0", "~");
+    Some((
+        parent.to_owned(),
+        Value::Object([(last, value)].into_iter().collect()),
+    ))
+}
+
 /// Applies `ops` atomically to a JSON document (RFC 6902).
 pub fn apply_value(doc: &Value, ops: &[PatchOp]) -> Result<Value, PatchFailure> {
     let mut out = doc.clone();
