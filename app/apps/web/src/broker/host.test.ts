@@ -144,6 +144,7 @@ describe("broker host ops", () => {
     const store = createAppStore();
     const { deps } = fakeViewport();
     const show = (part: string) => answer(req("viewport_show", { part }), store, deps);
+    store.getState().ui.setPartsWorkspace(false);
     expect(await show("sled")).toMatchObject({ ok: false, error: { code: "failed", message: expect.stringContaining("turned off") } });
     store.getState().ui.setPartsWorkspace(true);
     const opened: string[] = [];
