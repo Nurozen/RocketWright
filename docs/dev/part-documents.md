@@ -778,7 +778,13 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
   balance without it would pass for the rocket's.
 - **Nothing is written** until the tick: the edits are one draft, and one step.
   Undo with the panel open takes the draft away and nothing else. A placement
-  the model cannot be worked out with is refused.
+  the model cannot be worked out with is refused. What saves a draft of another
+  kind leaves this one (`draft.placement`) alone. A page change, an export or
+  another part's Placement names it and asks. A direct edit (Units, a rename)
+  is written beside it, and the placement is then tried on the rocket as that
+  left it (`draft.rebase`), unless the edit moved or removed the placed part,
+  which makes it out of date as another writer's would. While the tick's write
+  is on its way, seconds when a face has to be measured first, the panel is off.
 - **Interference and fit** are the check's `solids`. For a part that is being
   moved a second dry run asks for them (`model.patch` with `solids`), 4 to 20 s
   with the real worker, so only once the placement has stood still for

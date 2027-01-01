@@ -152,12 +152,6 @@ export function partResults(id: string, components: readonly Component[], check:
   return { fit, interference, findings };
 }
 
-/** Why the rocket cannot be worked out with the part placed as it is drawn: a size that is no size, or a thing that is not there. Null when it can. */
-export function placementFault(id: string, check: Check | null, answer: DeepReadonly<schema.CheckDelta> | null): string | null {
-  const of = (d: DeepReadonly<schema.Diagnostic>) => d.severity === "error" && ["attach", "mount"].some((k) => d.path === `/c/${id}/${k}` || d.path?.startsWith(`/c/${id}/${k}/`) === true);
-  return (check?.diagnostics.find(of) ?? answer?.new_diagnostics?.find(of))?.message ?? null;
-}
-
 /** The whole rocket's verdict for the status line; of a draft, with its `draftedCheck`. */
 export function rocketVerdict(components: readonly Component[], check: Check | null, units: Units): Verdict {
   const none = missing(check);

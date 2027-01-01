@@ -156,6 +156,9 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     setPlacing(placing): void {
       ctx.patch("ui", { placing });
     },
+    place(placing): Promise<void> {
+      return leaving(() => ctx.patch("ui", { placing }));
+    },
     toldFileNotes(): void {
       ctx.patch("ui", { fileNotes: [] });
     },

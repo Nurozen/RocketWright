@@ -190,6 +190,8 @@ function afterMirrorChange(ctx: SliceCtx, prev: AppState["project"]["snapshot"])
   if (s.draft.ops.length > 0 && s.draft.baseHash !== null && s.draft.baseHash !== hash && !s.draft.stale && !ctx.draftWriting && !passing) {
     ctx.patch("draft", { stale: true });
   }
+  // A draft that was begun before a write of ours was pushed is drawn without that write until here. One that is being written is in these files already.
+  if (snap.files !== prev?.files && prev !== null && s.draft.ops.length > 0 && !ctx.draftWriting && !ctx.get().draft.stale) s.draft.redraw();
 
   // Selection: drop component refs that no longer exist.
   if (snap.evaluated !== null && snap.evaluated !== prev?.evaluated) {

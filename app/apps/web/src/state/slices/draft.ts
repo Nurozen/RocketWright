@@ -6,7 +6,7 @@
 import type { CheckReport, EvaluatedModel, MutationOut, PatchOp, schema } from "@rw/contracts";
 import { libraryMaterials } from "../libraryMaterials.ts";
 import { createMutate, createRemoveComponent, mirrorHash, noteLanded } from "../mutate.ts";
-import type { DeepReadonly, DraftSlice, DraftSolids, Landed, SliceCtx } from "../types.ts";
+import type { DeepReadonly, DraftPlacement, DraftSlice, DraftSolids, Landed, SliceCtx } from "../types.ts";
 import { failureText } from "../writeWords.ts";
 
 /**
@@ -31,9 +31,17 @@ export function coalesce(ops: readonly PatchOp[]): PatchOp[] {
   return out;
 }
 
+/** Why the rocket cannot be worked out with the part placed as the draft has it: a size that is no size, or a thing that is not there. Null when it can, and for a draft of another kind. */
+export function placementFault({ placement, previewCheck, delta }: DeepReadonly<Pick<DraftSlice, "placement" | "previewCheck" | "delta">>): string | null {
+  if (placement === null) return null;
+  const of = (d: DeepReadonly<schema.Diagnostic>) => d.severity === "error" && ["attach", "mount"].some((k) => d.path === `/c/${placement.id}/${k}` || d.path?.startsWith(`/c/${placement.id}/${k}/`) === true);
+  return (previewCheck?.diagnostics.find(of) ?? delta?.new_diagnostics?.find(of))?.message ?? null;
+}
+
 export const EMPTY_DRAFT = {
   ops: [] as PatchOp[],
   label: null,
+  placement: null,
   baseHash: null,
   stale: false,
   preview: null,
@@ -66,6 +74,21 @@ export function createDraftSlice(ctx: SliceCtx): DraftSlice {
     const shown = ctx.landed === null ? {} : { preview: now.preview, previewCheck: now.previewCheck, previewDeferred: now.previewDeferred };
     if (now.ops === sent) ctx.patch("draft", { ...EMPTY_DRAFT, ops: [], ...shown });
     else if (now.ops.length > 0) ctx.patch("draft", { ops: now.ops.filter((op) => !sent.includes(op)), baseHash: out.model_hash });
+    // The push came first, and what is left was last drawn with the written edits on top of themselves.
+    if (ctx.get().draft.ops.length > 0 && mirrorHash(ctx) === out.model_hash) ctx.get().draft.redraw();
+  };
+
+  /** Shows `ops` at once, and asks the session what they do. */
+  const tried = async (ops: PatchOp[], over: Partial<DraftSlice>): Promise<void> => {
+    const { client, projectId } = ctx.conn();
+    const my = ++gen;
+    ctx.patch("draft", { ops, pending: true, error: null, solids: null, ...over, ...preview(ctx, ops, lent) });
+    try {
+      const out = await client.call("model.patch", { projectId, ops, dry_run: true });
+      if (my === gen) ctx.patch("draft", { delta: out.delta, pending: false });
+    } catch (e) {
+      if (my === gen) ctx.patch("draft", { pending: false, error: e instanceof Error ? e.message : String(e) });
+    }
   };
 
   const send = async (): Promise<MutationOut> => {
@@ -100,30 +123,27 @@ export function createDraftSlice(ctx: SliceCtx): DraftSlice {
     ops: [],
     engine: { state: "idle" },
 
-    async edit(ops: PatchOp[], label?: string): Promise<void> {
+    async edit(ops: PatchOp[], label?: string, placement?: DraftPlacement): Promise<void> {
       if (ops.length === 0) return;
-      const { client, projectId } = ctx.conn();
       const s = ctx.get();
       const hash = mirrorHash(ctx);
       // The last commit has landed but its push has not: this draft starts on the commit's model, and the push must not read as another writer.
       const base = ctx.landed !== null && (ctx.landed.from === hash || ctx.landed.through.includes(hash ?? "")) ? ctx.landed.to : hash;
-      const next = coalesce([...s.draft.ops, ...ops]);
-      const my = ++gen;
-      ctx.patch("draft", {
-        ops: next,
+      await tried(coalesce([...s.draft.ops, ...ops]), {
         label: label ?? s.draft.label,
+        placement: placement ?? s.draft.placement,
         baseHash: s.draft.ops.length === 0 ? base : s.draft.baseHash,
-        pending: true,
-        error: null,
-        solids: null,
-        ...preview(ctx, next, lent),
       });
-      try {
-        const out = await client.call("model.patch", { projectId, ops: next, dry_run: true });
-        if (my === gen) ctx.patch("draft", { delta: out.delta, pending: false });
-      } catch (e) {
-        if (my === gen) ctx.patch("draft", { pending: false, error: e instanceof Error ? e.message : String(e) });
-      }
+    },
+
+    rebase(hash: string): void {
+      const { ops } = ctx.get().draft;
+      if (ops.length > 0) void tried(ops, { baseHash: hash, stale: false });
+    },
+
+    redraw(): void {
+      const { ops } = ctx.get().draft;
+      if (ops.length > 0) ctx.patch("draft", preview(ctx, ops, lent));
     },
 
     discard(): void {
@@ -132,6 +152,12 @@ export function createDraftSlice(ctx: SliceCtx): DraftSlice {
     },
 
     commit(): Promise<MutationOut> {
+      const { placement, stale } = ctx.get().draft;
+      if (inFlight === null && placement !== null) {
+        if (stale) return Promise.reject(new Error("The rocket changed while this was being placed."));
+        const fault = placementFault(ctx.get().draft);
+        if (fault !== null) return Promise.reject(new Error(fault));
+      }
       if (inFlight === null) return send();
       const sending = inFlight;
       // Nothing was edited since this write began: that write is the answer.

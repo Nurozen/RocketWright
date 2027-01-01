@@ -6,12 +6,12 @@
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../../shell/Icon.tsx";
-import { useAppState, type AppStore, type Units } from "../../state/index.ts";
+import { placementFault, useAppState, type AppStore, type Units } from "../../state/index.ts";
 import { DiagnosticText, diagnosticPlainText } from "../../ui/DiagnosticText.tsx";
 import { displayUnit, parseLiteral, trimNum } from "../../ui/fields/units.ts";
 import { faceWords } from "../../viewport/componentFaces.ts";
 import { isZero, mateChoices, mateWords, onAxis, onWall, ownFrames, sourceOf } from "./placement.ts";
-import { draftedCheck, partResults, placementFault, type Tone, type Verdict } from "./placementCheck.ts";
+import { draftedCheck, partResults, type Tone, type Verdict } from "./placementCheck.ts";
 import type { OpenPlacement } from "./usePlacement.ts";
 import "./placement.css";
 
@@ -142,6 +142,10 @@ export function PlacementPanel({ store, open }: { store: AppStore; open: OpenPla
 
   // The keys of the panel work as soon as it is open.
   useEffect(() => root.current?.focus({ preventScroll: true }), [open.id]);
+  // While it is written its fields are off, which takes the keys from whichever had them.
+  useEffect(() => {
+    if (!open.saving && document.activeElement === document.body) root.current?.focus({ preventScroll: true });
+  }, [open.saving]);
 
   const { on } = value;
   const target = components.find((c) => c.id === on.component);
@@ -162,7 +166,7 @@ export function PlacementPanel({ store, open }: { store: AppStore; open: OpenPla
   const tilted = axial && !isZero(value.turn) && !reversed;
   const flip = () => open.change(axial ? { turn: reversed ? "" : "180 deg" } : { flip: !value.flip });
 
-  const fault = open.edited ? placementFault(open.id, draft.previewCheck, draft.delta) : null;
+  const fault = open.edited ? placementFault(draft) : null;
   const problem = draft.error ?? draft.previewError ?? fault;
   const checked = open.edited ? draftedCheck(draft.previewCheck ?? saved, draft.solids, problem) : saved;
   const results = partResults(open.id, components, checked, units);
@@ -190,14 +194,14 @@ export function PlacementPanel({ store, open }: { store: AppStore; open: OpenPla
         <h2 id={titleId} title={open.isNew ? open.name : undefined}>
           {open.isNew ? `Place ${open.name}` : "Placement"}
         </h2>
-        <button type="button" className="rw-icon-button rw-place__cancel" data-testid="placement.cancel" aria-label="Cancel" title="Cancel (Escape)" onClick={open.cancel}>
+        <button type="button" className="rw-icon-button rw-place__cancel" data-testid="placement.cancel" aria-label="Cancel" title="Cancel (Escape)" disabled={open.saving} onClick={open.cancel}>
           <Icon name="close" size={16} />
         </button>
         <button type="submit" className="rw-place__accept" data-testid="placement.accept" aria-label="Accept" title="Accept (Enter)" disabled={blocked}>
           <Icon name={open.saving ? "spinner" : "check"} size={18} className={open.saving ? "rw-spin" : undefined} />
         </button>
       </header>
-      <div className="rw-place__body">
+      <fieldset className="rw-place__body" disabled={open.saving}>
         {draft.stale && open.edited && (
           <div className="rw-place__said" role="alert" data-testid="placement.stale">
             <p>The rocket changed while you were placing this.</p>
@@ -331,7 +335,7 @@ export function PlacementPanel({ store, open }: { store: AppStore; open: OpenPla
             ))}
           </ul>
         )}
-      </div>
+      </fieldset>
     </form>
   );
 }

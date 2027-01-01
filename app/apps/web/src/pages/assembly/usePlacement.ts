@@ -4,12 +4,12 @@
  * which is one step of the design history whatever was tried before it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { componentRef, useAppState, type AppStore, type Placing } from "../../state/index.ts";
+import { componentRef, placementFault, useAppState, type AppStore, type Placing } from "../../state/index.ts";
 import type { ComponentFaces, FaceSet } from "../../viewport/componentFaces.ts";
 import type { MateTarget } from "../../viewport/mates.ts";
 import type { SourceFilesLike } from "../components/source.ts";
 import { componentIdFor, documentWords, firstPlacement, followers, newPartOps, placementOps, readPlacement, type Component, type Placement } from "./placement.ts";
-import { flightNumbers, placementFault } from "./placementCheck.ts";
+import { flightNumbers } from "./placementCheck.ts";
 import { overlayOpen } from "./partOps.ts";
 import { useFaces, type Faces } from "./useFaces.ts";
 import { selectedComponentIds } from "../../state/slices/selection.ts";
@@ -46,6 +46,7 @@ export interface OpenPlacement {
   again(): void;
   commit(): Promise<void>;
   cancel(): void;
+  /** The tick was pressed: until the answer, nothing of it can be changed or given up. */
   saving: boolean;
 }
 
@@ -80,20 +81,20 @@ export function usePlacement(store: AppStore, source: ComponentFaces | null = nu
   }, [placing, components, files]);
 
   const own = mine !== null && mine.of === placing ? mine : null;
-  const label = start === null ? "" : `Place ${start.name}`;
+  const settling = useRef(false);
 
   const show = useCallback(
     async (value: Placement, material: string | null): Promise<void> => {
-      if (placing === null || start === null) return;
+      if (placing === null || start === null || settling.current) return;
       setMine({ of: placing, value, material });
       const draft = () => store.getState().draft;
       // An edit of another kind that is still open is the person's own work: it is kept, as its own step.
-      if (draft().ops.length > 0 && draft().label !== label) await draft().commit();
+      if (draft().ops.length > 0 && draft().placement === null) await draft().commit();
       draft().discard();
       const ops = start.component === null ? newPartOps(components, start.id, start.document, material, value) : placementOps(files, components, start.component, value);
-      if (ops.length > 0) await draft().edit(ops, label);
+      if (ops.length > 0) await draft().edit(ops, `Place ${start.name}`, { of: placing, id: start.id });
     },
-    [store, placing, start, components, files, label],
+    [store, placing, start, components, files],
   );
   const fail = useCallback((e: unknown) => store.getState().ui.setPartDialog({ kind: "error", title: "The part could not be placed there", message: e instanceof Error ? e.message : String(e) }), [store]);
 
@@ -113,12 +114,13 @@ export function usePlacement(store: AppStore, source: ComponentFaces | null = nu
   // The part is gone (undone, or deleted by the agent), or there is nothing to put it in.
   const lost = placing !== null && start === null && components.length > 0;
   useEffect(() => {
-    if (lost) store.getState().ui.setPlacing(null);
+    if (!lost) return;
+    if (store.getState().draft.placement !== null) store.getState().draft.discard();
+    store.getState().ui.setPlacing(null);
   }, [lost, store]);
 
   // Undo takes an open draft away: the panel goes back with it.
   const had = useRef(false);
-  const settling = useRef(false);
   useEffect(() => {
     if (had.current && !drafting && !settling.current && placing !== null && own !== null) {
       setMine(null);
@@ -130,18 +132,21 @@ export function usePlacement(store: AppStore, source: ComponentFaces | null = nu
   const close = useCallback((): void => {
     setMine(null);
     setArmed(false);
-    store.getState().ui.setPlacing(null);
-  }, [store]);
+    // Another part's may have been opened since.
+    if (store.getState().ui.placing === placing) store.getState().ui.setPlacing(null);
+  }, [store, placing]);
 
   const cancel = useCallback((): void => {
+    if (settling.current) return;
     const { draft, selection } = store.getState();
-    if (draft.label === label) draft.discard();
+    if (draft.placement?.of === placing) draft.discard();
     if (start?.isNew === true) selection.select([], "tree");
     close();
-  }, [store, label, start, close]);
+  }, [store, placing, start, close]);
 
   const commit = useCallback(async (): Promise<void> => {
     const { draft, project } = store.getState();
+    if (settling.current) return;
     if (draft.ops.length === 0) return close();
     const check = project.snapshot?.check ?? null;
     settling.current = true;
@@ -174,7 +179,7 @@ export function usePlacement(store: AppStore, source: ComponentFaces | null = nu
 
   // What is at rest is compared with what is round it, before the tick.
   const draft = useAppState(store, (s) => s.draft);
-  const ready = start !== null && draft.label === label && draft.ops.length > 0 && !draft.pending && !draft.stale && draft.error === null && draft.previewError === null && placementFault(start.id, draft.previewCheck, draft.delta) === null;
+  const ready = start !== null && draft.placement?.of === placing && draft.ops.length > 0 && !draft.pending && !draft.stale && draft.error === null && draft.previewError === null && placementFault(draft) === null;
   const ops = draft.ops;
   useEffect(() => {
     if (!ready) return;

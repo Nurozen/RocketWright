@@ -127,11 +127,22 @@ export async function flushDirtyFields(of: WriteScope = "project"): Promise<stri
   return problems;
 }
 
-/** Saves what is typed and not yet in the model, draft included; for `page`, what leaving the page would lose. */
+/**
+ * Saves what is typed and not yet in the model, draft included; for `page`,
+ * what leaving the page would lose. A placement is only tried until its tick,
+ * so an open one is named, never written.
+ */
 export async function flushProject(store: Pick<AppStore, "getState">, of: WriteScope = "project"): Promise<string[]> {
   const problems = await flushDirtyFields(of);
-  const { draft } = store.getState();
+  // The tick was pressed: that one is on its way.
+  if (store.getState().draft.placement !== null) await store.getState().draft.settled();
+  const { draft, project } = store.getState();
   if (draft.ops.length === 0) return problems;
+  if (draft.placement !== null) {
+    const { id } = draft.placement;
+    const name = [draft.preview, project.snapshot?.evaluated].flatMap((m) => m?.components ?? []).find((c) => c.id === id)?.name ?? id;
+    return [...problems, `The placement of ${name} is not accepted. Accept or cancel it on the Assembly page.`];
+  }
   if (draft.stale) return [...problems, "The model changed under your unsaved edit."];
   try {
     await draft.commit();

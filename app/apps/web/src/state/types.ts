@@ -56,9 +56,17 @@ export type DraftSolids =
   | { state: "done"; report: schema.SolidsReport; diagnostics: schema.Diagnostic[] }
   | { state: "failed"; message: string };
 
+/** The custom part a draft places: the one the Placement panel is on, by the id the component has or will have. */
+export interface DraftPlacement {
+  of: Placing;
+  id: string;
+}
+
 export interface DraftSlice {
   ops: PatchOp[];
   label: string | null;
+  /** The draft is the Placement panel's, and only its tick writes it: `mutate` and a page change leave it alone. */
+  placement: DraftPlacement | null;
   /** `model_hash` the draft was started on. */
   baseHash: string | null;
   /** The model changed underneath the draft (another writer committed). */
@@ -77,9 +85,14 @@ export interface DraftSlice {
   pending: boolean;
   error: string | null;
   engine: WasmStatus;
-  edit(ops: PatchOp[], label?: string): Promise<void>;
+  edit(ops: PatchOp[], label?: string, placement?: DraftPlacement): Promise<void>;
   discard(): void;
+  /** Rejects for a placement that is out of date or does not work: it says all of where the part is, so it would undo another writer's. */
   commit(): Promise<MutationOut>;
+  /** A direct edit that left the draft open has landed as `hash`: tries the draft on the rocket as that left it. */
+  rebase(hash: string): void;
+  /** The files under the open draft are others now: draws it on them. */
+  redraw(): void;
   /** Resolves when no commit is on its way, to the `model_hash` the mirror still has to show (a landed write whose push has not come), or null. */
   settled(): Promise<string | null>;
   /** A direct write answered with this: `settled` and `stepDue` report it until the push that shows it arrives. `restored`: it went back to an earlier state, and all it says is told. */
@@ -174,6 +187,8 @@ export interface UiSlice {
   /** What the Assembly tab's Placement panel is on, or null while it is closed: the tree, the inspector and the part menus all open it. */
   placing: Placing | null;
   setPlacing(placing: Placing | null): void;
+  /** Opens the Placement panel on another part, once what is unsaved on the page is saved or given up. */
+  place(placing: Placing): Promise<void>;
   /** The last placement that was written, and the flight numbers from before it, for the status line. */
   placed: Placed | null;
   setPlaced(placed: Placed | null): void;

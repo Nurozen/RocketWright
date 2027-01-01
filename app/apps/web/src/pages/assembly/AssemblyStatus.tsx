@@ -4,7 +4,7 @@
  * each with what the open placement, or the one just made, did to it.
  */
 import { useMemo } from "react";
-import { useAppState, type AppStore } from "../../state/index.ts";
+import { placementFault, useAppState, type AppStore } from "../../state/index.ts";
 import { diagnosticPlainText } from "../../ui/DiagnosticText.tsx";
 import type { Component } from "./placement.ts";
 import { draftedCheck, flightNow, flightRows, rocketVerdict } from "./placementCheck.ts";
@@ -17,7 +17,8 @@ export function AssemblyStatus({ store, components }: { store: AppStore; compone
   const draft = useAppState(store, (s) => s.draft);
   const placed = useAppState(store, (s) => s.ui.placed);
   const edited = draft.ops.length > 0;
-  const verdict = useMemo(() => rocketVerdict(components, edited ? draftedCheck(check, draft.solids, draft.error ?? draft.previewError) : check, units), [components, check, units, edited, draft.solids, draft.error, draft.previewError]);
+  const fault = draft.error ?? draft.previewError ?? placementFault(draft);
+  const verdict = useMemo(() => rocketVerdict(components, edited ? draftedCheck(check, draft.solids, fault) : check, units), [components, check, units, edited, draft.solids, fault]);
   const flight = flightNow(check, draft, placed);
   const waiting = edited && draft.pending && draft.previewCheck === null && draft.delta === null;
   // A part that is not built has no mass in these numbers, and they must not pass for the whole rocket's.

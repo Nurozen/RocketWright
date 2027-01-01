@@ -19,6 +19,7 @@ import { fromRwWasm, type PreviewCore } from "../../state/wasm.ts";
 // By path: the bundler takes `new URL(…, import.meta.url)` for an asset of the page.
 const repo = join(dirname(fileURLToPath(import.meta.url)), "../../../../../..");
 const ROCKET = "rocket.rw.toml";
+const MANIFEST = "rocketwright.toml";
 
 export type Files = Record<string, string>;
 
@@ -40,16 +41,19 @@ export async function litCore(): Promise<Required<PreviewCore>> {
   return fromRwWasm(await loadRwWasm(readFileSync(join(repo, "app/packages/rw-wasm/pkg/rw_wasm_bg.wasm")))) as Required<PreviewCore>;
 }
 
-/** The files with `ops` written into the rocket's. Only what placing a part writes. */
+/** The files with `ops` written into the rocket's, or the manifest's. Only what placing a part writes, and what is edited beside it. */
 export function written(files: Files, ops: readonly PatchOp[]): Files {
   const doc = parse(files[ROCKET]!) as Record<string, unknown>;
+  const manifest = parse(files[MANIFEST]!) as Record<string, unknown>;
   for (const op of ops) {
-    const path = op.path.split("/").slice(1);
-    const at = path.slice(0, -1).reduce((t, k) => t[k] as Record<string, unknown>, doc);
+    const all = op.path.split("/").slice(1);
+    const path = all[0] === "project" ? all.slice(1) : all;
+    const root = all[0] === "project" ? manifest : doc;
+    const at = path.slice(0, -1).reduce((t, k) => t[k] as Record<string, unknown>, root);
     if (op.op === "remove") delete at[path.at(-1)!];
     else at[path.at(-1)!] = (op as { value: unknown }).value;
   }
-  return { ...files, [ROCKET]: stringify(doc) };
+  return { ...files, [ROCKET]: stringify(doc), [MANIFEST]: stringify(manifest) };
 }
 
 export const DONE: schema.SolidsReport = {
@@ -78,6 +82,12 @@ export interface LitSession {
   faces: Record<string, FaceSet>;
   /** What a dry run answers for the rocket, when the session has parts built that the core can only wait for; held until `answer`. */
   built: { numbers: Record<string, number>; answer: Promise<void> } | null;
+  /** Holds the answer to every write, as the CAD worker does when it has a face to measure. */
+  writing: Promise<void> | null;
+  /** How long after its answer a write is pushed (ms). */
+  late: number;
+  /** Somebody else writes `ops`. */
+  other(ops: readonly PatchOp[]): void;
 }
 
 const entry = (id: string, name: string, over: Partial<schema.PartEntry> = {}): schema.PartEntry => ({ id, name, state: "current", features: 3, numbers: null, ...over });
@@ -125,6 +135,7 @@ export async function litSession(core: Required<PreviewCore>): Promise<LitSessio
       const out = { model_hash: now.evaluated.model_hash, dry_run: params.dry_run === true, files: [], delta: { changed, new_diagnostics: [], resolved_diagnostics: [] } };
       if (params.dry_run === true && params.solids === true) return new Promise((done) => asked.push({ ops: params.ops!, answer: (r, found = []) => done({ ...out, solids: r, diagnostics: [...now.check.diagnostics.filter((d) => !extra.includes(d)), ...found] }) }));
       if (params.dry_run === true) return out;
+      if (session.writing !== null) await session.writing;
       before.push(files);
       files = written(files, params.ops!);
       steps.push({ label: params.label ?? null, ops: params.ops! });
@@ -132,7 +143,7 @@ export async function litSession(core: Required<PreviewCore>): Promise<LitSessio
       report = { state: "pending" };
       extra = [];
       // The push comes after the answer.
-      setTimeout(show, 0);
+      setTimeout(show, session.late);
       return out;
     },
   } as unknown as RpcLike;
@@ -141,6 +152,12 @@ export async function litSession(core: Required<PreviewCore>): Promise<LitSessio
   const session: LitSession = {
     store,
     built: null,
+    writing: null,
+    late: 0,
+    other(ops) {
+      files = written(files, ops);
+      show();
+    },
     files: () => files,
     steps,
     list,

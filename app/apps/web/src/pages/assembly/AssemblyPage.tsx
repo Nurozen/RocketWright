@@ -238,7 +238,7 @@ export function AssemblyWorkspace({ store, glbDeps, faces = null }: { store: App
               actionItems === null ? undefined : (
                 <>
                   {firstComponent?.shape.type === "part" && (
-                    <button type="button" className="rw-button rw-inspector__placement" data-testid="insp.placement" onClick={() => openPlacement(store, { id: first! })}>
+                    <button type="button" className="rw-button rw-inspector__placement" data-testid="insp.placement" onClick={() => void openPlacement(store, { id: first! })}>
                       Placement…
                     </button>
                   )}
@@ -335,7 +335,7 @@ export function ComponentTreeSlot({ store }: { store: AppStore }) {
           setMenu({ id, at });
         }}
       />
-      <LooseParts parts={loose} placing={placing} onPlace={(document) => openPlacement(store, { document })} />
+      <LooseParts parts={loose} placing={placing} onPlace={(document) => void openPlacement(store, { document })} />
       <Menu open={menu !== null} anchor={menu?.at ?? null} onClose={() => setMenu(null)} items={menu === null ? [] : treeMenuItems(store, components ?? [], menu.id)} label="Part actions" testId="tree.context-menu" />
     </>
   );
