@@ -1,6 +1,6 @@
 # What the CAD kernel costs, and how fast it is
 
-Custom parts are built by SolidCraft's kernel, SolidCore v0.77.0, compiled into a
+Custom parts are built by SolidCraft's kernel, SolidCore v0.79.0, compiled into a
 program of its own, `rw-cad-worker`. This page has what that adds to a build, to
 the download and to memory, whether its files are the same from one run to the
 next, and how the time budgets of the parts stand. Every number is a report.
@@ -19,6 +19,7 @@ with other builds: where the clock matters, the load is given.
 | | macOS arm64 | Linux x86_64 |
 | --- | --- | --- |
 | Kernel and worker from nothing | 43 to 57 min on GitHub's `macos-15` | 15 to 28 min |
+| Every kernel crate again, 5 jobs, a new pin | 35 min on the M4 at a load of 10 to 40 | not measured |
 | A patch to one kernel crate | 18 to 23 min on the M4 | not measured |
 | A change to `cad/` only | about 20 min on the M4 | 9 min 37 s |
 | Nothing changed, `cad/target` from CI's cache | 6 min 1 s | about 3 min |
@@ -35,17 +36,17 @@ Without symbols, in bytes.
 | | macOS arm64 | Linux x86_64 |
 | --- | --- | --- |
 | CLI before custom parts (`e7ab7e1f`) | 45,038,392 | 50,845,704 |
-| CLI with them (`e2b87bb0`) | 53,835,640 | 60,717,448 |
-| The worker beside it | 167,275,560 | 206,186,408 |
+| CLI with them | 54,258,296 | 60,717,448 (`e2b87bb0`) |
+| The worker beside it | 172,612,024 | 206,186,408 at v0.77.0 |
 
 The kernel is not in the CLI. What it grew by is ours: the documents, the
-session, the tools and the help. The worker's file is 209,775,872 bytes on
-macOS and 257,147,568 on Linux with its symbols.
+session, the tools and the help. The worker's file is 217,239,984 bytes on
+macOS with its symbols, and was 257,147,568 on Linux at v0.77.0.
 
 ## Memory
 
-On the M4 the worker has 51 MB after one rebuild of the gold sled, 122 MB after
-20 and 181 MB after 160, each with a new length (`make cad-bench ONLY=memory`).
+On the M4 the worker has 50 MB after one rebuild of the gold sled, 127 MB after
+20 and 187 MB after 160, each with a new length (`make cad-bench ONLY=memory`).
 It keeps the last 12 parts it built, 8 to 12 MB each, and of one part no more
 than four versions; before that rule it was 197 and 290 MB. What still grows is
 what the kernel remembers of its own checks. All of that has a limit upstream,
@@ -53,7 +54,7 @@ the largest being a million digests, about 50 MB. It levels off after some 500
 rebuilds, near 250 MB.
 
 A worker over its limit is replaced by a fresh one between two requests. The CLI
-with the project open has 28 MB, 67 MB after the 160 edits. On Linux, before the
+with the project open has 28 MB, 68 MB after the 160 edits. On Linux, before the
 four-version rule, the worker had 149 MB after one rebuild and 295 MB after
 twenty, and the CLI 137 MB. The limit is 4 GB
 ([environment.md](environment.md#the-cad-worker-cad)).
@@ -62,7 +63,8 @@ twenty, and the CLI 137 MB. The limit is 4 GB
 
 On one machine, two processes with nothing kept from each other write the same
 bytes for all five gold parts (the LED, the light strip, the carrier and the
-sled as STEP and STL, the light assembly as STEP). The digests begin:
+sled as STEP and STL, the light assembly as STEP). On macOS the digests begin as
+they did at v0.77.0:
 
 | Part | STEP | STL |
 | --- | --- | --- |
@@ -115,9 +117,9 @@ export of the rocket then needs the worker.
 ## The time budgets
 
 R11 of the specification. Measured with `make cad-bench` on the M4 with the
-optimised build the app ships (`make bin-shipped`), at a load of 7 to 8. Times
-are the middle of the runs and the worst, in ms; the processor's time is the
-CLI's and the worker's. The bench refuses to time a CLI built for testing,
+optimised build the app ships (`make bin-shipped`) at v0.77.0, at a load of 7 to
+8. Times are the middle of the runs and the worst, in ms; the processor's time is
+the CLI's and the worker's. The bench refuses to time a CLI built for testing,
 wherever it was copied to: the session in it takes five to ten times as long,
 and R11.2 reads 1,131 ms with it, 1,032 of them the CLI's.
 

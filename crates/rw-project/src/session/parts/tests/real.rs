@@ -1435,8 +1435,18 @@ fn a_feature_that_fails_says_what_to_change() {
     let round = |edges: &[[i32; 3]], start: [i32; 3], from: &str, to: &str| {
         let edges: Vec<_> = edges.iter().map(|e| json!({ "edge": e })).collect();
         json!({ "kind": "variable_fillet", "edges": edges, "start": { "vertex": start },
-            "radius": from, "end_radius": to })
+            "radius": from, "end_radius": to, "overflow": "roll_past" })
     };
+    // Past the far edge of a side 10 mm high.
+    let mut kept = round(&[[30, 0, 10]], [0, 0, 10], "6 mm", "15 mm");
+    kept["overflow"] = "keep_edges".into();
+    let (why, hint) = fails(&block, "10 mm", kept);
+    assert_eq!(
+        why,
+        "`F` fails: the end radius of 15 mm, at (60, 0, 10), is too large"
+    );
+    let hinted = "it builds with an end_radius of 10 mm, or with `overflow` set to `roll_past`;";
+    assert!(hint.starts_with(hinted), "{hint}");
     // On both long edges of a top 40 mm wide.
     let both = [[30, 0, 10], [30, 40, 10]];
     let (why, hint) = fails(&block, "10 mm", round(&both, [0, 0, 10], "6 mm", "25 mm"));

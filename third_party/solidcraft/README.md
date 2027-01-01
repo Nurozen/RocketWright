@@ -61,12 +61,15 @@ what to do when a check fails. Go one release at a time.
    `rust-toolchain.toml` (in `upstream/<old>..<new>/` once the range is fetched).
 4. Copy `src/Cargo.lock` over `cad/Cargo.lock` and run `cargo metadata` in
    `cad/`: it drops what we do not use. A crate it cannot find is one the
-   closure gained: add it to `PIN`.
+   closure gained: add it to `PIN`. Compare the packages with the old lock: one
+   from crates.io that is new needs its licence read, a row in `NOTICE.md` and,
+   if it has a NOTICE file, that text in `LICENSES/`.
 5. Check the closure: no `solidcraft-io` or `solidcraft-engine`, no network or
    cryptography crate, and only the licences `NOTICE.md` allows. Compare each
    crate's `package-inputs.txt` with the root files `PIN` keeps.
 6. Look for new brand material: no row of `src/ATTRIBUTION.md` that names
    `LICENSE-BRAND` may be a file in `src/`.
 7. Bring the files in `PORTED.toml` up to date, and the versions and licence
-   texts in `NOTICE.md` and `LICENSES/`.
+   texts in `NOTICE.md` and `LICENSES/`. The kernel's row there names its tag and
+   commit, and a crate that only moved to another version has one as well.
 8. `make cad-worker`, then `make cad-sync-gate`.

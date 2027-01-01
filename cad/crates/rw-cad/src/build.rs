@@ -6,6 +6,9 @@
 //! handed over, and checked. One that fails is taken out again and the rest
 //! goes on without it.
 
+mod size;
+mod variable;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -20,6 +23,7 @@ use solidcraft_doc as kdoc;
 use solidcraft_doc::persistent_name::{Base, FaceName, Role};
 use solidcraft_doc::{Document, FeatureKind, Model, ModelState, Touching};
 
+use crate::blend;
 use crate::fault::{Code, Fault, each};
 use crate::finishing;
 use crate::label::{self, Says};
@@ -96,6 +100,23 @@ struct Builder<'a> {
     threads: BTreeMap<String, ThreadReport>,
     records: BTreeMap<String, Map<String, Value>>,
     warnings: Vec<Warning>,
+    /// Milliseconds so far.
+    clock: &'a dyn Fn() -> f64,
+    /// When trying other sizes of a feature that failed has to end.
+    patient_until: f64,
+}
+
+/// A model to go back to.
+struct Mark {
+    state: Arc<ModelState>,
+    index: Index,
+    bodies: BTreeMap<String, String>,
+    measured: Vec<Measured>,
+    history: History,
+    warnings: usize,
+    /// The numbers of everything the feature puts into the kernel's document.
+    added: Vec<u64>,
+    id: String,
 }
 
 /// What the kernel says about a result that is still the one asked for; it is
@@ -139,6 +160,8 @@ pub fn build_with(
         threads: BTreeMap::new(),
         records: BTreeMap::new(),
         warnings: Vec::new(),
+        clock,
+        patient_until: 0.0,
     };
     let mut outcomes = Vec::new();
     for (i, f) in doc.features.iter().enumerate() {
@@ -299,6 +322,7 @@ impl Builder<'_> {
                 self.threads.insert(f.id.clone(), report);
                 Ok(())
             }
+            Kind::VariableFillet if let Some(e) = self.halfway(&fields) => Err(e),
             _ => match solids::plan(&fields, &self.scene())? {
                 Some(plan) => self.solid(&fields, plan),
                 None => Ok(()),
@@ -421,30 +445,55 @@ impl Builder<'_> {
     }
 
     fn solid(&mut self, f: &Fields<'_>, plan: Plan) -> Result<(), Fault> {
-        let before = (self.state.clone(), self.index.clone(), self.bodies.clone());
-        let imports: Vec<u64> = plan.imports.iter().map(|(n, _)| *n).collect();
-        let added: Vec<u64> = (plan.helpers.iter().map(|(n, _)| *n))
-            .chain(imports.iter().copied())
-            .chain(plan.sheet.iter().map(|s| s.number))
-            .chain([f.number])
-            .chain(plan.sheet.iter().map(|s| s.gone))
-            .collect();
+        let before = self.mark(f, &plan);
         let made = self.try_solid(f, plan);
-        if made.is_err() {
-            for n in added.iter().rev() {
-                // Not there when it was refused before it went in.
-                let _ = self.kernel.delete_feature(*n);
-            }
-            self.history.copies.remove(&f.number);
-            self.history.rounded.remove(&f.number);
-            self.history.sections.remove(&f.number);
-            self.history.traced.remove(&f.number);
-            self.history.ids.retain(|n, _| !imports.contains(n));
-            self.history.linked.retain(|(n, _), _| !imports.contains(n));
-            (self.state, self.index, self.bodies) = before;
-            self.model.evaluate(&self.kernel);
-        }
+        made.map_err(|e| {
+            self.back_to(before);
+            self.with_size(f, e)
+        })
+    }
+
+    /// Whether the kernel makes `plan`. The model is as before then.
+    fn tentative(&mut self, f: &Fields<'_>, plan: Plan) -> Result<(), Fault> {
+        let before = self.mark(f, &plan);
+        let made = self.try_solid(f, plan);
+        self.back_to(before);
         made
+    }
+
+    /// The model as it is before `plan`, the feature `f`, is put into it.
+    fn mark(&self, f: &Fields<'_>, plan: &Plan) -> Mark {
+        let imports: Vec<u64> = plan.imports.iter().map(|(n, _)| *n).collect();
+        Mark {
+            state: self.state.clone(),
+            index: self.index.clone(),
+            bodies: self.bodies.clone(),
+            measured: self.measured.clone(),
+            history: self.history.clone(),
+            warnings: self.warnings.len(),
+            added: (plan.helpers.iter().map(|(n, _)| *n))
+                .chain(imports)
+                .chain(plan.sheet.iter().map(|s| s.number))
+                .chain([f.number])
+                .chain(plan.sheet.iter().map(|s| s.gone))
+                .collect(),
+            id: f.feature.id.clone(),
+        }
+    }
+
+    fn back_to(&mut self, before: Mark) {
+        for n in before.added.iter().rev() {
+            // Not there when it was refused before it went in.
+            let _ = self.kernel.delete_feature(*n);
+        }
+        self.history = before.history;
+        self.state = before.state;
+        self.index = before.index;
+        self.bodies = before.bodies;
+        self.measured = before.measured;
+        self.warnings.truncate(before.warnings);
+        self.records.remove(&before.id);
+        self.model.evaluate(&self.kernel);
     }
 
     fn try_solid(&mut self, f: &Fields<'_>, plan: Plan) -> Result<(), Fault> {
@@ -549,6 +598,9 @@ impl Builder<'_> {
         trust::check(&told, before.as_deref().unwrap_or(&self.measured), &after)?;
         if let Some(proof) = &plan.proof {
             finishing::prove(proof, &old, &self.scene())?;
+        }
+        if let Some(b) = &plan.blend {
+            blend::holds(b, &old, &self.state)?;
         }
         let front = match &plan.divide {
             Some(d) => self.front(d, &after)?,
@@ -813,13 +865,14 @@ fn surroundings(
         fonts: (scene.components.map(Components::fonts).cloned()).unwrap_or_default(),
         ..Outside::default()
     };
-    each(&content.entities, |e| {
+    for e in &content.entities {
         if let Geometry::Projected { from } = &e.geometry {
-            let seen = scene.project(from, &frame)?;
-            outside.projections.insert(e.id.clone(), seen);
+            match scene.project(from, &frame) {
+                Ok(seen) => drop(outside.projections.insert(e.id.clone(), seen)),
+                Err(why) => drop(outside.unseen.insert(e.id.clone(), why)),
+            }
         }
-        Ok(())
-    })?;
+    }
     each(&content.constraints, |c| {
         if let Some(curve) = &c.curve {
             let at = scene.pierce(curve, &frame)?;
@@ -835,7 +888,8 @@ impl Built {
     /// `turn` is the number of its field of that name.
     ///
     /// # Errors
-    /// What it names and is not there, or cannot be projected.
+    /// What it is drawn on, or what a constraint names, is not there. An entity
+    /// that cannot be projected is no error: [`Outside::unseen`] has it.
     pub fn around(
         &self,
         f: &Feature,
@@ -885,6 +939,8 @@ pub(crate) fn imported(id: &str, first: u64, all: Vec<Linked>) -> Result<Built, 
         threads: BTreeMap::new(),
         records: BTreeMap::new(),
         warnings: Vec::new(),
+        clock: &|| 0.0,
+        patient_until: 0.0,
     };
     b.take_in("", id, (first..).zip(all).collect())?;
     b.measured = trust::measure(&b.state, &[])?;
@@ -960,6 +1016,14 @@ fn feature(id: u64, name: &str, kind: FeatureKind) -> kdoc::Feature {
         sheet_walls: Vec::new(),
         plate_face_history: false,
         closed_surface_models: false,
+        complex_unit_factors: false,
+        network_face_history: false,
+        guessed_side_names: false,
+        copy_places: Vec::new(),
+        piece_axes: Vec::new(),
+        equal_piece_by_place: false,
+        geometry_face_names: false,
+        link_face_numbers: Default::default(),
         pattern_names_in_order: false,
         pattern_names_by_place: false,
         inactive_pattern_pieces: None,

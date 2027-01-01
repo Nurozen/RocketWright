@@ -12,6 +12,7 @@
 //! triangles and so do the edges round it.
 
 pub mod fill;
+mod near;
 pub mod net;
 pub mod surface;
 

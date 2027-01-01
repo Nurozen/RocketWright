@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 
+mod blend;
 pub mod build;
 mod drag;
 mod facet;
@@ -18,6 +19,7 @@ pub mod names;
 pub mod outside;
 pub mod place;
 pub mod placed;
+mod project;
 pub mod record;
 mod regions;
 pub mod result;

@@ -9,13 +9,12 @@ use solidcraft_doc::{ModelBody, ModelState};
 
 use solidcraft_kernel::{self as kernel, EdgeCurveKind, FaceSurface};
 
-use crate::fault::{Code, Fault};
-use crate::flat;
+use crate::fault::Fault;
 use crate::names::{Index, Spot};
-use crate::sketch::{Curve, Drawing, P2, Projection};
+use crate::sketch::{Curve, Drawing, P2};
 use crate::typed::Components;
 use crate::vector::{
-    ORIGIN, SAME_DIRECTION, V3, X, Y, Z, add, cross, dist, dot, foot, from_vec3, len, neg, scale,
+    ORIGIN, SAME_DIRECTION, V3, X, Y, Z, add, cross, dist, dot, foot, from_vec3, neg, scale,
     squared, sub, turned, unit,
 };
 
@@ -167,7 +166,7 @@ fn one_way(d: V3) -> V3 {
     }
 }
 
-fn missing(r: &Reference) -> Fault {
+pub(crate) fn missing(r: &Reference) -> Fault {
     Fault::lost(r, "it is no longer there")
 }
 
@@ -196,7 +195,10 @@ impl<'a> Scene<'a> {
     }
 
     /// `<sketch>/<item>` taken apart.
-    fn drawn<'r>(&self, r: &'r Reference) -> Result<(&(Frame, Drawing), &'r str), Fault> {
+    pub(crate) fn drawn<'r>(
+        &self,
+        r: &'r Reference,
+    ) -> Result<(&(Frame, Drawing), &'r str), Fault> {
         let (sketch, item) = r.name.split_once('/').unwrap_or((&r.name, ""));
         let drawn = self.made.drawings.get(sketch).ok_or_else(|| missing(r))?;
         if drawn.1.traced.contains(item) {
@@ -393,96 +395,6 @@ impl<'a> Scene<'a> {
         })
     }
 
-    /// `r` seen square to `on`.
-    pub fn project(&self, r: &Reference, on: &Frame) -> Result<Projection, Fault> {
-        if let Some(id) = &r.component {
-            let there = self.components.ok_or_else(|| missing(r))?.part(id)?;
-            let own = Reference {
-                component: None,
-                ..r.clone()
-            };
-            return match there.scene(&there.index).project(&own, on) {
-                Err(e) if e.code == Code::ReferenceLost => Err(Fault::lost(r, e.why())),
-                other => other,
-            };
-        }
-        let cannot = || Fault::unsupported("only straight and round edges can be projected");
-        match r.kind {
-            RefKind::Vertex | RefKind::Point | RefKind::SketchPoint | RefKind::Frame => {
-                Ok(Projection::Point(on.drop(self.point(r)?)))
-            }
-            RefKind::Edge => {
-                let (b, e) = self.edge(r)?;
-                let body = &self.at(b).body;
-                let ends = body.topology().edge_vertices(e).ok_or_else(|| missing(r))?;
-                let at = |v: u32| body.vertex_point(v as usize).map(from_vec3);
-                match body.edge_curve_kind(e) {
-                    EdgeCurveKind::Line => {
-                        let (Some(a), Some(b)) = (at(ends[0]), at(ends[1])) else {
-                            return Err(missing(r));
-                        };
-                        line_or_point(on.drop(a), on.drop(b))
-                    }
-                    EdgeCurveKind::Circle { radius, .. } => {
-                        let circle = kernel::edge_circle(body, e).ok_or_else(cannot)?;
-                        let c = from_vec3(circle.center);
-                        let axis = from_vec3(circle.axis.vec());
-                        let up = dot(axis, on.z);
-                        let flat = len(cross(axis, on.z)) < SAME_DIRECTION;
-                        let whole = ends[0] == ends[1];
-                        if flat && whole {
-                            Ok(Projection::Circle(on.drop(c), radius))
-                        } else if flat {
-                            let (a, b) = (from_vec3(circle.start), from_vec3(circle.end));
-                            let (a, b) = if up > 0.0 { (a, b) } else { (b, a) };
-                            Ok(Projection::Arc(on.drop(c), on.drop(a), on.drop(b)))
-                        } else if whole && up.abs() > SAME_DIRECTION {
-                            let long = unit(cross(axis, on.z)).ok_or_else(cannot)?;
-                            let major = add(c, scale(long, radius));
-                            Ok(Projection::Ellipse(
-                                on.drop(c),
-                                on.drop(major),
-                                radius * up.abs(),
-                            ))
-                        } else {
-                            Err(cannot())
-                        }
-                    }
-                    _ => Err(cannot()),
-                }
-            }
-            RefKind::SketchCurve => {
-                let ((frame, d), item) = self.drawn(r)?;
-                let flat = len(cross(frame.z, on.z)) < SAME_DIRECTION;
-                match d.curves.get(item) {
-                    Some(Curve::Line(a, b)) => {
-                        line_or_point(on.drop(frame.at(*a)), on.drop(frame.at(*b)))
-                    }
-                    Some(Curve::Round(c, radius)) if flat && !d.is_arc(item) => {
-                        Ok(Projection::Circle(on.drop(frame.at(*c)), *radius))
-                    }
-                    Some(_) => Err(cannot()),
-                    None => Err(missing(r)),
-                }
-            }
-            RefKind::Face => {
-                let (face, loops) = flat::around(self, r)?;
-                if len(cross(face.z, on.z)) > SAME_DIRECTION {
-                    let what =
-                        "the outline of a face can only be projected onto a plane parallel to it";
-                    return Err(Fault::unsupported(what));
-                }
-                let mirrored = dot(face.z, on.z) < 0.0;
-                let to = |p: P2| on.drop(face.at(p));
-                let all = loops.into_iter().flat_map(|l| l.curves);
-                Ok(Projection::Outline(
-                    all.map(|c| flat::moved(c, &to, mirrored)).collect(),
-                ))
-            }
-            _ => Err(cannot()),
-        }
-    }
-
     /// Where the straight curve `r` passes through `on`.
     pub fn pierce(&self, r: &Reference, on: &Frame) -> Result<P2, Fault> {
         let l = self.axis(r)?;
@@ -501,14 +413,6 @@ impl<'a> Scene<'a> {
         }
         let t = -on.height(l.point) / rise;
         Ok(on.drop(add(l.point, scale(l.along, t))))
-    }
-}
-
-fn line_or_point(a: P2, b: P2) -> Result<Projection, Fault> {
-    if (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6 {
-        Ok(Projection::Point(a))
-    } else {
-        Ok(Projection::Line(a, b))
     }
 }
 

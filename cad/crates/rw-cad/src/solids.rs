@@ -20,6 +20,7 @@ use solidcraft_doc::{
 use solidcraft_kernel::{self as kernel, Members, api::Plane};
 use solidcraft_sketch::{PatternAlignment, Sketch};
 
+use crate::blend::Blend;
 use crate::fault::{Code, Fault, each};
 use crate::finishing::{self, Proof, Sheet};
 use crate::names::Copies;
@@ -74,6 +75,8 @@ pub struct Plan {
     pub sheet: Option<Sheet>,
     /// What the result has to show.
     pub proof: Option<Proof>,
+    /// For a round or chamfer: what it must leave as it is.
+    pub blend: Option<Blend>,
 }
 
 /// An edge as the kernel stores one.
@@ -108,6 +111,7 @@ impl Plan {
             imports: Vec::new(),
             sheet: None,
             proof: None,
+            blend: None,
         }
     }
 }
@@ -306,6 +310,7 @@ pub fn extent(distance: f64, direction: Direction) -> Extent {
         distance2: None,
         start_offset: None,
         symmetric_offset: false,
+        profile_offset: None,
         through_all: false,
         through_all_to_corner: false,
         through_all_by_direction: false,
@@ -330,6 +335,7 @@ pub fn extent(distance: f64, direction: Direction) -> Extent {
         to2_ref: None,
         extend_to_face: false,
         to_snapped_face: false,
+        to_guessed_end: false,
         to_next: false,
     }
 }
@@ -624,6 +630,7 @@ fn hole(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
             // drill once the sketch is there.
             flip: false,
             single: false,
+            onto_face: false,
             legacy_face_roles: false,
         }),
         thread: None,
@@ -739,7 +746,19 @@ fn fillet(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         saved_radii: Vec::new(),
     });
     plan.edges = edges;
+    plan.blend = Some(blend(f, spots, f.number("radius"), "fillet"));
     Ok(plan)
+}
+
+pub fn blend(f: &Fields<'_>, spots: Vec<(usize, usize)>, size: f64, what: &'static str) -> Blend {
+    Blend {
+        spots,
+        chain: f.flag("tangent_chain"),
+        keep: f.choice("overflow") != "roll_past",
+        size,
+        what,
+        cuts: None,
+    }
 }
 
 fn chamfer(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
@@ -782,6 +801,16 @@ fn chamfer(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         });
     }
     plan.edges = edges;
+    let sides = f.number("distance").max(f.number("second_distance"));
+    let second = match size {
+        "two_distances" => Some(f.number("second_distance")),
+        "distance_angle" => None,
+        _ => Some(f.number("distance")),
+    };
+    plan.blend = Some(Blend {
+        cuts: Some([Some(f.number("distance")), second]),
+        ..blend(f, spots, sides, "chamfer")
+    });
     Ok(plan)
 }
 

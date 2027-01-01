@@ -236,6 +236,7 @@ pub fn split(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         curves: Vec::new(),
         extend: true,
         whole_curves: false,
+        passed_by_once: false,
     });
     plan.divide = Some((scene.index.bodies[body].name.clone(), plane));
     Ok(plan)

@@ -58,7 +58,7 @@ use serde::{Deserialize, Serialize};
 
 /// Version of everything in this module except [`Hello`] and [`HelloReply`],
 /// whose shape must not change: they are how two versions find out they differ.
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 9;
 
 /// The only environment variables a worker keeps. The kernel's libraries read
 /// theirs (thread counts, tuning switches), and a part must not depend on whose

@@ -1,0 +1,136 @@
+solidcorex
+Copyright (c) 2026 The solidcorex contributors
+
+Licensed under the Apache License, Version 2.0 (LICENSE).
+
+Parts of this product are derived from solidcore
+(https://github.com/tangency-labs/solidcraft, directory solidcore/, at commit
+03e16c9ee766de5b9b1ced845e5149d62ff493b8 and later pinned commits recorded in
+docs/06-licence-and-source.md), Copyright (c) 2026 The solidcore contributors,
+licensed under the Apache License, Version 2.0.
+
+solidcore is itself a Rust port (a derivative work) of the SMLib and SM_API
+components of USD BRep, https://github.com/NVIDIA-Omniverse/usd-brep
+(v1.0.1, commit 3fd5b95), licensed under the Apache License, Version 2.0.
+The upstream work carries the following notice:
+
+  USD BRep is Copyright (c) 2020-2026, NVIDIA CORPORATION & AFFILIATES. All
+  rights reserved. NVIDIA-authored portions of this product are licensed under
+  the Apache License, Version 2.0, except where otherwise noted.
+
+The upstream SMLib and SM_API source files carry the SPDX header:
+
+  SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+  SPDX-License-Identifier: Apache-2.0
+
+Modifications: code taken from solidcore is rearranged into separate libraries
+and changed as each file's header records. Every file derived from solidcore
+names the solidcore file it derives from, and keeps that file's own record of
+the upstream file it derives from.
+
+exact_root.rs, ln_table.rs and fast_ln in log.rs, all in crates/scx-num/src/fmath/, are derived
+from Rattle (https://github.com/anthropics/rattle, commit
+3237c1496bb7566637d2bacf51c67d8c984d4e56), licensed under the Apache License,
+Version 2.0. Its NOTICE reads:
+
+  Rattle
+  Copyright 2026 Anthropic PBC
+
+  This product includes software developed at Anthropic PBC.
+
+Rattle's logarithm and its table (log.rt and tables/log.rt in
+rattle/library/core/src/num/elementary/) follow Arm's optimized routines
+(https://github.com/ARM-software/optimized-routines) and CORE-MATH
+(https://core-math.gitlabpages.inria.fr/), both under the MIT license. log.rt
+also names log10 of the LLVM Project (https://llvm.org), licensed under the
+Apache License, Version 2.0, with LLVM Exceptions. The notices of the first two:
+
+  Copyright (c) 2018, Arm Limited.
+  Copyright (c) 2022-2025 CERN and Inria
+  Authors: Tom Hubrecht and Paul Zimmermann
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+The steps of atanh in crates/scx-num/src/fmath/hyper_inverse.rs follow
+ln_of_quotient in the same log.rt of Rattle, at the same commit. The notices of
+Rattle, of Arm's optimized routines and of CORE-MATH above also hold for them.
+
+The last step of diagonal and the rounding test of hypot in
+crates/scx-num/src/fmath/root.rs are derived from Rattle
+(https://github.com/anthropics/rattle, commit
+3237c1496bb7566637d2bacf51c67d8c984d4e56), licensed under the Apache License,
+Version 2.0. Its NOTICE reads:
+
+  Rattle
+  Copyright 2026 Anthropic PBC
+
+  This product includes software developed at Anthropic PBC.
+
+That last step comes through Rattle (nearest/estimate.rt) from CORE-MATH
+(https://core-math.gitlabpages.inria.fr/). That Rattle file also names Arm's
+optimized routines (https://github.com/ARM-software/optimized-routines) and the
+LLVM Project (https://llvm.org). The LLVM Project is licensed under the Apache
+License, Version 2.0, with LLVM Exceptions. The other two have this license:
+
+  Copyright (c) 2018, Arm Limited.
+  Copyright (c) 2022-2026 Alexei Sibidanov.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+Parts of cube_start and cube_root in crates/scx-num/src/fmath/root.rs, the fast
+path of cbrt, come through Fushimi (https://github.com/mattiasgronlund/fushimi,
+commit 2a14f1be, src/dyadic/root.rs) from src/binary64/cbrt/cbrt.c of CORE-MATH
+(https://core-math.gitlabpages.inria.fr/). The rounding test of cbrt is the one
+of hypot, from Rattle (see above). That CORE-MATH file has this license:
+
+  Copyright (c) 2021-2022 Alexei Sibidanov.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.

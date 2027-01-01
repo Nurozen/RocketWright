@@ -8,9 +8,10 @@ use super::{
     some, switch,
 };
 
-/// The most turns a modelled thread has. A rebuild has 30 s, and this many took
-/// 29 s on a machine with five times the work it has cores for.
-pub const MAX_THREAD_TURNS: f64 = 30.0;
+/// The most turns a modelled thread has. A rebuild has 30 s, and this many of M6
+/// take 13 s on a machine with some other work, nearly all of it the kernel's; a
+/// hundred take 35 s.
+pub const MAX_THREAD_TURNS: f64 = 60.0;
 /// The most turns of a helix.
 pub const MAX_HELIX_TURNS: f64 = 100.0;
 
@@ -158,7 +159,7 @@ pub static OFFSET_FACE: FeatureDef = FeatureDef {
 pub static THREAD: FeatureDef = FeatureDef {
     kind: FeatureKind::Thread,
     title: "Thread",
-    summary: "Cuts a real screw thread into a rod or a hole, for printing: slow, 30 turns at most. With `style` cosmetic the shape stays as it is and the thread's size, pitch and length travel with the part, for a tap, a die or a long rod.",
+    summary: "Cuts a real screw thread into a rod or a hole, for printing: slow, 60 turns at most. With `style` cosmetic the shape stays as it is and the thread's size, pitch and length travel with the part, for a tap, a die or a long rod.",
     fields: &[
         one(
             "face",

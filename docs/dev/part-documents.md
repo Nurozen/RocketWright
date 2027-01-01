@@ -80,7 +80,7 @@ Some rules a row cannot say; the adapter checks them and refuses the feature:
 - A **thicken** takes curves of one sketch, or faces of one body. Its sides are
   named by the first curve as it was drawn, or by the material.
 - A **thread**'s face is within half a pitch of the thread's own size, and it has
-  30 turns at most when it is modelled. The kernel would move a face of any size to
+  60 turns at most when it is modelled. The kernel would move a face of any size to
   it. A cosmetic one has the same rules but for the turns.
 - An **emboss**'s sketch lies on its face, or touches it when it is round, and
   every outline is wholly on it.
@@ -279,10 +279,9 @@ caller is told is made from the definitions here and never written twice:
   Schema, which the app server asks for because the dialogs are made from it.
 - Names and labels come from the worker. A command compares them and returns
   them; it never takes one apart.
-- Why a feature fails is the worker's to say. `session/parts/why.rs` goes over
-  it once, as the build comes in and before it is kept: it takes out zeros that
-  say nothing, and where the kernel names no size (a variable fillet) it has the
-  part built with others, to say which end and edge is at fault and what builds.
+- Why a feature fails is the worker's to say, with the size that builds, and the
+  Session passes it on as it is. The app reads the field and the size out of the
+  hint (`featureText.ts`): keep its words when you change them in the worker.
 - An id is assigned by the session (`id_prefix` and a number), so an op names
   what an earlier op of its call made by the name it gave.
 
@@ -311,9 +310,21 @@ caller has to know beyond the types.
   `projected` entity or a `pierce`.
   - `rules` says of each constraint and dimension whether it holds, contradicts
     others or repeats them, `free` what can still move, `status` the worst of it.
-    Of a conflict it names the rules that are not met where the solver stopped.
-    The others that take part in it are the Session's to find
-    (`project-session.md`, `part_sketch`).
+    Of a conflict every rule that takes part is marked, which the solver does not
+    say: it names those it left unmet. `sketch/fights.rs` takes rules away until
+    what is left no longer fights, for each of those that were named. Each such
+    question is a solve, and it ends after 120 of them with what it has. A built
+    sketch that fails says the same.
+  - Two lines that are to be square and are drawn along each other leave a solver
+    where turning either way changes nothing. When such a sketch does not solve,
+    one of them is turned first (`Sketch::give_way`) and it is solved again, in a
+    build too, so a document that was saved that way builds.
+  - `unseen` has the `projected` entities that cannot be projected, each with
+    the reason. The rest is solved without them, and without the constraints and
+    dimensions on them. A build of such a sketch fails.
+  - An edge is projected as what is seen of it: a round one on its side is a
+    line, and one that is neither straight nor round is the kernel's own spline,
+    with a start and an end that constraints can name.
   - It does not say where the sketch lies: `rw_part::plane`, or a build.
   - `regions.closed` are the regions, with the lists of ids a document's
     `profiles` takes, and `regions.faults` the loops that are open, cross

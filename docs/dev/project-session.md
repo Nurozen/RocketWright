@@ -306,16 +306,10 @@ that is being made (`making`), so that none is built twice.
     bare sketch is built on the same plane, behind what comes before it, when
     the request has `place`: it is a build like any other and kept as one, and
     what is drawn, a flip and a turn ask for no other.
-  - On a conflict the worker names only the rules its last attempt left unmet.
-    `fights.rs` takes rules away until what is left no longer fights, for each
-    of those that were named, and marks the smallest sets that do. Every such
-    question is a solve; it ends after 120 of them with what it has (0.4 s for a
-    sketch of 180 rules).
   - `Sketch::give_way` turns one of two lines that are to be square and are
-    drawn along each other, before the worker sees them: from there no small
-    step makes them any squarer, and it would call it a conflict. Only what the
-    caller just drew is touched, here and in the ops that write a sketch; a
-    saved document is read as it is.
+    drawn along each other, here and in the ops that write a sketch, so that what
+    is saved is drawn as it solves. The worker does the same for a saved document
+    that was not.
 - **`component_faces`** (`faces.rs`) is what the app needs to let a person pick a
   face of a tube, a fin or another of the rocket's own components: the names a
   mount may use, their frames, and a mesh whose faces have those names. It too
@@ -332,9 +326,8 @@ that is being made (`making`), so that none is built twice.
 - **`component_outlines`** (`outlines.rs`) says what of such a component a sketch
   can project, as curves in the sketch's axes, for the app's Project tool: an
   agent uses the names it knows. All of the component's edges and flat faces go
-  to the worker in one sketch. A projection it cannot make fails that whole
-  sketch, so what is plainly turned away is left out first, and a question that
-  fails is halved until the one at fault stands alone. The worker is sent the
+  to the worker in one sketch, and `unseen` of its answer has those that cannot
+  be projected. The worker is sent the
   component where it is in the rocket, in the rocket's axes, and takes those for
   the part's ([part-documents.md](part-documents.md)). `rocket` says so, for a
   page that draws the rocket round the part: placing it where a component has

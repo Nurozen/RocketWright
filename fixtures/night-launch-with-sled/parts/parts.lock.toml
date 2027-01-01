@@ -16,7 +16,7 @@ wall_length = { value = "70 mm", dim = "length" }
 
 [[parts.sled.rows]]
 key = "00b58dff83f7031fbb942f9be18c2f758e66f69b1aefb40e1bf9eae0e0119ffb"
-pin = "v0.77.0@9f5429a56d39794717010ffa9141cbd9dfb0bf26"
+pin = "v0.79.0@5aa5a2321c2b3c37799ce69174d7ccbf438618ff"
 bodies = 1
 volume = 4.873111908e-5
 area = 0.03777593852

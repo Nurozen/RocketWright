@@ -32,7 +32,6 @@ mod check;
 mod edit;
 mod export;
 mod faces;
-mod fights;
 mod fill;
 mod find;
 mod flat;
@@ -55,7 +54,6 @@ mod step_picture;
 #[cfg(test)]
 mod tests;
 mod upgrade;
-mod why;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;

@@ -251,7 +251,7 @@ command line or ask the agent. A part that has other sizes in the rocket than in
 its own file is exported here with those of its file.
 
 **Threads** come in two styles. A modeled thread is cut into the solid, so it
-prints and exports. It takes a while to build and has 30 turns at most. A
+prints and exports. It takes a while to build and has 60 turns at most. A
 cosmetic thread leaves the solid smooth and keeps the size, pitch and length as a
 note, which the agent and the command line repeat when they export the part. Use
 it for a hole you will tap or a rod you will cut with a die.
