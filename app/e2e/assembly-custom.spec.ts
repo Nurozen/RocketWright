@@ -196,10 +196,10 @@ test("a part being placed is seen in what it goes in, named at every size, with 
   for (const [w, h] of [[1536, 1024], [1440, 900], [1280, 800]] as const) {
     await page.setViewportSize({ width: w, height: h });
     await frames(page, 4);
+    // Readable in the smallest window as well.
+    expect((await page.getByTestId("vp.whole").boundingBox())!.width).toBeGreaterThan(260);
     for (const id of names) await expect(inView(id), `${id} is named at ${w}x${h}`).toHaveCount(1, SLOW);
     await expect(page.getByTestId("vp.mate-label")).toHaveCount(1);
-    // On the tube the part is in, which is a quarter of the rocket.
-    await expect(page.getByTestId("vp.whole-window")).toBeVisible();
     // The panel has what is said in it by now, and nothing of the rocket is under it.
     const panel = (await placement(page).boundingBox())!;
     const under = await page.evaluate(({ x, y, width, height }) => {
@@ -209,6 +209,8 @@ test("a part being placed is seen in what it goes in, named at every size, with 
       return [...found].filter((id) => id !== "");
     }, panel);
     expect(under, `under the panel at ${w}x${h}`).toEqual([]);
+    // On the tube the part is in, which is a quarter of the rocket.
+    await expect(page.getByTestId("vp.whole-window")).toBeVisible();
     expect(await share(), `the part's surroundings at ${w}x${h}`).toBeLessThan(0.6);
 
     // Each line ends on the part whose name it has, and turns to the side its name is on.

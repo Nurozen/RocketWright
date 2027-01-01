@@ -218,22 +218,27 @@ interface Insets {
   look: boolean;
   /** Nothing stands at the right edge: the switch has the corner, and the gizmo is under it. */
   corner: boolean;
-  /** The whole rocket in small, in the corner. */
-  whole: { w: number; h: number } | null;
+  /** The whole rocket in small, in the corner; `under`: the gizmo is below it, not beside it. */
+  whole: { w: number; h: number; under: boolean } | null;
 }
 
 /** Of the view's corner, from its edges (px). */
 const WHOLE_AT = 10;
 const WHOLE_WIDTH = 330;
+/** Narrower than this its rocket is a few pixels high and its marks run together: it takes the gizmo's place too. */
+const WHOLE_READABLE = 260;
 
 /** How far from the right edge the bars at the view's foot stay: a panel that ends above them leaves them the whole width. */
 const barRight = (h: number, { right, height }: Pick<Insets, "right" | "height">): number => (height !== undefined && height <= h - SECTION_BAR_HEIGHT ? 0 : right);
 
-/** What the whole rocket in small takes: up to the gizmo, where the panel leaves that much. */
-function wholeSize(w: number, insetRight: number, model: AssemblyModel | null): Insets["whole"] {
-  const width = Math.min(WHOLE_WIDTH, w - insetRight - GIZMO_GAP - GIZMO_SIZE - 8 - WHOLE_AT);
+/** What the whole rocket in small takes: up to the gizmo, or in a small window up to the panel, with the gizmo under it. */
+export function wholeSize(w: number, insetRight: number, model: AssemblyModel | null): Insets["whole"] {
+  const room = w - insetRight - WHOLE_AT;
+  const beside = Math.min(WHOLE_WIDTH, room - GIZMO_GAP - GIZMO_SIZE - 8);
+  const under = beside < WHOLE_READABLE;
+  const width = under ? Math.min(WHOLE_WIDTH, room - WHOLE_AT) : beside;
   const h = model === null || width < 140 ? null : wholeRocketHeight(model, width);
-  return h === null ? null : { w: width, h };
+  return h === null ? null : { w: width, h, under };
 }
 
 /** From where to where a part lies along the rocket as drawn (m); the world's x is the rocket's. */
@@ -253,12 +258,15 @@ const CORNER = 16;
 const GIZMO_UNDER = LOOK_SWITCH.h + 20;
 const lookRight = (insetRight: number, corner: boolean): number => (corner ? CORNER : insetRight + GIZMO_GAP + GIZMO_SIZE + 14);
 
+/** How much lower the gizmo and the button under it are for the whole rocket in small. */
+const belowWhole = (whole: Insets["whole"]): number => (whole?.under === true ? WHOLE_AT + whole.h + 4 : 0);
+
 /** Screen keep-outs (viewport px): the inspector strip and the gizmo beside it. */
 function occludersFor(w: number, h: number, inset: Insets, sectionBar = false): Rect[] {
   // The gizmo and the Render still button under it (M3.4).
   const out: Rect[] = inset.corner
     ? [{ x: w - CORNER - GIZMO_SIZE - 8, y: 0, w: CORNER + GIZMO_SIZE + 8, h: GIZMO_UNDER + GIZMO_SIZE + 8 }]
-    : [{ x: w - inset.right - GIZMO_GAP - GIZMO_SIZE - 8, y: 0, w: GIZMO_GAP + GIZMO_SIZE + 8, h: GIZMO_SIZE + 56 }];
+    : [{ x: w - inset.right - GIZMO_GAP - GIZMO_SIZE - 8, y: 0, w: GIZMO_GAP + GIZMO_SIZE + 8, h: belowWhole(inset.whole) + GIZMO_SIZE + 56 }];
   if (inset.look) out.push({ x: w - lookRight(inset.right, inset.corner) - LOOK_SWITCH.w, y: 0, w: LOOK_SWITCH.w, h: LOOK_SWITCH.h + 12 });
   if (inset.whole !== null) out.push({ x: 0, y: 0, w: WHOLE_AT + inset.whole.w, h: WHOLE_AT + inset.whole.h });
   if (sectionBar) {
@@ -282,6 +290,7 @@ export function AssemblyViewport({
   insetRight = 0,
   insetOpen = true,
   measureInsetHeight,
+  watchInset,
   modelKey = "",
   labelOnly = null,
   ariaLabel = "Assembly view",
@@ -296,7 +305,6 @@ export function AssemblyViewport({
   shadowRadius,
   onSectionAt,
   onLook,
-  watchInset,
   formatLength,
   mate = null,
   stations = NO_STATIONS,
@@ -458,6 +466,16 @@ export function AssemblyViewport({
     e.resize(r.width, r.height, insetRight);
   }, [insetRight]);
 
+  useEffect(() => {
+    if (placing === null) return;
+    return watchInset?.(() => {
+      const e = engineRef.current;
+      if (!e) return;
+      const { w, h } = e.viewSize();
+      e.makeWay(occludersFor(w, h, insets(), barInTheWay(live.current)));
+    });
+  }, [placing, watchInset]);
+
   // The marks are drawn with a frame of the scene, and a change of theirs moves nothing in it.
   const markKey = `${mate?.on?.component ?? ""}.${mate?.on?.frame ?? ""}${mate?.faceAt == null ? "" : ":face"}|${stations.map((s) => `${s.id}:${s.x}:${s.was ?? ""}`).join()}`;
   useEffect(() => engineRef.current?.invalidate(), [markKey]);
@@ -472,16 +490,6 @@ export function AssemblyViewport({
     setOver((was) => {
       if (was === null) return null;
       const target = mateUnder(engine, was.x, was.y, e.components, m.skip, m.faceOf);
-  useEffect(() => {
-    if (placing === null) return;
-    return watchInset?.(() => {
-      const e = engineRef.current;
-      if (!e) return;
-      const { w, h } = e.viewSize();
-      e.makeWay(occludersFor(w, h, insets(), barInTheWay(live.current)));
-    });
-  }, [placing, watchInset]);
-
       return target === null ? null : { ...was, target };
     });
   }, [faceOf]);
@@ -694,7 +702,7 @@ export function AssemblyViewport({
         <WholeRocket model={model} width={corner.w} part={placing} stations={stations} span={overlay.span} whole={(state.focus ?? []).length === 0} onWhole={onWhole} />
       )}
       <UndrawnParts parts={undrawn} />
-      <AxisGizmo axes={overlay.gizmo} right={insetOpen ? insetRight + GIZMO_GAP : CORNER} top={insetOpen ? undefined : GIZMO_UNDER} view={state.view} />
+      <AxisGizmo axes={overlay.gizmo} right={insetOpen ? insetRight + GIZMO_GAP : CORNER} top={insetOpen ? (corner?.under === true ? 12 + belowWhole(corner) : undefined) : GIZMO_UNDER} view={state.view} />
       {state.section && onSectionAt !== undefined && model !== null && (
         <SectionBar
           value={state.sectionAt ?? 0}
@@ -719,7 +727,7 @@ export function AssemblyViewport({
           title="Render still (path traced)"
           aria-label="Render still"
           aria-expanded={stillOpen}
-          style={{ right: edge + GIZMO_GAP + (GIZMO_SIZE - 28) / 2, top: GIZMO_SIZE + 22 }}
+          style={{ right: edge + GIZMO_GAP + (GIZMO_SIZE - 28) / 2, top: belowWhole(corner) + GIZMO_SIZE + 22 }}
           onClick={() => setStillOpen((o) => !o)}
         >
           <svg width={16} height={16} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>

@@ -4,6 +4,7 @@ import * as THREE from "three/webgpu";
 import { describe, expect, it } from "vitest";
 import { profileOf } from "./profile.ts";
 import type { AssemblyModel } from "./scene.ts";
+import { wholeSize } from "./AssemblyViewport.tsx";
 import { WholeRocket, wholeRocketHeight } from "./WholeRocket.tsx";
 
 /** A tube 1 m long and 60 mm across, corners at its ends only, with a block in it from 0.2 to 0.4 m. */
@@ -37,6 +38,17 @@ describe("the outline of a rocket", () => {
     const model = rocket();
     model.parts.get("block")!.node.position.set(0.7, 0, 0);
     expect(profileOf(model, ["block"])!.from).toBeCloseTo(0.2, 6);
+  });
+});
+
+describe("the room of the whole rocket in small", () => {
+  // The views of the 1280, 1440 and 1536 px windows, and the panel in each.
+  it("is never so little that it cannot be read: where the gizmo leaves less, the gizmo goes under it", () => {
+    const [small, middle, large] = [637, 797, 893].map((w) => wholeSize(w, 312, rocket())!) as [NonNullable<ReturnType<typeof wholeSize>>, NonNullable<ReturnType<typeof wholeSize>>, NonNullable<ReturnType<typeof wholeSize>>];
+    expect(small).toMatchObject({ w: 305, under: true });
+    expect(10 + small.w).toBeLessThanOrEqual(637 - 312);
+    for (const wide of [middle, large]) expect(wide).toMatchObject({ w: 330, under: false });
+    expect(wholeSize(440, 312, rocket())).toBeNull();
   });
 });
 

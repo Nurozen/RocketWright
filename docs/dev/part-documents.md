@@ -803,9 +803,13 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
   leaves `state.uncut` (the part and what is mounted on it) whole. Uncut parts
   hang from `AssemblyModel.whole`, outside the clipping group; whatever walks
   the drawn parts walks both groups. While a target is being picked the view
-  is of the whole rocket again. `WholeRocket.tsx` has it in small at every
-  size, with the balance and the way to all of it: a view this close has no
-  station of its own to mark.
+  is of the whole rocket again. The close view stays the large one: a rocket
+  is twenty times as long as it is wide, so from nose to fins its tube is some
+  30 px high, and whether a part is in the right place in it cannot be seen.
+  `WholeRocket.tsx` has the rest in small at every size, with the balance and
+  the way to all of it: a view this close has no station of its own to mark.
+  In a small window it takes the gizmo's place too (`wholeSize`), and the
+  gizmo goes under it.
 - **The panel never lies over the rocket it is about.** It leaves the foot of
   the view free and scrolls in itself before it grows further, with the results
   always in sight. Where it does grow over the rocket, once an answer takes two
