@@ -1,5 +1,4 @@
 /** The open sketch over a fake session: what it is asked, what is written, and what becomes of an answer that comes too late. */
-import type { schema } from "@rw/contracts";
 import { describe, expect, it } from "vitest";
 import { fakePart } from "../../pages/parts/fakePart.ts";
 import { fakeSolver } from "../../pages/parts/fakeSketch.ts";
@@ -156,46 +155,64 @@ describe("the open sketch", () => {
     });
   });
 
-  it("does the first sketch of a part with a tool that is only tried, and gives the answer the drawing's own ids", async () => {
-    const asked: Record<string, unknown>[] = [];
-    const { parts, solves } = await open({
-      bare: true,
-      edit: (p) => {
-        asked.push(p);
-        const [add] = p["ops"] as [{ feature: SketchFields }];
-        const ids = Object.fromEntries(add.feature.entities.map((e, i) => [`Sketch 1/${e.id}`, `x${i + 1}`]));
-        return { applied: false, summary: "", ids, sketches: [{ solved: { status: "under", freedom: 5, free: ["x1", "x3", "x9"], points: { x1: [1, 1], x2: [6, 1], x9: [0, 0] }, rules: {}, regions: { closed: [{ outer: ["x9"] }], faults: [{ what: "open", curves: ["x3"], message: "the loop of x3 is not closed" }] } } }] };
-      },
-    });
+  it("asks about a sketch the part does not have as it asks about one it has, the first of an empty part too, with the place it would get", async () => {
+    const { parts, solves, edits } = await open({ bare: true });
     parts().newSketch({ plane: "xy" });
     await parts().draw(withLine(parts().sketch!.fields!, [0, 0], [5, 0]));
-    expect(solves()).toEqual([]);
-    expect(asked).toHaveLength(1);
-    expect(asked[0]).toMatchObject({ dry_run: true });
     const { fields, solved } = parts().sketch!;
-    const [a, b, line] = fields!.entities.map((e) => e.id);
-    expect(solved).toMatchObject({ freedom: 5, free: [a, line], points: { [a!]: [1, 1], [b!]: [6, 1] }, regions: { closed: [], faults: [{ curves: [line], message: `the loop of ${line} is not closed` }] } });
-    expect(fields!.entities[0]!.at).toEqual([1, 1]);
-    expect(fields!.entities).toHaveLength(3);
+    expect(solves().at(-1)!.params).toMatchObject({ part: "plate", sketch: { on: { plane: "xy" } } });
+    expect(Object.keys(solves().at(-1)!.params).toSorted()).toEqual(["part", "projectId", "sketch"]);
+    expect(solved).toMatchObject({ status: "under", freedom: 4, free: fields!.entities.map((e) => e.id) });
+    // It is solved while it is dragged, as any other is.
+    const end = fields!.entities[1]!.id;
+    void parts().drag({ of: end, from: [5, 0], to: [8, 3] });
+    await parts().drag(null);
+    expect(solves().filter((s) => s.params["drag"] !== undefined)).not.toEqual([]);
+    expect(parts().sketch!.fields!.entities[1]!.at).toEqual([8, 3]);
+    expect(edits()).toEqual([]);
   });
 
-  it("a tool's answer is the drawing, as one change; one that is refused says why and changes nothing", async () => {
-    let answer: unknown = refused(["the lines do not meet"]);
-    const { parts, edits } = await open({ edit: () => answer });
+  it("says where a new sketch would go when the list is rolled back, and nothing of a place for one that is saved", async () => {
+    const { parts, solves } = await open();
+    parts().rollTo("f1");
+    parts().newSketch({ plane: "xy" });
+    await parts().draw(withLine(parts().sketch!.fields!, [0, 0], [5, 0]));
+    expect(solves().at(-1)!.params).toMatchObject({ after: "f1" });
+    expect(solves().at(-1)!.params).not.toHaveProperty("feature");
+    parts().cancelSketch();
+    parts().editSketch("f1");
+    await settled();
+    expect(solves().at(-1)!.params).toMatchObject({ feature: "f1" });
+    expect(solves().at(-1)!.params).not.toHaveProperty("after");
+  });
+
+  it("a tool's answer is the drawing, as one change; one that cannot says why and changes nothing", async () => {
+    let answer: (p: Record<string, unknown>) => unknown = () => {
+      throw new Error("`Outline`: the lines do not meet");
+    };
+    const solver = fakeSolver();
+    const { parts, edits, solves } = await open({ sketch: (p) => (p["tool"] === undefined ? solver.answer(p) : answer(p)) });
     parts().editSketch("f1");
     await settled();
     const was = parts().sketch!.fields;
     expect(await parts().applyTool({ do: "fillet", of: ["l1", "l2"], radius: "2 mm" })).toBe(false);
-    expect(parts().sketch!.error!.text).toBe("The lines do not meet.");
-    expect(parts().sketch!.fields).toEqual(was);
+    expect(parts().sketch!.error!.text).toBe("“Outline”: the lines do not meet.");
+    expect(parts().sketch).toMatchObject({ fields: was, working: false });
     const made = withLine(emptySketch({ plane: "xy" }), [0, 0], [4, 4]);
-    answer = { applied: false, summary: "", sketches: [{ sketch: { kind: "sketch", ...made }, notes: ["The size went with the corner."], solved: { status: "under", freedom: 4, points: {} } as schema.PartSketchSolved }] };
+    answer = () => ({ change: { sketch: { kind: "sketch", ...made }, notes: ["The size went with the corner."] }, solved: { status: "under", freedom: 4, points: {} } });
     expect(await parts().applyTool({ do: "trim", of: "c3", at: [1, 1] })).toBe(true);
-    expect(parts().sketch).toMatchObject({ fields: { entities: made.entities }, notes: ["The size went with the corner."], error: null });
-    // The drawing goes along, so nothing had to be saved before it.
-    expect((edits().at(-1)!["ops"] as { op: string }[]).map((o) => o.op)).toEqual(["change_feature", "sketch_tool"]);
+    expect(parts().sketch).toMatchObject({ fields: { entities: made.entities }, solved: { freedom: 4 }, notes: ["The size went with the corner."], error: null });
+    // The drawing goes along, so nothing had to be saved before it, and the part is not worked out again.
+    expect(JSON.stringify(edits())).not.toContain("sketch_tool");
+    expect(solves().at(-1)!.params).toMatchObject({ feature: "f1", sketch: { entities: was!.entities }, tool: { do: "trim" } });
     parts().undoDraw();
     expect(parts().sketch!.fields!.entities).toEqual(was!.entities);
+    // The same on one that is nowhere yet.
+    parts().cancelSketch();
+    parts().newSketch({ plane: "xy" });
+    await parts().draw(withLine(parts().sketch!.fields!, [0, 0], [5, 0]));
+    expect(await parts().applyTool({ do: "trim", of: "c3", at: [1, 1] })).toBe(true);
+    expect(solves().at(-1)!.params).not.toHaveProperty("feature");
   });
 
   it("is written as what changed, and with a feature broken only when that is asked for", async () => {

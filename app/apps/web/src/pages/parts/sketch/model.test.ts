@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Draft, emptySketch, rebased, settled, sketchFields, standing, startable, toggleConstruction, without, type P2, type SketchFields, type Solved } from "./model.ts";
+import { Draft, emptySketch, rebased, settled, sketchFields, standing, toggleConstruction, without, type SketchFields, type Solved } from "./model.ts";
 import { measured, sizeLabel, sizeText } from "./values.ts";
 
 const solved = (over: Partial<Solved>): Solved => ({ status: "under", freedom: 1, points: {}, ...over });
@@ -63,18 +63,6 @@ describe("a drawing", () => {
     const at = standing(f, solved({ free: [two], rules: { [k!.id]: "conflicting" } }));
     expect([at.of(one), at.of(two), at.conflicts]).toEqual(["conflict", "under", [k!.id]]);
     expect(standing(f, null).of(one)).toBe("full");
-  });
-
-  it("gives the solver a start from which two lines on one another can be made square", () => {
-    const d = new Draft(emptySketch({ plane: "xy" }));
-    const p = (at: P2) => d.point(at);
-    const [one, two] = [d.line(p([0, 0]), p([10, 0])), d.line(p([0, 5]), p([10, 5]))];
-    expect(startable(d.fields)).toBe(d.fields);
-    d.constrain("perpendicular", one, two);
-    const f = startable(d.fields);
-    expect(f.entities[4]).toMatchObject({ at: [10, 6] });
-    // Lines that already cross are left as they are.
-    expect(startable(f)).toBe(f);
   });
 
   it("keeps both changes when somebody else changed it: theirs, and what the person drew under ids that are free", () => {

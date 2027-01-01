@@ -180,26 +180,6 @@ export function toggleConstruction(fields: SketchFields, ids: readonly string[])
 /** The positions are those of the drawing. A conflict's and a failure's are not. */
 export const solves = (s: Solved): boolean => s.status === "full" || s.status === "under" || s.status === "over";
 
-const TURN = 0.1;
-/**
- * The drawing as the solver is given it. Two lines that lie along each other
- * and are to be square would stay so: the solver goes where the error gets
- * less, and to turn either way changes it by nothing. One is turned a little.
- */
-export function startable(fields: SketchFields): SketchFields {
-  const at = new Map(fields.entities.flatMap((e) => (e.type === "point" && typeof e.at === "object" ? [[e.id, e.at] as const] : [])));
-  const moved = new Map<string, P2>();
-  for (const c of fields.constraints) {
-    if (c.type !== "perpendicular") continue;
-    const ends = c.of.map((id) => fields.entities.find((e) => e.id === id && e.type === "line")).map((e) => (e === undefined ? null : ([at.get(e.start!), at.get(e.end!)] as const)));
-    const [a, b] = ends.map((p) => (p?.[0] === undefined || p[1] === undefined ? null : ([p[1][0] - p[0][0], p[1][1] - p[0][1]] as const)));
-    if (a == null || b == null || Math.abs(a[0] * b[1] - a[1] * b[0]) > 1e-3 * Math.hypot(...a) * Math.hypot(...b)) continue;
-    const from = ends[1]![0]!;
-    moved.set(fields.entities.find((e) => e.id === c.of[1])!.end!, [from[0] + b[0] - TURN * b[1], from[1] + b[1] + TURN * b[0]]);
-  }
-  return moved.size === 0 ? fields : { ...fields, entities: fields.entities.map((e) => (moved.has(e.id) ? { ...e, at: moved.get(e.id)! } : e)) };
-}
-
 /** The same sketch with its points where the solver put them. */
 export function settled(fields: SketchFields, s: Solved): SketchFields {
   const turned = new Set(s.turned ?? []);

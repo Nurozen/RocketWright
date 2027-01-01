@@ -19,6 +19,13 @@ function ruleWords(fields: SketchFields, id: string): string {
   return `${d.name ?? `${d.type.charAt(0).toUpperCase()}${d.type.slice(1)}`}${value === undefined ? "" : ` ${value}`} · ${d.of.map((x) => thingWords(fields, x)).join(" and ")}`;
 }
 
+/** Why there is no solution, where no constraint is to blame by name: the session's sentence, with what is on the sheet called what it is called here. */
+export function unsolvedWords(fields: SketchFields, message: string): string {
+  const rules = new Set([...fields.constraints, ...fields.dimensions].map((x) => x.id));
+  const things = new Set(fields.entities.map((e) => e.id));
+  return sentence(message.replace(/`([^`]*)`/g, (_, id: string) => (rules.has(id) ? ruleWords(fields, id) : things.has(id) ? thingWords(fields, id).toLowerCase() : id)));
+}
+
 const FAULTS: Readonly<Record<string, readonly [one: string, many: string]>> = { open: ["outline is open", "outlines are open"], crossing: ["outline crosses itself", "outlines cross themselves"], empty: ["outline encloses nothing", "outlines enclose nothing"] };
 
 /** "1 outline is open, 2 outlines cross themselves": nothing a feature can fill. */
@@ -48,6 +55,12 @@ export function SketchStatus({ deck, sketch, known, hint }: { deck: Deck; sketch
           <p className="rw-sketch__note" data-tone="danger" role="alert" data-testid="sketch.error">
             <Icon name="alert" size={18} />
             <span><DiagnosticText text={sketch.error.text} /></span>
+          </p>
+        )}
+        {failed && conflicts.length === 0 && solved.message != null && (
+          <p className="rw-sketch__note" data-tone="danger" role="alert" data-testid="sketch.unsolved">
+            <Icon name="alert" size={18} />
+            <span><DiagnosticText text={unsolvedWords(fields, solved.message)} /></span>
           </p>
         )}
         {sketch.notes.map((n) => (

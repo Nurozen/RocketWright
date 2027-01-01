@@ -518,6 +518,20 @@ describe("a sketch", () => {
     expect(q("sketch")!.dataset["status"]).toBe("under");
   });
 
+  it("says why there is no solution where no constraint is to blame, by the names on the sheet", async () => {
+    const solver = fakeSolver();
+    const plain = solver.solve;
+    solver.solve = (raw, drag) => (sketchFields(raw).entities.length > FLAG.entities.length ? { status: "failed", freedom: 0, points: {}, message: "the solver cannot get `l6` to where `d13` has it" } : plain(raw, drag));
+    await open(solver);
+    await edit("f6");
+    expect(q("sketch.unsolved")).toBeNull();
+    await click(q("sketch.tool.point"));
+    await put([10, 10]);
+    await settle();
+    expect(q("sketch.unsolved")!.textContent).toBe("The solver cannot get line 2 to where Foot 30 mm · Line 1 has it.");
+    expect(q("sketch.conflicts")).toBeNull();
+  });
+
   it("moves what is free with the pointer, a frame at a time, and keeps the place it is let go at as one change", async () => {
     const { drawn, sent } = await open();
     await edit("f6");

@@ -89,7 +89,7 @@ export function fakeSolver(over: Partial<Pick<FakeSolver, "fights" | "size" | "o
         ...(drag === undefined ? { regions: { closed: [], faults: open(f) } as unknown as schema.PartSketchRegions } : { drag: { at: drag.to as [number, number], reached: true, more: false } }),
       };
     },
-    answer: (p) => ({ part: p["part"] as string, feature: p["feature"] as string, solved: me.solve(p["sketch"] as Record<string, unknown>, p["drag"] as never) }) as schema.PartSketchOut,
+    answer: (p) => ({ part: p["part"] as string, feature: (p["feature"] as string | undefined) ?? "f900", solved: me.solve(p["sketch"] as Record<string, unknown>, p["drag"] as never) }) as schema.PartSketchOut,
     ...over,
   };
 

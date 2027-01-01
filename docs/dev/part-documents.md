@@ -577,10 +577,11 @@ one step of the history.
   an ellipse become splines within 3e-4 of their size, and the form says how
   far off that is. Ends within 1 µm are one point. Nothing is constrained, and
   more than 1,500 curves are refused.
-- **Who solves a sketch.** `part.sketch`, asked with the window's drawing
-  through any sketch the part has. A part's first sketch has none to ask
-  through: a dry run with a tool that says nothing of the drawing stands in, so
-  that sketch answers in a second or two and is not solved while it is dragged.
+- **Who solves a sketch.** `part.sketch`, asked with the window's drawing. One
+  that is not saved goes without `feature`, with the place it will get in
+  `after` or `before`, so the first sketch of a part is solved as any other is.
+  A tool is the same call with `tool`: the page draws on with `change.sketch`,
+  and a tool that cannot work is a failed call whose message is shown.
 - **A drag** sends one frame at a time, each for where the pointer is by then,
   and draws the answer at once. Frames do not go through the store and are no
   render of React's: `sketch/paint.ts` moves the elements React drew
@@ -590,12 +591,10 @@ one step of the history.
   pointer has rested, because that search takes longer than a frame. What the
   session adds to a frame is most of its time in a build without optimisation:
   do not judge a drag by one.
-- **What an answer does not say.** The solver names the constraints it could not
-  meet, often only the last. `fights.ts` finds what they stand against, by
-  leaving others out for as long as it still does not solve. Lines that lie
-  along each other cannot be made square from there, so one is turned a little
-  in what the solver is sent (`startable`). An inferred constraint that turns
-  out to say nothing new is taken out again.
+- **What fights** is every rule the answer marks `conflicting`. Where none is
+  marked and there is still no solution, the page shows `message`, with the ids
+  in it put in words. An inferred constraint that turns out to say nothing new
+  is taken out again.
 - **Where a sketch lies** is worked out in `sketch/frame.ts` by the worker's
   rules (`rw-cad/src/place.rs`), because no answer gives it: change the two
   together. A plane those few lines do not cover (one by three points, say, or

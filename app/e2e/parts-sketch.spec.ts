@@ -187,7 +187,6 @@ test("K04, K05, K08, K09: what can move is moved, sized until nothing can, shown
   await expect(sketch(page)).toHaveAttribute("data-status", "conflict", SLOW);
   const fights = page.getByTestId("sketch.conflict");
   await expect(page.getByTestId("sketch.conflicts")).toContainText("cannot all hold");
-  // The solver could not meet the new one; what that stands against is found after.
   await expect(fights, "what it fights with is named too").toHaveCount(4, SLOW);
   for (const said of await fights.allTextContents()) expect(said).not.toMatch(/\b[a-z]\d+\b/);
   near(await middle(curve(page, "l67")), wall);
@@ -267,7 +266,7 @@ test("K06, K07: what is inferred is shown before the click, and a constraint goe
   await solved(page);
   expect(await kinds()).toContain("equal");
 
-  // Two that lie along each other are made square, which the solver cannot begin to do by itself.
+  // Two that lie along each other are made square, from where neither way round is nearer.
   const drawn = await curves(page, "line").count();
   for (const y of [-12, -20]) {
     await page.keyboard.press("l");
