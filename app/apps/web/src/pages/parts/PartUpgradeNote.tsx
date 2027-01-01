@@ -13,13 +13,21 @@ import { inUnits } from "./partUnits.ts";
 
 type Upgrade = DeepReadonly<schema.PartUpgrade>;
 
-/** `v0.77.0@9f5429a5` as `0.77.0`; with the build where the versions are the same. */
+/**
+ * `v0.79.0@5aa5a232+579d1e6c2bee.2` as `0.79.0`; where the versions are the
+ * same, with what tells the two apart: the kernel's build, or the CAD
+ * worker's after the `+`.
+ */
 export function kernelNames({ built_with, now }: Pick<Upgrade, "built_with" | "now">): { was: string; now: string } {
-  const plain = (pin: string): string => pin.split("@")[0]!.replace(/^v(?=\d)/, "");
-  const both = plain(built_with) === plain(now);
-  // A build is known by eight letters of it.
-  const say = (pin: string): string => (both ? `${plain(pin)} (${(pin.split("@")[1] ?? "").slice(0, 8)})` : plain(pin));
-  return { was: say(built_with), now: say(now) };
+  const read = (pin: string) => {
+    const [version = "", build = ""] = pin.split("@");
+    const [kernel = "", worker = ""] = build.split("+");
+    // A build is known by eight letters of it; the worker's has a count of its own behind them.
+    return { version: version.replace(/^v(?=\d)/, ""), kernel: kernel.slice(0, 8), worker: worker.replace(/^(\w{8})\w*/, "$1") };
+  };
+  const [a, b] = [read(built_with), read(now)];
+  const say = (x: typeof a): string => (a.version !== b.version ? x.version : a.kernel !== b.kernel ? `${x.version} (${x.kernel})` : `${x.version} (worker ${x.worker || x.kernel})`);
+  return { was: say(a), now: say(b) };
 }
 
 /** A change in words for a person: the features by name, and nothing about the lasting names, which are nobody's words. */

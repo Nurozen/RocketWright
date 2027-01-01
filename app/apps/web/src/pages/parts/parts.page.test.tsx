@@ -17,6 +17,7 @@ import { entry, fakeSession, partsStore, plate, refused, took } from "./fixtures
 import { PartsWorkspace } from "./PartsPage.tsx";
 import { PartsRail } from "./PartsRail.tsx";
 import { createPartsUi, type PartsUi } from "./partsUi.ts";
+import { kernelNames } from "./PartUpgradeNote.tsx";
 import { canvas, resetCanvas, scene } from "./previewDouble.ts";
 
 vi.mock("../fabricate/previewView.ts", () => import("./previewDouble.ts"));
@@ -437,6 +438,13 @@ describe("a part another version of the CAD kernel worked out", () => {
     await settle();
     expect(edits().map((e) => e["ops"])).toEqual([[{ op: "accept_rebuilt" }]]);
     expect(q("parts.upgrade")).toBeNull();
+  });
+
+  it("tells the two apart by as little as they differ in", () => {
+    const names = (built_with: string, now: string) => Object.values(kernelNames({ built_with, now }));
+    expect(names("v0.78.0@1111aaaa2222", "v0.79.0@5aa5a232+579d1e6c2bee.2")).toEqual(["0.78.0", "0.79.0"]);
+    expect(names("v0.79.0@1111aaaa2222+579d1e6c2bee.2", "v0.79.0@5aa5a232+579d1e6c2bee.2")).toEqual(["0.79.0 (1111aaaa)", "0.79.0 (5aa5a232)"]);
+    expect(names("v0.79.0@5aa5a232+579d1e6c2bee.1", "v0.79.0@5aa5a232+579d1e6c2bee.2")).toEqual(["0.79.0 (worker 579d1e6c.1)", "0.79.0 (worker 579d1e6c.2)"]);
   });
 
   it("offers nothing to take of a part it cannot build, and tells of agreement beside the numbers", async () => {
