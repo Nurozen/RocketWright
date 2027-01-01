@@ -4,7 +4,8 @@
  * agent's steps through a sidecar of its own as its tools are. Everything the
  * page says of who did what is the session's word: whose each feature is, what
  * was expected and measured of a step, that the agent is at work, and the
- * copies from before its turns. A draft that the agent outdates is kept.
+ * copies from before its turns (K28). A dialog that the agent outdates is kept
+ * (K29; the sketch's is in `parts-checklist.spec.ts`).
  */
 import { expect, test, type Page } from "@playwright/test";
 import { SidecarClient } from "../apps/server/src/sidecar/SidecarClient.ts";

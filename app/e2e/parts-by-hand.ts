@@ -210,14 +210,16 @@ export class Hand {
     );
   }
 
-  /** Opens a sketch on what `where` picks, draws, holds it to having nothing left to move, and keeps it. */
-  async sketch(name: string, where: () => Promise<void>, draw: () => Promise<void>): Promise<void> {
+  /** Opens a sketch on what `where` picks, or on the plane or frame that is chosen in the list where it is null, draws, holds it to having nothing left to move, and keeps it. */
+  async sketch(name: string, where: (() => Promise<void>) | null, draw: () => Promise<void>): Promise<void> {
     const list = this.page.getByTestId("parts.feature");
     const before = await list.count();
     await this.step("start a sketch", async () => {
       await this.page.keyboard.press("Shift+S");
-      await expect(this.page.getByTestId("sketch.planes")).toBeVisible();
-      await where();
+      if (where !== null) {
+        await expect(this.page.getByTestId("sketch.planes")).toBeVisible();
+        await where();
+      }
       await expect(this.page.getByTestId("parts.view")).toHaveAttribute("data-sketch", "drawing");
       await this.solved();
     });
