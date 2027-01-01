@@ -511,7 +511,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
       {text !== undefined && <TextPanel key={text.id} deck={deck} id={text.id} sketch={sketch} />}
       {state.tool === "project" && <ProjectPanel deck={deck} why={state.wordingWhy} />}
       {state.tool === "import" && <ImportPanel deck={deck} onDone={onFit} />}
-      <SketchStatus deck={deck} sketch={sketch} known={at !== null} hint={state.field !== null ? (state.field.twice ? "" : "Type a size or an expression; Enter accepts, Escape leaves it") : under !== null ? `${base!.words.full(under)}${under.name === "" ? ": it has no lasting name, so nothing can follow it" : ""}` : grip !== null ? `The arrows move ${thingWords(sketch.fields, grip.of).toLowerCase()}; G lets go` : hintOf(d, state.tool, state.picks.length, over === null ? null : thingWords(sketch.fields, over.id))} />
+      <SketchStatus deck={deck} sketch={sketch} hint={state.field !== null ? (state.field.twice ? "" : "Type a size or an expression; Enter accepts, Escape leaves it") : under !== null ? `${base!.words.full(under)}${under.name === "" ? ": it has no lasting name, so nothing can follow it" : ""}` : grip !== null ? `The arrows move ${thingWords(sketch.fields, grip.of).toLowerCase()}; G lets go` : hintOf(d, state.tool, state.picks.length, over === null ? null : thingWords(sketch.fields, over.id))} />
     </div>
   );
 }

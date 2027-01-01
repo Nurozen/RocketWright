@@ -29,7 +29,7 @@ import { facePose, usePartsUi, type PartsUi, type SectionAxis } from "./partsUi.
 import { topoWords } from "./topoWords.ts";
 import { meshKeys, usePartMeshes, type MeshCache, type Meshed } from "./usePartMeshes.ts";
 import { ViewCube, type CubeBasis } from "./ViewCube.tsx";
-import { flatFace, frameOf, framePose, SHEET, sheetOf, toPart, type SketchFrame } from "./sketch/frame.ts";
+import { axesOf, framePose, isFlat, SHEET, sheetOf, toPart, type SketchFrame } from "./sketch/frame.ts";
 import { extent, geometryOf } from "./sketch/geom.ts";
 import type { P2, SketchFields } from "./sketch/model.ts";
 import { PlanePicker } from "./sketch/PlanePicker.tsx";
@@ -117,6 +117,22 @@ export function markOf({ features }: PickedUp, doc: PartDoc): { name: string; id
     return there.some(({ id }) => fields.includes(`"${id}"`) || fields.includes(`"${id}/`));
   });
   return { name: there[0]!.name, ids: [...there, ...from].map((f) => f.id) };
+}
+
+/** Said of a plane only once it takes a while: most are there at once. */
+function PlaneWait() {
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setLong(true), 400);
+    return () => clearTimeout(t);
+  }, []);
+  return !long ? null : (
+    <div className="rw-sketch__said">
+      <p className="rw-sketch__hint" role="status" data-testid="sketch.placing">
+        Working out where its plane lies…
+      </p>
+    </div>
+  );
 }
 
 /** The step a slider moves by: a round number near a two-hundredth of the range. */
@@ -303,12 +319,9 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   }, [dialog, doc, model, shape, units]);
 
   // ---- a sketch that is open ----
-  const at = useMemo((): SketchFrame | null => {
-    if (!drawing || doc === null) return null;
-    return frameOf(sketch.fields!, { doc, bodies: shape?.part === entry.id ? shape.over : [] }, doc.features.find((f) => f.id === sketch.feature)?.resolved ?? {});
-  }, [drawing, doc, shape, entry.id, sketch?.feature, sketch?.fields?.on, sketch?.fields?.["flip"], sketch?.fields?.["turn"], sketch?.fields?.["origin"]]);
-  /** Its plane may still be told by the part that is on its way. */
-  const waiting = drawing && at === null && meshes.phase === "loading";
+  const at = useMemo((): SketchFrame | null => (sketch?.frame == null ? null : axesOf(sketch.frame)), [sketch?.frame]);
+  /** On a face it lies where a build says, which may be on its way. */
+  const waiting = drawing && at === null && sketch.apart === null;
   const cameFrom = useRef<PreviewLook["pose"]>(undefined);
   const atRef = useRef(at);
   atRef.current = at;
@@ -349,7 +362,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   const candidate = useAppState(store, (s) => (wants ? s.parts.picks.at(-1) : undefined));
   useEffect(() => {
     if (candidate === undefined || shape === null || shape.part !== entry.id) return;
-    if (flatFace(shape.over, candidate.name) !== null) store.getState().parts.sketchOn({ face: candidate.name });
+    if (isFlat(shape.over, candidate.name)) store.getState().parts.sketchOn({ face: candidate.name });
     else ui.setWhy("That face is not flat. A sketch needs a flat face or a plane.");
   }, [candidate, shape, entry.id, store, ui]);
   useEffect(() => {
@@ -450,8 +463,9 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
       <div className="rw-part-view__stage" ref={hostRef} data-stale={dialog === null && sketch === null && onScreen && (state === "building" || state === "loading") ? "true" : undefined}>
         <canvas ref={canvasRef} className="rw-part-view__canvas" tabIndex={0} role="application" aria-roledescription="3D view" aria-label={`${entry.name}${count === null ? "" : `, ${bodyCount(count)}`}. ${drawing ? "Arrow keys move the drawing point, Enter clicks there." : "Arrow keys step through its faces and edges, Enter picks."}`} />
         {drawing && !waiting && <SketchView store={store} ui={ui.sketch} sketch={sketch as typeof sketch & { fields: SketchFields }} view={viewRef} host={hostRef} at={at} base={sketch.base === null ? null : model} onFit={square} frame={basis} />}
+        {waiting && <PlaneWait />}
         {!drawing && <PartPicking store={store} ui={ui} entry={entry} doc={doc} model={backend === "none" ? null : model} view={viewRef} host={hostRef} frame={basis} agent={agent} yours={yours} actions={{ fit }} />}
-        {dialog !== null && !dialog.stale && doc !== null && backend !== "none" && <SketchPicks store={store} dialog={dialog} doc={doc} above={doc.features.slice(0, dialog.feature === null ? (bar === null ? undefined : doc.features.findIndex((f) => f.id === bar) + 1) : doc.features.findIndex((f) => f.id === dialog.feature))} bodies={shape?.part === entry.id ? shape.over : NOTHING} view={viewRef} frame={basis} onReveal={reveal} />}
+        {dialog !== null && !dialog.stale && doc !== null && backend !== "none" && <SketchPicks store={store} dialog={dialog} doc={doc} above={doc.features.slice(0, dialog.feature === null ? (bar === null ? undefined : doc.features.findIndex((f) => f.id === bar) + 1) : doc.features.findIndex((f) => f.id === dialog.feature))} view={viewRef} frame={basis} onReveal={reveal} />}
         {handle !== null && <DragHandle store={store} view={viewRef} handle={handle} title={dialog?.form.fields.find((f) => f.key === handle.field)?.title ?? "Size"} frame={basis} />}
       </div>
       {wants && doc !== null && <PlanePicker store={store} doc={doc} />}

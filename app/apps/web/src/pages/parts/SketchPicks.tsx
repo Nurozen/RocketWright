@@ -3,6 +3,7 @@
  * takes curves or points of a sketch: a click puts one in the field, or takes
  * it out. Each is where the worker last solved it.
  */
+import type { schema } from "@rw/contracts";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type * as THREE from "three/webgpu";
 import type { AppStore } from "../../state/store.ts";
@@ -12,9 +13,9 @@ import type { PreviewView } from "../fabricate/previewView.ts";
 import { refKey, refsOf, refTarget } from "./featureForm.ts";
 import type { PartDoc, PartFeature } from "./model.ts";
 import { drawnItems } from "./refWords.ts";
-import { frameOf, toPart, type FrameInput, type SketchFrame } from "./sketch/frame.ts";
+import { axesOf, toPart, type SketchFrame } from "./sketch/frame.ts";
 import { geometryOf, runsOf, type Geometry } from "./sketch/geom.ts";
-import { sketchFields, type P2, type Solved } from "./sketch/model.ts";
+import { sketchFields, type P2 } from "./sketch/model.ts";
 
 const KINDS = ["sketch_curve", "sketch_point"] as const;
 /** Curves whose outline only the worker knows. */
@@ -26,7 +27,6 @@ export interface SketchPicksProps {
   doc: PartDoc;
   /** The features a reference can be to. */
   above: readonly PartFeature[];
-  bodies: FrameInput["bodies"];
   view: RefObject<PreviewView | null>;
   /** Brings what is drawn into view, with the part: the points are in the part's axes. */
   onReveal: (points: readonly THREE.Vector3[]) => void;
@@ -42,21 +42,21 @@ interface Drawn {
   items: readonly { kind: (typeof KINDS)[number]; id: string; label: string }[];
 }
 
-export function SketchPicks({ store, dialog, doc, above, bodies, view, onReveal, frame }: SketchPicksProps) {
+export function SketchPicks({ store, dialog, doc, above, view, onReveal, frame }: SketchPicksProps) {
   void frame;
   const field = dialog.form.fields.find((f) => f.key === dialog.active);
   const takes = field?.type === "refs" ? KINDS.filter((k) => field.takes.includes(k)).join() : "";
-  const [solved, setSolved] = useState<Readonly<Record<string, Solved>>>({});
+  const [solved, setSolved] = useState<Readonly<Record<string, schema.PartSketchOut>>>({});
   const [over, setOver] = useState<{ key: string; words: string; x: number; y: number } | null>(null);
   const ids = above.map((f) => f.id).join();
 
-  // What a spline or a projected edge looks like is in no document.
+  // What a spline or a projected edge looks like is in no document, and where some planes lie only a build says.
   useEffect(() => {
     setSolved({});
     if (takes === "") return;
     let live = true;
     for (const f of above) {
-      if (f.kind !== "sketch" || f.status === "suppressed" || !sketchFields(f.fields ?? {}).entities.some((e) => WORKED_OUT.has(e.type))) continue;
+      if (f.kind !== "sketch" || f.status === "suppressed" || (f.frame != null && !sketchFields(f.fields ?? {}).entities.some((e) => WORKED_OUT.has(e.type)))) continue;
       void store
         .getState()
         .parts.solvedSketch(f.id)
@@ -73,12 +73,12 @@ export function SketchPicks({ store, dialog, doc, above, bodies, view, onReveal,
     return above.flatMap((f) => {
       if (f.kind !== "sketch" || f.status === "suppressed") return [];
       const fields = sketchFields(f.fields ?? {});
-      const at = frameOf(fields, { doc, bodies }, f.resolved ?? {});
-      if (at === null) return [];
+      const frame = f.frame ?? solved[f.id]?.frame;
+      if (frame == null) return [];
       const items = KINDS.filter((k) => takes.includes(k)).flatMap((kind) => drawnItems(kind, f).map((i) => ({ ...i, kind })));
-      return [{ id: f.id, name: f.name, at, all: geometryOf(fields, solved[f.id] ?? null), items }];
+      return [{ id: f.id, name: f.name, at: axesOf(frame), all: geometryOf(fields, solved[f.id]?.solved ?? null), items }];
     });
-  }, [takes, ids, doc, bodies, solved]);
+  }, [takes, ids, doc, solved]);
 
   // The view shows the part, and a drawing nothing is made from yet can lie beside it.
   const reveal = useRef(onReveal);

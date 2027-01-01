@@ -19,6 +19,8 @@ export const EMPTY_SKETCHING = { sketch: null, sketches: {}, cancelled: null } a
 export const isTouched = (s: SketchMode): boolean => s.fields !== null && (s.feature === null ? isDrawn(s.fields) : s.past.length > 0);
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+/** The session's reason, with what of the part it names called as the page calls it. */
+const inWords = (e: unknown, doc: PartDoc): string => refusalText({ messages: [message(e)] }, doc).messages.join(" ") || message(e);
 const NOTHING: Solved = { status: "full", freedom: 0, points: {} };
 /** The pointer rests when it has not moved for this long. */
 const REST_MS = 60;
@@ -53,17 +55,43 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
   // ---- solving --------------------------------------------------------------------
 
   /** `part.sketch` about the drawing, which the part need not have: a new one goes where it would be saved. */
-  const ask = (doc: PartDoc, s: SketchMode, fields: SketchFields, more: Pick<schema.PartSketchIn, "tool" | "drag"> = {}): Promise<schema.PartSketchOut> => {
+  const ask = (doc: PartDoc, s: SketchMode, fields: SketchFields, more: Pick<schema.PartSketchIn, "tool" | "drag" | "place"> = {}): Promise<schema.PartSketchOut> => {
     const { client, projectId } = ctx.conn();
     return client.call("part.sketch", { projectId, part: doc.part, ...(saved(doc, s) ? { feature: s.feature } : placeAtBar(doc.features, slice().bar)), sketch: fields, ...more });
   };
   const solve = async (doc: PartDoc, s: SketchMode, fields: SketchFields): Promise<Solved> => (fields.entities.length === 0 ? NOTHING : (await ask(doc, s, fields)).solved);
+
+  /** What `frame` is of, or is being asked for: the opening, the part as it is, and the plane. */
+  let lies = { opened: -1, on: "", plane: "" };
+  /**
+   * Has the axes worked out where they are not those of what is open now. That
+   * can take as long as a build, so solving does not wait for it. The ones there
+   * are stay for as long as the plane is the same one. How it is turned on that
+   * plane only changes with the part, and a tool's answer spells it out where
+   * nothing was said of it.
+   */
+  const place = async (doc: PartDoc, s: SketchMode, fields: SketchFields): Promise<void> => {
+    const now = { opened, on: doc.revision, plane: JSON.stringify(Object.entries(fields.on).toSorted(([a], [b]) => (a < b ? -1 : 1))) };
+    const was = lies;
+    if (now.opened === was.opened && now.on === was.on && now.plane === was.plane) return;
+    lies = now;
+    if (now.opened === was.opened && now.plane !== was.plane) patch({ frame: null });
+    if (s.apart !== null) patch({ apart: null });
+    const said = (frame: schema.PartSketchFrame | null, apart: string | null): void => (lies === now && opened === now.opened ? patch({ frame, apart }) : undefined);
+    try {
+      const { frame } = await ask(doc, s, { ...fields, entities: [], constraints: [], dimensions: [], shapes: [] }, { place: true });
+      said(frame ?? null, frame == null ? "Where its plane lies is not known." : null);
+    } catch (e) {
+      said(null, inWords(e, doc));
+    }
+  };
 
   /** Asks how the drawing stands, and moves it to where the solver puts it. */
   const settle = async (inferred: readonly string[] = []): Promise<void> => {
     const n = ++asks;
     const { sketch: s, doc } = slice();
     if (s?.fields == null || doc === null || s.stale) return;
+    void place(doc, s, s.fields);
     patch({ asking: true });
     let fields = s.fields;
     try {
@@ -113,14 +141,14 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
     }
   };
 
-  const open = (doc: PartDoc, s: Pick<SketchMode, "feature" | "name" | "fields" | "was">): void => {
+  const open = (doc: PartDoc, s: Pick<SketchMode, "feature" | "name" | "fields" | "was" | "frame">): void => {
     opened++;
     ctx.patch("parts", {
       problem: null,
       picks: [],
       feature: s.feature,
       cancelled: null,
-      sketch: { part: doc.part, on: doc.revision, stale: false, solved: null, drawn: undefined, asking: false, working: false, error: null, notes: [], past: [], future: [], base: null, refused: null, ...s },
+      sketch: { part: doc.part, on: doc.revision, stale: false, solved: null, drawn: undefined, asking: false, working: false, error: null, notes: [], past: [], future: [], base: null, apart: null, refused: null, ...s },
     });
     void readBase();
     void settle();
@@ -249,7 +277,7 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
       const { picks, feature } = slice();
       const chosen = doc.features.find((f) => f.id === feature);
       const from: Ref | undefined = on ?? (chosen?.kind === "plane" ? { plane: chosen.id } : chosen?.kind === "mate_frame" ? { frame: chosen.id } : undefined);
-      open(doc, { feature: null, name: freeName(doc.features, "Sketch"), fields: from === undefined ? null : emptySketch(from), was: null });
+      open(doc, { feature: null, name: freeName(doc.features, "Sketch"), fields: from === undefined ? null : emptySketch(from), was: null, frame: null });
       // The view says whether it is flat.
       const face = picks.findLast((p) => p.kind === "face" && p.name !== "");
       if (from === undefined && face !== undefined) ctx.patch("parts", { picks: [face] });
@@ -259,7 +287,7 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
       const f = doc?.features.find((x) => x.id === id);
       if (doc === null || f?.kind !== "sketch") return;
       const fields = sketchFields(f.fields ?? {});
-      open(doc, { feature: id, name: f.name, fields, was: fields });
+      open(doc, { feature: id, name: f.name, fields, was: fields, frame: f.frame ?? null });
     },
     sketchOn,
     pickPlane(id): void {
@@ -287,12 +315,12 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
         return { why: message(e) };
       }
     },
-    async solvedSketch(id): Promise<Solved | null> {
+    async solvedSketch(id): Promise<schema.PartSketchOut | null> {
       const { doc } = slice();
       if (doc === null) return null;
       try {
         const { client, projectId } = ctx.conn();
-        return (await client.call("part.sketch", { projectId, part: doc.part, feature: id })).solved;
+        return await client.call("part.sketch", { projectId, part: doc.part, feature: id, place: true });
       } catch {
         return null;
       }
@@ -311,7 +339,7 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
         return true;
       } catch (e) {
         // Why it cannot, in the session's words.
-        if (n === opened) patch({ working: false, error: { text: refusalText({ messages: [message(e)] }, doc).messages.join(" ") || message(e), hint: null } });
+        if (n === opened) patch({ working: false, error: { text: inWords(e, doc), hint: null } });
         return false;
       }
     },

@@ -147,6 +147,31 @@ describe("a sketch", () => {
     expect(ui.get().sheet).toBe(false);
   });
 
+  it("is drawn in once it is known where its plane lies; where that cannot be told, it says why and is drawn beside the part", async () => {
+    const solver = fakeSolver();
+    let fail: () => void = () => undefined;
+    const plain = solver.answer;
+    const placing = new Promise<never>((_, no) => (fail = () => no(new Error("`Slab` does not build: its face is not known"))));
+    solver.answer = (p) => (p["place"] === true ? (placing as never) : plain(p));
+    await open(solver);
+    await key("S", { shiftKey: true });
+    await click(plane("Shelf"));
+    await settle();
+    expect(q("sketch")).toBeNull();
+    expect(q("sketch.placing")).toBeNull();
+    await settle(450);
+    expect(q("sketch.placing")!.textContent).toBe("Working out where its plane lies…");
+    await act(async () => fail());
+    await settle();
+    expect(q("sketch.placing")).toBeNull();
+    expect(q("sketch.apart")!.textContent).toBe("The part is not shown behind this sketch. “Slab” does not build: its face is not known.");
+    await key("l");
+    await put([0, 0]);
+    await put([9, 4]);
+    await settle();
+    expect(curves()).toHaveLength(1);
+  });
+
   it("K02: Confirm keeps it as one feature and one step; Cancel lets go of what was drawn, and Restore brings it back", async () => {
     const { part, parts, drawn } = await open();
     await edit("f6");

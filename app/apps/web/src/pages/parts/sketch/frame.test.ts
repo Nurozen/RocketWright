@@ -2,42 +2,25 @@ import * as THREE from "three/webgpu";
 import { describe, expect, it } from "vitest";
 import { pickCamera } from "../../../viewport/topoPick.ts";
 import { FILE_TO_WORLD } from "../../fabricate/previewScene.ts";
-import { plate } from "../fixtures.ts";
-import type { PartDoc } from "../model.ts";
 import { aroundSketch } from "../PartView.tsx";
 import { slab } from "../slabMeshes.ts";
-import { frameOf, framePose, sheetOf, toPart, type SketchFrame } from "./frame.ts";
-import { Draft, emptySketch, sketchFields } from "./model.ts";
+import { axesOf, framePose, isFlat, SHEET, sheetOf, toPart } from "./frame.ts";
+import { Draft, emptySketch } from "./model.ts";
 
-const round = (v: THREE.Vector3) => v.toArray().map((x) => Math.round(x * 1e4) / 1e4 + 0);
-const axes = (f: SketchFrame | null) => (f === null ? null : { o: round(f.origin), x: round(f.x), z: round(f.z) });
-const planes = (fields: object): PartDoc => plate({ features: [{ id: "f7", name: "Shelf", kind: "plane", status: "ok", fields: fields as never }] });
-const at = (on: object, over: object = {}, doc: PartDoc = plate()) => axes(frameOf(sketchFields({ on, ...over }), { doc, bodies: [] }));
+const XZ = { origin_mm: [0, 0, 7], x: [1, 0, 0], y: [0, 0, 1], normal: [0, -1, 0] } as const;
 
 describe("where a sketch lies", () => {
-  it("is a default plane, moved, turned over and turned about", () => {
-    expect(at({ plane: "xz" })).toEqual({ o: [0, 0, 0], x: [1, 0, 0], z: [0, -1, 0] });
-    expect(at({ plane: "xy" }, { flip: true })).toEqual({ o: [0, 0, 0], x: [-1, 0, 0], z: [0, 0, -1] });
-    expect(at({ plane: "xy" }, { turn: "90 deg" })).toEqual({ o: [0, 0, 0], x: [0, 1, 0], z: [0, 0, 1] });
-    expect(at({ plane: "f7" }, {}, planes({ by: "offset", base: { plane: "xy" }, offset: "10 mm" }))).toEqual({ o: [0, 0, 10], x: [1, 0, 0], z: [0, 0, 1] });
+  it("is where the session says", () => {
+    const f = axesOf(XZ);
+    expect([f.origin, f.x, f.y, f.z].map((v) => v.toArray())).toEqual([XZ.origin_mm, XZ.x, XZ.y, XZ.normal]);
+    expect(toPart(f, [2, 3]).toArray()).toEqual([2, 0, 10]);
   });
-  it("is not guessed where only the worker knows it", () => {
-    expect(at({ plane: "f7" }, {}, planes({ by: "three_points" }))).toBeNull();
-    expect(at({ plane: "xy" }, { turn: "= params.width" })).toBeNull();
-    expect(at({ face: "gone" })).toBeNull();
-    expect(at({ frame: "f9" })).toBeNull();
-  });
-  it("is a flat face, with the part's origin dropped on it", () => {
-    const bodies = [{ body: "f4", mesh: slab() }];
-    const on = (name: string, over: object = {}) => axes(frameOf(sketchFields({ on: { face: name }, ...over }), { doc: plate(), bodies }));
-    expect(on("Slab/z1")).toEqual({ o: [0, 0, 4], x: [1, 0, 0], z: [0, 0, 1] });
-    // Looking along X, its x is the part's Y.
-    expect(on("Slab/x1")).toEqual({ o: [40, 0, 0], x: [0, 1, 0], z: [1, 0, 0] });
-    // The middle of a face is the worker's to say.
-    expect(on("Slab/z1", { origin: "center" })).toBeNull();
+  it("can be a face that is flat", () => {
+    const bodies = [{ mesh: slab() }];
+    expect([isFlat(bodies, "Slab/z1"), isFlat(bodies, "gone"), isFlat([], "Slab/z1")]).toEqual([true, false, false]);
   });
   it("is looked at square, and a place on it comes back from where it is seen", () => {
-    const f = frameOf(sketchFields({ on: { plane: "xz" } }), { doc: plate(), bodies: [] })!;
+    const f = axesOf({ ...XZ, origin_mm: [0, 0, 0] });
     const pose = framePose(f);
     expect([pose.dir, pose.up]).toEqual([[0, 0, 1], [0, 1, 0]]);
     const camera = new THREE.PerspectiveCamera(24, 4 / 3, 0.1, 1e4);
@@ -53,7 +36,7 @@ describe("where a sketch lies", () => {
 });
 
 describe("what the view takes in", () => {
-  const f = frameOf(emptySketch({ plane: "xy" }), { doc: plate(), bodies: [] })!;
+  const f = SHEET;
   const drawing = (size: number) => {
     const d = new Draft(emptySketch({ plane: "xy" }));
     d.line(d.point([0, 0]), d.point([size, size]));

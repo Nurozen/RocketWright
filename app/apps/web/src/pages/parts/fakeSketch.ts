@@ -6,6 +6,8 @@
  * `app/e2e/parts-sketch.spec.ts`. Test data only.
  */
 import type { schema } from "@rw/contracts";
+import { slab } from "./slabMeshes.ts";
+import { flatNormal } from "../../viewport/topoPick.ts";
 import { sketchFields, type Constraint, type Entity, type P2, type SketchFields, type Solved } from "./sketch/model.ts";
 
 const TWO = new Set(["fix", "midpoint", "concentric", "symmetric"]);
@@ -16,6 +18,12 @@ const settles = (f: SketchFields, c: Constraint): number => (TWO.has(c.type) || 
 
 type Curve = schema.PartSketchCurve;
 
+const PLANES: Readonly<Record<string, schema.PartSketchFrame>> = {
+  xy: { origin_mm: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], normal: [0, 0, 1] },
+  xz: { origin_mm: [0, 0, 0], x: [1, 0, 0], y: [0, 0, 1], normal: [0, -1, 0] },
+  yz: { origin_mm: [0, 0, 0], x: [0, 1, 0], y: [0, 0, 1], normal: [1, 0, 0] },
+};
+
 export interface FakeSolver {
   /** The ids that cannot all hold, or null. */
   fights: (f: SketchFields) => readonly string[] | null;
@@ -23,11 +31,13 @@ export interface FakeSolver {
   size: (value: string) => number;
   /** What a text, or a thing of the part or the rocket, looks like in the sketch. Throws for what is not there. */
   outline: (e: Entity) => readonly Curve[];
+  /** Where a plane is. Throws for one that cannot be worked out. */
+  lies: (on: Record<string, unknown>) => schema.PartSketchFrame;
   solve: (raw: Record<string, unknown>, drag?: { of: string; from?: P2; to: P2 }) => Solved;
   answer: (p: Record<string, unknown>) => schema.PartSketchOut;
 }
 
-export function fakeSolver(over: Partial<Pick<FakeSolver, "fights" | "size" | "outline">> = {}): FakeSolver {
+export function fakeSolver(over: Partial<Pick<FakeSolver, "fights" | "size" | "outline" | "lies">> = {}): FakeSolver {
   const me: FakeSolver = {
     fights: () => null,
     size(v) {
@@ -41,6 +51,20 @@ export function fakeSolver(over: Partial<Pick<FakeSolver, "fights" | "size" | "o
         return [{ type: "line", from: [30, 30], to: [30 + w, 30] }, { type: "line", from: [30 + w, 30], to: [30, 30 + h] }];
       }
       return [{ type: "line", from: [0, 5], to: [30, 5] }];
+    },
+    lies(on) {
+      const plane = PLANES[String(on["plane"])];
+      if (plane !== undefined) return plane;
+      const mesh = slab();
+      const i = mesh.faces.findIndex((f) => f.name === on["face"]);
+      const n = i === -1 ? null : flatNormal(mesh, i);
+      // Anything else is a shelf over the slab.
+      if (n === null) return { ...PLANES["xy"]!, origin_mm: [0, 0, 10] };
+      const at = mesh.positions.slice(3 * mesh.triangles[3 * mesh.faces[i]!.firstTriangle]!);
+      const d = n.x * at[0]! + n.y * at[1]! + n.z * at[2]!;
+      const x = Math.abs(n.x) > 0.5 ? n.clone().set(0, 1, 0) : n.clone().set(1, 0, 0);
+      const y = n.clone().cross(x);
+      return { origin_mm: [n.x * d, n.y * d, n.z * d], x: [x.x, x.y, x.z], y: [y.x, y.y, y.z], normal: [n.x, n.y, n.z] };
     },
     solve(raw, drag): Solved {
       const f = sketchFields(raw);
@@ -89,7 +113,7 @@ export function fakeSolver(over: Partial<Pick<FakeSolver, "fights" | "size" | "o
         ...(drag === undefined ? { regions: { closed: [], faults: open(f) } as unknown as schema.PartSketchRegions } : { drag: { at: drag.to as [number, number], reached: true, more: false } }),
       };
     },
-    answer: (p) => ({ part: p["part"] as string, feature: (p["feature"] as string | undefined) ?? "f900", solved: me.solve(p["sketch"] as Record<string, unknown>, p["drag"] as never) }) as schema.PartSketchOut,
+    answer: (p) => ({ part: p["part"] as string, feature: (p["feature"] as string | undefined) ?? "f900", solved: me.solve(p["sketch"] as Record<string, unknown>, p["drag"] as never), frame: me.lies(sketchFields(p["sketch"] as Record<string, unknown>).on) }) as schema.PartSketchOut,
     ...over,
   };
 

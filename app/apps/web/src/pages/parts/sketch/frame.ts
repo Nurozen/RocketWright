@@ -1,20 +1,14 @@
 /**
- * Where a sketch lies on the part, and how the view looks at it. The rules are
- * those the CAD worker places sketches by (`rw-cad/src/place.rs`): the session
- * does not pass the axes on. A plane they are not known for gives null, and the
- * sketch is then drawn on a sheet of its own.
+ * Where a sketch lies on the part, and how the view looks at it. The axes are
+ * the session's to say; while they are not known the sketch is drawn on a sheet
+ * of its own.
  */
 import * as THREE from "three/webgpu";
-import type { PartMeshFile } from "@rw/contracts";
+import type { PartMeshFile, schema } from "@rw/contracts";
+import type { DeepReadonly } from "../../../state/types.ts";
 import { flatNormal, pointerRay, project, type PickCamera } from "../../../viewport/topoPick.ts";
-import { parseLiteral } from "../../../ui/fields/units.ts";
 import type { ViewPose } from "../../../viewport/views.ts";
-import type { Values } from "../featureForm.ts";
-import { refTarget, type Ref } from "../featureForm.ts";
-import type { PartDoc } from "../model.ts";
-import type { P2, SketchFields } from "./model.ts";
-
-type V3 = readonly [number, number, number];
+import type { P2 } from "./model.ts";
 
 export interface SketchFrame {
   origin: THREE.Vector3;
@@ -23,77 +17,21 @@ export interface SketchFrame {
   z: THREE.Vector3;
 }
 
-export interface FrameInput {
-  doc: PartDoc;
-  /** The part as it is before the sketch. */
-  bodies: readonly { body: string; mesh: PartMeshFile }[];
-}
-
-const frame = (origin: V3 | THREE.Vector3, x: V3 | THREE.Vector3, z: V3 | THREE.Vector3): SketchFrame => {
-  const v = (a: V3 | THREE.Vector3): THREE.Vector3 => (a instanceof THREE.Vector3 ? a.clone() : new THREE.Vector3(...a));
-  return { origin: v(origin), x: v(x), z: v(z), y: v(z).cross(v(x)) };
+/** As the session gives it: of a sketch in `part.get`, and in an answer of `part.sketch`. */
+export const axesOf = (f: DeepReadonly<schema.PartSketchFrame>): SketchFrame => {
+  const v = (a: readonly number[]): THREE.Vector3 => new THREE.Vector3().fromArray(a);
+  return { origin: v(f.origin_mm), x: v(f.x), y: v(f.y), z: v(f.normal) };
 };
 
-const BUILT_IN: Readonly<Record<string, SketchFrame>> = { xy: frame([0, 0, 0], [1, 0, 0], [0, 0, 1]), yz: frame([0, 0, 0], [0, 1, 0], [1, 0, 0]), xz: frame([0, 0, 0], [1, 0, 0], [0, -1, 0]) };
-
-/** With z along `z`; x is the part's X, or its Y where z runs along X, squared to z. */
-function facing(origin: THREE.Vector3, z: THREE.Vector3): SketchFrame {
-  const squared = (a: THREE.Vector3): THREE.Vector3 | null => {
-    const v = a.addScaledVector(z, -a.dot(z));
-    return v.length() < 1e-6 ? null : v.normalize();
-  };
-  return frame(origin, squared(new THREE.Vector3(1, 0, 0)) ?? squared(new THREE.Vector3(0, 1, 0))!, z);
-}
-
-/** The flat face called `name`: the way it looks, and one point on it. */
-export function flatFace(bodies: FrameInput["bodies"], name: string): { normal: THREE.Vector3; at: THREE.Vector3 } | null {
-  for (const { mesh } of bodies) {
+/** The face called `name` is one a sketch can lie on. */
+export const isFlat = (bodies: readonly { mesh: PartMeshFile }[], name: string): boolean =>
+  bodies.some(({ mesh }) => {
     const i = mesh.faces.findIndex((f) => f.name === name);
-    const normal = i === -1 ? null : flatNormal(mesh, i);
-    if (normal !== null) return { normal, at: new THREE.Vector3().fromArray(mesh.positions as unknown as number[], 3 * mesh.triangles[3 * mesh.faces[i]!.firstTriangle]!) };
-  }
-  return null;
-}
-
-/** In the unit's SI: metres and radians. Null for an expression. */
-const literal = (v: unknown): number | null => parseLiteral(String(v ?? "0 deg"));
-
-function planeOf(on: Ref, input: FrameInput, origin: unknown): SketchFrame | null {
-  const { kind, name } = refTarget(on);
-  if (kind === "face") {
-    // The middle of a face is the kernel's to say.
-    const face = origin === "center" ? null : flatFace(input.bodies, name);
-    return face === null ? null : facing(face.normal.clone().multiplyScalar(face.normal.dot(face.at)), face.normal);
-  }
-  if (kind === "frame") {
-    const f = input.doc.frames?.[name];
-    return name === "origin" ? BUILT_IN["xy"]! : f === undefined ? null : frame(f.origin_mm as unknown as V3, f.x as unknown as V3, f.z as unknown as V3);
-  }
-  if (BUILT_IN[name] !== undefined) return BUILT_IN[name];
-  const plane = input.doc.features.find((f) => f.id === name);
-  const fields = (plane?.fields ?? {}) as Values;
-  if (plane?.kind !== "plane" || fields["by"] !== "offset") return null;
-  const base = planeOf(fields["base"] as Ref, input, "center");
-  const offset = literal(fields["offset"]);
-  const by = plane.resolved?.["/offset"] ?? (offset === null ? null : offset * 1000);
-  if (base === null || by === null) return null;
-  const moved = { ...base, origin: base.origin.clone().addScaledVector(base.z, by) };
-  return fields["flip"] === true ? flipped(moved) : moved;
-}
-
-const flipped = (f: SketchFrame): SketchFrame => frame(f.origin, f.x.clone().negate(), f.z.clone().negate());
-
-/** `resolved` is what the sketch's expressions come to, by the field's pointer. */
-export function frameOf(fields: SketchFields, input: FrameInput, resolved: Readonly<Record<string, number | undefined>> = {}): SketchFrame | null {
-  const plane = planeOf(fields.on, input, fields["origin"]);
-  const turn = resolved["/turn"] === undefined ? literal(fields["turn"]) : (resolved["/turn"] * Math.PI) / 180;
-  if (plane === null || turn === null) return null;
-  const f = fields["flip"] === true ? flipped(plane) : plane;
-  return turn === 0 ? f : frame(f.origin, f.x.clone().applyAxisAngle(f.z, turn), f.z);
-}
+    return i !== -1 && flatNormal(mesh, i) !== null;
+  });
 
 /** The sheet of a sketch whose place on the part is not known. */
-export const SHEET: SketchFrame = BUILT_IN["xy"]!;
+export const SHEET: SketchFrame = axesOf({ origin_mm: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], normal: [0, 0, 1] });
 
 /** Square at it, its x to the right. The world is Y-up: the part's x, y, z are its x, -z, y. */
 export function framePose(f: SketchFrame): ViewPose {

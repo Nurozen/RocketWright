@@ -35,7 +35,7 @@ const withLine = (f: SketchFields, a: P2, b: P2): SketchFields => {
 describe("the open sketch", () => {
   it("asks by the newest drawing, and drops the answer to one before it", async () => {
     const waiting: ((v: unknown) => void)[] = [];
-    const { parts } = await open({ sketch: () => new Promise((r) => waiting.push(r)) });
+    const { parts } = await open({ sketch: (p) => new Promise((r) => (p["place"] === true ? undefined : waiting.push(r))) });
     parts().newSketch({ plane: "xy" });
     const one = withLine(parts().sketch!.fields!, [0, 0], [5, 0]);
     void parts().draw(one);
@@ -48,6 +48,54 @@ describe("the open sketch", () => {
     expect(parts().sketch!.solved).toMatchObject({ freedom: 8 });
     expect(parts().sketch!.asking).toBe(false);
     expect(parts().sketch!.past).toHaveLength(2);
+  });
+
+  it("has the axes worked out by a call of its own, on opening and when the plane or the part is another, and solves meanwhile", async () => {
+    const waiting: { on: unknown; end: (e?: Error) => void }[] = [];
+    const solver = fakeSolver();
+    const { parts, part, store } = await open({
+      sketch: (p) => {
+        const on = (p["sketch"] as SketchFields).on;
+        if (p["place"] !== true) return { ...solver.answer(p), frame: undefined };
+        return new Promise((r, no) => waiting.push({ on, end: (e) => (e === undefined ? r(solver.answer(p)) : no(e)) }));
+      },
+    });
+    const planes = () => waiting.map((w) => w.on);
+    parts().newSketch({ face: "Slab/z1" });
+    expect(planes()).toEqual([{ face: "Slab/z1" }]);
+    await parts().draw(withLine(parts().sketch!.fields!, [0, 0], [5, 0]));
+    expect(parts().sketch).toMatchObject({ solved: { freedom: 4 }, asking: false, frame: null, apart: null });
+    // It is asked once for a plane, without the drawing, and not for what is drawn on it.
+    expect(planes()).toHaveLength(1);
+    waiting[0]!.end();
+    await settled();
+    expect(parts().sketch!.frame).toMatchObject({ origin_mm: [0, 0, 4], normal: [0, 0, 1] });
+
+    // On another plane the axes there were are wrong at once; an answer for the one before is too late.
+    parts().sketchOn({ plane: "xz" });
+    expect(parts().sketch!.frame).toBeNull();
+    parts().undoDraw();
+    expect(planes()).toEqual([{ face: "Slab/z1" }, { plane: "xz" }, { face: "Slab/z1" }]);
+    waiting[1]!.end();
+    await settled();
+    expect(parts().sketch!.frame).toBeNull();
+    waiting[2]!.end(new Error("`Outline` does not build, so its face is not known"));
+    await settled();
+    expect(parts().sketch).toMatchObject({ frame: null, apart: "“Outline” does not build, so its face is not known." });
+
+    // The part is another one: asked again, and what is known stays until the answer.
+    parts().sketchOn({ plane: "xy" });
+    waiting[3]!.end();
+    await settled();
+    part.edit({ ops: [{ op: "rename_feature", feature: "f4", name: "Base" }], label: "Rename" });
+    await parts().refresh();
+    parts().reapplySketch();
+    expect(planes()).toHaveLength(5);
+    expect(parts().sketch).toMatchObject({ frame: { normal: [0, 0, 1] }, apart: null });
+    // One that is saved has them in the part.
+    parts().cancelSketch();
+    parts().editSketch("f1");
+    expect(store.getState().parts.sketch!.frame).toEqual(part.features[0]!.frame);
   });
 
   it("leaves out what was only inferred where the rest already says it", async () => {
@@ -207,6 +255,15 @@ describe("the open sketch", () => {
     expect(solves().at(-1)!.params).toMatchObject({ feature: "f1", sketch: { entities: was!.entities }, tool: { do: "trim" } });
     parts().undoDraw();
     expect(parts().sketch!.fields!.entities).toEqual(was!.entities);
+    // It is on the plane it was on, also where the answer says what was left out before: the drawing stays in view.
+    const places = () => solves().filter((s) => s.params["place"] === true).length;
+    const [before, { frame }] = [places(), parts().sketch!];
+    expect(frame).not.toBeNull();
+    answer = () => ({ change: { sketch: { ...made, origin: "part", flip: false, turn: "0 deg" } }, solved: { status: "under", freedom: 4, points: {} } });
+    void parts().applyTool({ do: "trim", of: "c3", at: [1, 1] });
+    await settled();
+    await parts().draw(withLine(parts().sketch!.fields!, [0, 0], [5, 0]));
+    expect([places(), parts().sketch!.frame]).toEqual([before, frame]);
     // The same on one that is nowhere yet.
     parts().cancelSketch();
     parts().newSketch({ plane: "xy" });

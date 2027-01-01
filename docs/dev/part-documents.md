@@ -595,11 +595,14 @@ one step of the history.
   marked and there is still no solution, the page shows `message`, with the ids
   in it put in words. An inferred constraint that turns out to say nothing new
   is taken out again.
-- **Where a sketch lies** is worked out in `sketch/frame.ts` by the worker's
-  rules (`rw-cad/src/place.rs`), because no answer gives it: change the two
-  together. A plane those few lines do not cover (one by three points, say, or
-  a face's own middle) gives null, and the sketch is then drawn on an empty
-  sheet that says so, rather than in a wrong place on the part.
+- **Where a sketch lies** is the session's to say (`frame` of a sketch in
+  `part_get` and of an answer of `part.sketch`). On a face that can take a
+  build, so the page asks for it by itself: one `part.sketch` with `place: true`
+  and nothing drawn in it, on opening, for another plane and for another
+  revision of the part. Solving does not wait for it. Until it is there nothing
+  is drawn, and the page says so once that takes a while. A plane that cannot be
+  worked out fails that call; the sketch is then drawn on an empty sheet with
+  the reason, rather than in a wrong place on the part.
 - **Places of dimensions** are not in the document. They are found on each
   opening, outside the drawing, and one that is pulled stays only while the
   sketch is open.

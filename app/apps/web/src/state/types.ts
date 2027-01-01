@@ -371,6 +371,10 @@ export interface SketchMode {
   future: readonly SketchFields[];
   /** The part before the sketch. */
   base: PartShape | null;
+  /** Its axes in the part's; null until the session has said them. */
+  frame: DeepReadonly<schema.PartSketchFrame> | null;
+  /** Why they cannot be worked out. */
+  apart: string | null;
   /** It was confirmed and not written: the later features it breaks, each with its reason. */
   refused: { would: readonly string[]; force: boolean } | null;
 }
@@ -401,8 +405,8 @@ export interface PartSketching {
   draw(fields: SketchFields, inferred?: readonly string[]): Promise<void>;
   /** How the drawing would stand with a change, without making it. */
   tryDraw(fields: SketchFields): Promise<Solved | { why: string }>;
-  /** How a sketch of the open part stands as it is saved; null when that cannot be told. */
-  solvedSketch(id: string): Promise<Solved | null>;
+  /** How a sketch of the open part stands as it is saved, and where it lies; null when that cannot be told. */
+  solvedSketch(id: string): Promise<schema.PartSketchOut | null>;
   /** What an edge, a corner or a flat face looks like on the open sketch's plane, as `j1`; or why nothing of it is seen there. */
   outlineOf(from: Ref): Promise<Solved | { why: string }>;
   /** A tool of the worker's (`part.help sketch_tool`): false, with the reason in `error`, when it cannot be done. */

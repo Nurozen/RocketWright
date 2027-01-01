@@ -87,6 +87,16 @@ test("K01 to K03: a face is picked for a sketch, a shape is drawn with its sizes
     await expect(page.getByTestId("parts.view-cube")).toBeVisible();
     const origin = await on(page, [0, 0]);
     near(origin, await middle(page.getByTestId("sketch.origin")));
+    await page.keyboard.press("p");
+    const edge = await inSight(page, "edge", /^Extrude plate · edge between the top and front faces/);
+    await page.mouse.move(edge.at.x, edge.at.y, { steps: 3 });
+    await page.mouse.click(edge.at.x, edge.at.y);
+    await expect(curves(page)).toHaveCount(1, SLOW);
+    const box = (await curves(page).boundingBox())!;
+    near(edge.at, { x: Math.min(Math.max(edge.at.x, box.x), box.x + box.width), y: Math.min(Math.max(edge.at.y, box.y), box.y + box.height) });
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(curves(page)).toHaveCount(0, SLOW);
+    await page.keyboard.press("Escape");
   }
 
   // The stand-in's part is a small cube, so its view is close up.

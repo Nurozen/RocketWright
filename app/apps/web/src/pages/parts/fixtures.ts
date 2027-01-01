@@ -31,6 +31,7 @@ export function plate(over: Partial<schema.PartGetOut> = {}): schema.PartGetOut 
             { id: "c3", type: "circle", center: "p2", radius: 20 },
           ],
         },
+        frame: { origin_mm: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], normal: [0, 0, 1] },
       }),
       feature("f4", "Slab", "extrude", { fields: { profiles: { sketch: "f1", pick: "material" }, distance: "4 mm" } }),
       feature("f5", "Rounded edge", "fillet", { fields: { edges: [{ edge: "Slab/ex01" }], radius: "1 mm" } }),

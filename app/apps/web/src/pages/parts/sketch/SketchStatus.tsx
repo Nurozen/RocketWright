@@ -38,7 +38,7 @@ export function faultWords(faults: readonly { what: string }[]): string {
     .join(", ");
 }
 
-export function SketchStatus({ deck, sketch, known, hint }: { deck: Deck; sketch: SketchMode & { fields: SketchFields }; known: boolean; hint: string }) {
+export function SketchStatus({ deck, sketch, hint }: { deck: Deck; sketch: SketchMode & { fields: SketchFields }; hint: string }) {
   const { ui, store } = deck;
   const { picks, marks, faults: shown } = useSketchUi(ui);
   const [folded, setFolded] = useState(false);
@@ -69,10 +69,10 @@ export function SketchStatus({ deck, sketch, known, hint }: { deck: Deck; sketch
             <span><DiagnosticText text={n} /></span>
           </p>
         ))}
-        {!known && (
+        {sketch.apart !== null && (
           <p className="rw-sketch__note" role="status" data-testid="sketch.apart">
             <Icon name="info" size={18} />
-            <span>The part is not shown behind this sketch: where its plane lies is only known once the part is built with it.</span>
+            <span>The part is not shown behind this sketch. <DiagnosticText text={sketch.apart} /></span>
           </p>
         )}
         {hint !== "" && (

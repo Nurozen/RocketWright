@@ -485,7 +485,8 @@ describe("the late kinds", () => {
       doc: () => part.doc(),
       help: helpOf,
       edit: (p) => part.edit(p),
-      sketch: (p) => (asked.push(p["feature"]), { part: "plate", feature: p["feature"], solved: { status: "under", freedom: 1, points: {}, drawn: { b6: [{ type: "line", from: [0, 0], to: [20, 10] }] } } }),
+      // Where it lies is not in the part: that is asked for with the spline.
+      sketch: (p) => (asked.push([p["feature"], p["place"]]), { part: "plate", feature: p["feature"], frame: { origin_mm: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], normal: [0, 0, 1] }, solved: { status: "under", freedom: 1, points: {}, drawn: { b6: [{ type: "line", from: [0, 0], to: [20, 10] }] } } }),
     });
     const parts = () => page.store.getState().parts;
     await click(q("parts.tool.thicken"));
@@ -493,7 +494,7 @@ describe("the late kinds", () => {
     expect(parts().dialog).toMatchObject({ kind: "thicken", active: "curves" });
     const pick = (ref: string) => qa("parts.sketch-pick").find((g) => g.dataset["ref"] === ref);
     // The spline is as the worker draws it; what is in no other sketch of its own is not asked about.
-    expect(asked).toEqual(["f6"]);
+    expect(asked).toEqual([["f6", true]]);
     expect(qa("parts.sketch-pick").map((g) => g.dataset["ref"])).toEqual(["f1/c3", "f6/l4", "f6/l5", "f6/b6"]);
     expect(field("curves").textContent).toContain("Pick drawn curves in the view");
     const press = (el: Element | undefined) => act(async () => void el!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
