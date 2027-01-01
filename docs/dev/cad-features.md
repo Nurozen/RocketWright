@@ -22,7 +22,7 @@ help, a mapping that writes out every option of the kernel's, limits in
 | `fillet` of edges and of a face's edges | `Fillet`, `FilletStyle::Constant` | `kinds::fillet_and_chamfer` |
 | `chamfer`: one distance, two, distance and angle | `Chamfer` | `kinds::fillet_and_chamfer` |
 | `shell` | `Shell` | `shaping::shells_on_every_side` |
-| `hole`: plain, counterbore, countersink; through, both ways through, blind, up to a face | `Hole` at the points of a sketch | `kinds::hole_every_mouth_and_extent`, `kinds::a_hole_from_the_middle_goes_through_both_sides` |
+| `hole`: plain, counterbore, countersink; through, both ways through, blind, up to a face | `Hole` at the points of a sketch | `kinds::hole_every_mouth_and_extent`, `kinds::a_hole_up_to_a_face_ends_on_that_face`, `kinds::a_hole_from_the_middle_goes_through_both_sides` |
 | `linear_pattern`, `circular_pattern`, `mirror` of features and bodies | `Pattern`, `Mirror` | `kinds::patterns_and_mirror_of_features`, `kinds::patterns_and_mirror_of_bodies` |
 | `boolean` between bodies | `Combine` | `kinds::boolean_operations` |
 | `boolean` with a component of the rocket or another part | `Import` for each solid, then `Combine` | `typed::components_are_joined_and_cut_as_whole_sets`, `outside::` |

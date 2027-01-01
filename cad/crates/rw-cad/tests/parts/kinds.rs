@@ -250,6 +250,78 @@ fn hole_every_mouth_and_extent() {
     });
 }
 
+/// Its depth is counted from where the drill goes in, whatever the sketch lies
+/// on, and the face named is where it ends.
+#[test]
+fn a_hole_up_to_a_face_ends_on_that_face() {
+    deep(|| {
+        let level = |id: &str, z: f64| {
+            let on = format!("base = {{ plane = \"xy\" }}\noffset = \"{z} mm\"");
+            feature(id, "plane", &on)
+        };
+        let bore = PI * 6.25;
+        // The block is z 0 to 10.
+        let from = |start: f64, more: &str| {
+            let fields = format!(
+                "points = [{{ sketch_point = \"f5/p1\" }}]\ndiameter = \"5 mm\"\nextent = \"up_to_face\"\nto = {{ plane = \"f4\" }}\n{more}"
+            );
+            change([
+                level("f3", start),
+                level("f4", 4.0),
+                circles("f5", "{ plane = \"f3\" }", &[[15.0, 20.0, 0.0]]),
+                feature("f6", "hole", &fields),
+            ])
+        };
+        for start in [10.0, 15.0, 30.0, 7.0] {
+            close(from(start, ""), -bore * 6.0);
+            // The recess is counted from the surface.
+            let recess =
+                "mouth = \"counterbore\"\nrecess_diameter = \"9 mm\"\nrecess_depth = \"2 mm\"";
+            close(from(start, recess), -bore * 4.0 - PI * 20.25 * 2.0);
+        }
+        let stepped = |more: Vec<String>| {
+            let mut all = vec![
+                rect("f3", XY, [30.0, 0.0, 60.0, 40.0]),
+                extrude("f4", "f3", "add", 20.0),
+                level("f5", 30.0),
+                level("f6", 4.0),
+            ];
+            all.extend(more);
+            change(all) - 12_000.0
+        };
+        // Two points over two steps end at one height.
+        let deep = bore * (6.0 + 16.0);
+        let over = stepped(vec![
+            circles(
+                "f7",
+                "{ plane = \"f5\" }",
+                &[[15.0, 20.0, 0.0], [45.0, 20.0, 0.0]],
+            ),
+            feature(
+                "f8",
+                "hole",
+                "points = [{ sketch_point = \"f7/p1\" }, { sketch_point = \"f7/p2\" }]\ndiameter = \"5 mm\"\nextent = \"up_to_face\"\nto = { plane = \"f6\" }",
+            ),
+        ]);
+        close(over, -deep);
+        // So do a hole at a position and its copy.
+        let copied = stepped(vec![
+            feature("f7", "point", "x = \"15 mm\"\ny = \"20 mm\"\nz = \"25 mm\""),
+            feature(
+                "f8",
+                "hole",
+                "place = \"position\"\nat = { point = \"f7\" }\nalong = { axis = \"z\" }\nflip = true\ndiameter = \"5 mm\"\nextent = \"up_to_face\"\nto = { plane = \"f6\" }",
+            ),
+            feature(
+                "f9",
+                "linear_pattern",
+                "features = [{ feature = \"f8\" }]\ndirection = { axis = \"x\" }\ncount = 2\nspacing = \"30 mm\"",
+            ),
+        ]);
+        close(copied, -deep);
+    });
+}
+
 #[test]
 fn fillet_and_chamfer() {
     deep(|| {
