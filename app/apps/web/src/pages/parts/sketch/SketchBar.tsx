@@ -6,8 +6,10 @@ import { Banner } from "../../../ui/Banner.tsx";
 import { DiagnosticText } from "../../../ui/DiagnosticText.tsx";
 import type { Ref } from "../featureForm.ts";
 import { refWords } from "../refWords.ts";
+import { confirm } from "./commands.ts";
 import { usePartsUi, type PartsUi } from "../partsUi.ts";
 import { kindIcon, type PartDoc } from "../model.ts";
+import { isShut } from "./model.ts";
 
 /** What a sketch lies on, in words. */
 export const planeWords = (on: Ref, doc: PartDoc, naming: ReturnType<PartsUi["get"]>["naming"]): string => refWords(on, { doc, above: doc.features, bodies: [], components: [], parts: [], naming });
@@ -38,6 +40,7 @@ export function SketchBar({ store, ui, doc }: { store: AppStore; ui: PartsUi; do
   }
   const { refused } = sketch;
   const fresh = sketch.feature === null;
+  const shut = isShut(sketch);
   const gone = !fresh && doc !== null && !doc.features.some((f) => f.id === sketch.feature);
   return (
     <>
@@ -52,20 +55,20 @@ export function SketchBar({ store, ui, doc }: { store: AppStore; ui: PartsUi; do
           </span>
         )}
         <span className="rw-sketch-bar__steps">
-          <button type="button" className="rw-icon-button" data-testid="sketch.undo" aria-label="Undo in the sketch" title="Undo in the sketch" disabled={sketch.past.length === 0 || sketch.stale || sketch.working} onClick={() => parts().undoDraw()}>
+          <button type="button" className="rw-icon-button" data-testid="sketch.undo" aria-label="Undo in the sketch" title="Undo in the sketch" disabled={sketch.past.length === 0 || shut} onClick={() => parts().undoDraw()}>
             <Icon name="undo" size={18} />
           </button>
-          <button type="button" className="rw-icon-button" data-testid="sketch.redo" aria-label="Redo in the sketch" title="Redo in the sketch" disabled={sketch.future.length === 0 || sketch.stale || sketch.working} onClick={() => parts().redoDraw()}>
+          <button type="button" className="rw-icon-button" data-testid="sketch.redo" aria-label="Redo in the sketch" title="Redo in the sketch" disabled={sketch.future.length === 0 || shut} onClick={() => parts().redoDraw()}>
             <Icon name="redo" size={18} />
           </button>
         </span>
         <span className="rw-sketch-bar__end">
           <span className="rw-sketch-bar__mode">{fresh ? "New sketch" : "Editing"}</span>
-          <button type="button" className="rw-button rw-button--primary" data-testid="sketch.confirm" title="Save the drawing (Ctrl+Enter)" disabled={busy || sketch.fields === null || sketch.stale || sketch.working} onClick={() => void parts().confirmSketch()}>
+          <button type="button" className="rw-button rw-button--primary" data-testid="sketch.confirm" title="Save the drawing (Ctrl+Enter)" disabled={busy || sketch.fields === null || shut} onClick={() => void confirm({ store, ui: ui.sketch })}>
             <Icon name={busy ? "spinner" : "check"} size={16} className={busy ? "rw-spin" : undefined} />
             Confirm
           </button>
-          <button type="button" className="rw-button" data-testid="sketch.cancel" title="Leave the sketch as it was" onClick={() => parts().cancelSketch()}>
+          <button type="button" className="rw-button" data-testid="sketch.cancel" title={sketch.saving ? "The sketch is being saved" : "Leave the sketch as it was"} disabled={sketch.saving} onClick={() => parts().cancelSketch()}>
             <Icon name="close" size={16} />
             Cancel
           </button>

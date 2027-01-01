@@ -9,7 +9,7 @@ import type { Ref } from "../../pages/parts/featureForm.ts";
 import { refusalText } from "../../pages/parts/featureText.ts";
 import type { PartDoc } from "../../pages/parts/model.ts";
 import { dist } from "../../pages/parts/sketch/geom.ts";
-import { emptySketch, isDrawn, rebased, settled, sketchFields, solves, type P2, type SketchFields, type Solved } from "../../pages/parts/sketch/model.ts";
+import { emptySketch, isDrawn, isShut, rebased, settled, sketchFields, solves, type P2, type SketchFields, type Solved } from "../../pages/parts/sketch/model.ts";
 import { RpcCallError } from "../rpc.ts";
 import type { DragFrame, PartSketching, PartsSlice, SketchMode, SliceCtx } from "../types.ts";
 import { failureText, isNotKept, NOT_KEPT } from "../writeWords.ts";
@@ -43,8 +43,6 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
   let asks = 0;
   /** A drawing is on its way to be written: the answer says whether a change of the part that is seen meanwhile was this one. */
   let confirming = false;
-  /** It takes no change now: it waits for the person, for a tool, or to be written. */
-  const isShut = (s: SketchMode): boolean => s.stale || s.working || s.saving;
 
   /** What the session is still asked of the drawing until now is for another one, and nothing of it is held any more. */
   const renew = (): void => {

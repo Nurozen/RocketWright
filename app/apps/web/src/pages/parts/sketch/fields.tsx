@@ -1,7 +1,7 @@
 /** The fields sizes are typed in: on a dimension, and beside what was just drawn. */
 import { useEffect, useId, useRef, useState } from "react";
 import { useAppState } from "../../../state/store.ts";
-import { setSize, showSize, type Deck } from "./commands.ts";
+import { acceptField, confirm, setSize, showSize, type Deck } from "./commands.ts";
 import { kindOf, measure } from "./dims.ts";
 import type { Geometry } from "./geom.ts";
 import type { OpenField, SketchUiState } from "./sketchUi.ts";
@@ -28,7 +28,6 @@ export function DimensionField({ deck, field, is, at }: { deck: Deck; field: Ope
   const { ui } = deck;
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
   const ids = useId();
   const saved = useAppState(deck.store, (s) => s.parts.sketch?.fields?.dimensions.find((d) => d.id === field.id));
   const driven = saved?.driven === true;
@@ -46,14 +45,8 @@ export function DimensionField({ deck, field, is, at }: { deck: Deck; field: Ope
     view?.focus({ preventScroll: true });
   };
   const accept = async (): Promise<void> => {
-    if (busy) return;
-    setBusy(true);
-    const got = await setSize(deck, field.id, field.dimension, field.text, field.id === null ? field.offset : null);
-    setBusy(false);
-    const now = ui.get().field;
-    if (now === null || now.dimension !== field.dimension) return;
-    if ("done" in got) close();
-    else ui.set({ field: { ...now, ...("why" in got ? { why: got.why } : { twice: true, why: null }) } });
+    const view = canvas(box.current);
+    if (await acceptField(deck)) view?.focus({ preventScroll: true });
   };
   const only = async (): Promise<void> => {
     await showSize(deck, field.id, field.dimension, field.id === null ? field.offset : null);
@@ -98,7 +91,8 @@ export function DimensionField({ deck, field, is, at }: { deck: Deck; field: Ope
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                if (driven) close();
+                if (e.metaKey || e.ctrlKey) void confirm(deck);
+                else if (driven) close();
                 else void accept();
               }
             }}
@@ -140,15 +134,20 @@ function PlacedField({ deck, size, all, sizes }: { deck: Deck; size: NonNullable
   const [set, setSet] = useState(false);
   /** The size that is on its way, or has been set: leaving the field after Enter sets it no second time. */
   const sent = useRef<Promise<boolean> | null>(null);
+  /** It was left with Escape: what stands in it is not meant, and the field loses the focus after that. */
+  const dropped = useRef(false);
   const ids = useId();
   const is = measure(size.dimension, all);
   const commit = (): Promise<boolean> => {
-    if (text.trim() === "") return Promise.resolve(true);
+    if (dropped.current || text.trim() === "") return Promise.resolve(true);
     sent.current ??= setSize(deck, null, size.dimension, text, null).then((got) => {
       if ("done" in got) setSet(true);
       else {
         sent.current = null;
-        if ("why" in got) setWhy(got.why);
+        if ("why" in got) {
+          setWhy(got.why);
+          ui.set({ unfit: sizes });
+        }
         // Somewhere to say so: the field of a dimension.
         else ui.set({ sizes: null, field: { id: null, dimension: size.dimension, offset: [0, 0], text: measured(is ?? 0, kindOf(size.dimension), units), why: null, twice: true } });
       }
@@ -176,6 +175,7 @@ function PlacedField({ deck, size, all, sizes }: { deck: Deck; size: NonNullable
         onChange={(e) => {
           setText(e.currentTarget.value);
           setWhy(null);
+          if (ui.get().unfit !== null) ui.set({ unfit: null });
         }}
         onBlur={() => void commit()}
         onKeyDown={(e) => {
@@ -183,6 +183,11 @@ function PlacedField({ deck, size, all, sizes }: { deck: Deck; size: NonNullable
           if (e.key === "Enter") {
             e.preventDefault();
             const el = e.currentTarget;
+            if (e.metaKey || e.ctrlKey) {
+              void commit();
+              void confirm(deck);
+              return;
+            }
             void commit().then((ok) => {
               if (!ok) return;
               const list = [...(el.closest("[data-testid='sketch.sizes']")?.querySelectorAll<HTMLInputElement>("[data-sketch-size]") ?? [])];
@@ -195,7 +200,7 @@ function PlacedField({ deck, size, all, sizes }: { deck: Deck; size: NonNullable
           } else if (e.key === "Escape") {
             e.preventDefault();
             const view = canvas(e.currentTarget);
-            setText("");
+            dropped.current = true;
             ui.set({ sizes: null });
             view?.focus({ preventScroll: true });
           }

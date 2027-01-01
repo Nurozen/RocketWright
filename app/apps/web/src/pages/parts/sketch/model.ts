@@ -67,6 +67,9 @@ export const Y_AXIS = "y_axis";
 /** What every sketch has without drawing it. */
 export const BUILT_IN: ReadonlySet<string> = new Set([ORIGIN, X_AXIS, Y_AXIS]);
 
+/** An open sketch that takes no change now: it waits for the person, for a tool, or to be written. */
+export const isShut = (s: { readonly stale: boolean; readonly working: boolean; readonly saving: boolean }): boolean => s.stale || s.working || s.saving;
+
 const list = <T>(v: unknown): readonly T[] => (Array.isArray(v) ? (v as readonly T[]) : []);
 
 export function sketchFields(raw: DeepReadonly<Record<string, unknown>>): SketchFields {

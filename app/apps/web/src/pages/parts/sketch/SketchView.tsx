@@ -11,15 +11,15 @@ import type { DragFrame, SketchMode, Units } from "../../../state/types.ts";
 import { overlayOpen } from "../../assembly/partOps.ts";
 import type { PreviewView } from "../../fabricate/previewView.ts";
 import { pageKey } from "../PartPicking.tsx";
-import { applyForm, constrain, construction, drawing as fieldsNow, drawOptions, geometryNow, plainWhy, projectIn, remove, takeTool, type Deck } from "./commands.ts";
+import { applyForm, confirm, constrain, construction, drawing as fieldsNow, drawOptions, geometryNow, plainWhy, projectIn, remove, takeTool, type Deck } from "./commands.ts";
 import { constraintWords, fitting, kindOfConstraint, thingWords } from "./constrain.ts";
 import { dimensionOf, kindOf, linesOf, measure, middleOf, sizeOf, takesMore, type DimensionLines } from "./dims.ts";
-import { aimed, begin, clicked, ended, sketched, stepOf, type Drawing, type Finished } from "./draw.ts";
+import { aimed, begin, clicked, ended, followed, onWhatIs, sketched, stepOf, type Drawing, type Finished } from "./draw.ts";
 import { DimensionField, PlacedSizes } from "./fields.tsx";
 import { sheetOf, SHEET, type Sheet, type SketchFrame } from "./frame.ts";
 import { add, boxed, extent, geometryOf, hits, nearestOn, runsOf, sub, type Geo, type Geometry } from "./geom.ts";
-import { plain, type Snap } from "./infer.ts";
-import { standing, type Dimension, type P2, type SketchFields } from "./model.ts";
+import type { Snap } from "./infer.ts";
+import { isShut, standing, type Dimension, type P2, type SketchFields } from "./model.ts";
 import { refTo, traceOf, underOf, type Base } from "./onBase.ts";
 import { besideIt, dimensionPaths, drawOver, labelAt, labelText, layOut, pathOf, type Layout, type Plan } from "./paint.ts";
 import { ImportPanel, ProjectPanel, TextPanel, WordingPanel } from "./panels.tsx";
@@ -105,6 +105,12 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
     return () => ui.reset();
   }, [ui, sketch.part, sketch.feature === null]);
 
+  // What the keys hold is let go with the sketch as it was.
+  const shut = isShut(sketch);
+  useEffect(() => {
+    if (shut) setGrip(null);
+  }, [shut]);
+
   /** The pointer is here, by hand or by the arrow keys. */
   const goTo = useCallback(
     (to: Pointer | null): void => {
@@ -133,10 +139,10 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
 
   const click = useCallback(
     (to: Pointer, more: boolean): void => {
-      const { all: g, d: drawn, state: s, place: on, reach: r } = latest.current;
+      const { all: g, d: drawn, state: s, place: on, reach: r, sketch: m } = latest.current;
       const fields = fieldsNow(deck);
       const q = on(to);
-      if (q === null || fields === null) return;
+      if (q === null || fields === null || isShut(m)) return;
       store.getState().parts.clearSketchError();
       if (drawn !== null) {
         const where = aimed(drawn, q, { all: g, reach: r, ...skipOf(drawn) }, to.free);
@@ -151,7 +157,14 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
           void store
             .getState()
             .parts.tryDraw(got.finished.fields)
-            .then((s) => ("why" in s ? ui.set({ wordingWhy: plainWhy(s.why) }) : finish(got.finished)));
+            .then((solved) => {
+              if ("why" in solved) return ui.set({ wordingWhy: plainWhy(solved.why) });
+              // What was drawn meanwhile stays.
+              const now = fieldsNow(deck);
+              const all = geometryNow(deck);
+              const again = now === null ? null : clicked(now, followed(drawn, all), onWhatIs(where, all), s.construction, options);
+              if (again !== null && "finished" in again) finish(again.finished);
+            });
           return;
         }
         return finish(got.finished);
@@ -211,7 +224,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
       const from = here(e);
       const { place: on, all: g, reach: r, state: s, sketch: m } = latest.current;
       const q = on(from);
-      if (q === null || m.stale || m.working) return;
+      if (q === null || isShut(m)) return;
       el.setPointerCapture?.(e.pointerId);
       const hit = s.tool === "select" ? overOf(g, q, r, "select", ui) : null;
       press = { from, at: q, of: hit === null || hit.builtIn === true ? null : hit.id, moved: false };
@@ -280,7 +293,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
       if (e.type !== "keydown" || e.defaultPrevented || !pageKey(e) || overlayOpen(document)) return;
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault();
-        void store.getState().parts.confirmSketch();
+        void confirm(deck);
         return;
       }
       if (e.metaKey || e.ctrlKey) return;
@@ -302,7 +315,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
         // A curve that goes on is done when it is left, as a run of lines is.
         const options = s.drawing === null ? null : drawOptions(deck, s.tool, s.wording);
         const fields = fieldsNow(deck);
-        const done = s.drawing === null || options === null || "why" in options || fields === null ? null : ended(fields, s.drawing, s.construction, options);
+        const done = d === null || options === null || "why" in options || fields === null || isShut(sketch) ? null : ended(fields, d, s.construction, options);
         if (done !== null) finish(done.finished);
         else back(deck);
         return;
@@ -348,7 +361,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
       if (e.code === "KeyG" && atView) {
         take();
         const q = pointer === null ? null : place(pointer);
-        if (q !== null && s.tool === "select" && over !== null && over.builtIn !== true && !sketch.stale && !sketch.working) setGrip({ of: over.id, from: q });
+        if (q !== null && s.tool === "select" && over !== null && over.builtIn !== true && !isShut(sketch)) setGrip({ of: over.id, from: q });
         return;
       }
       if (e.code === "KeyQ") {
@@ -440,7 +453,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
   const words = snap?.way?.type ?? snap?.on?.type ?? null;
 
   return (
-    <div ref={whole} className="rw-sketch" data-testid="sketch" data-tool={state.tool} data-status={sketch.solved?.status ?? "none"} data-asking={sketch.asking || sketch.working ? "true" : undefined} data-stale={sketch.stale ? "true" : undefined}>
+    <div ref={whole} className="rw-sketch" data-testid="sketch" data-tool={state.tool} data-status={sketch.solved?.status ?? "none"} data-asking={sketch.asking || sketch.working ? "true" : undefined} data-stale={sketch.stale ? "true" : undefined} data-saving={sketch.saving ? "true" : undefined}>
       <svg className="rw-sketch__sheet" width="100%" height="100%" aria-hidden>
         <Grid sheet={sheet} units={units} />
         {trace !== null && ("d" in trace ? <path className="rw-sketch__under" data-testid="sketch.under" data-filled={trace.filled ? "true" : undefined} data-nameless={under!.name === "" ? "true" : undefined} d={trace.d} /> : <circle className="rw-sketch__under" data-testid="sketch.under" cx={trace.x} cy={trace.y} r={6} />)}
@@ -535,11 +548,6 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
 
 /** Its own last point is nothing to end on. */
 const skipOf = (d: Drawing): { skip?: ReadonlySet<string> } => (d.chain === null ? {} : { skip: new Set([d.chain.last, d.chain.line]) });
-
-function followed(d: Drawing, all: Geometry): Drawing {
-  const last = d.chain === null ? undefined : all.get(d.chain.last);
-  return last?.kind === "point" ? { ...d, places: [plain(last.at)] } : d;
-}
 
 /** What a click with this tool would take. */
 function overOf(all: Geometry, p: P2, reach: number, tool: SketchTool, ui: SketchUi): Geo | null {

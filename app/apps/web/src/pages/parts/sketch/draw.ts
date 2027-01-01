@@ -4,7 +4,7 @@
  * makes, so a shape drawn here and one drawn by the agent are alike; they are
  * made here because the pointer cannot wait for an answer.
  */
-import { add, arcPoints, angleAt, dist, dot, ellipsePoints, footOn, onCircle, sub, sweep, unit } from "./geom.ts";
+import { add, arcPoints, angleAt, dist, dot, ellipsePoints, footOn, onCircle, sub, sweep, unit, type Geometry } from "./geom.ts";
 import { arcBy, bowAt, lineEnd, placeAt, plain, rimAt, type Reach, type Snap } from "./infer.ts";
 import { Draft, type Lettering, type P2, type SketchFields } from "./model.ts";
 import { splineRun } from "./spline.ts";
@@ -23,11 +23,36 @@ export interface DrawOptions {
 export interface Drawing {
   tool: DrawTool;
   places: readonly Snap[];
-  /** The line goes on from the last one: the point they share, and the one the first began at. */
-  chain: { first: string; last: string; line: string } | null;
+  chain: Chain | null;
+}
+
+/** A line goes on from the last one: the point they share, and the one the first began at. */
+interface Chain {
+  first: string;
+  last: string;
+  line: string;
+  /** As it was before that line, to go back to when the line is undone. */
+  before: Chain | null;
 }
 
 export const begin = (tool: DrawTool): Drawing => ({ tool, places: [], chain: null });
+
+/**
+ * The same on the sketch as it is now: what it goes on from can be undone, or
+ * deleted, and a new thing gets the id of one that is gone. A run of lines goes
+ * on from its last end that is left, where the solver has put it.
+ */
+export function followed(d: Drawing, all: Geometry): Drawing {
+  let { chain } = d;
+  while (chain !== null && ![chain.first, chain.last, chain.line].every((id) => all.has(id))) chain = chain.before;
+  if (chain === null && d.chain !== null) return begin(d.tool);
+  const last = chain === null ? undefined : all.get(chain.last);
+  if (last?.kind === "point") return { ...d, chain, places: [plain(last.at)] };
+  return { ...d, places: d.places.map((s) => onWhatIs(s, all)) };
+}
+
+/** A place that was put on something that is gone is only a place. */
+export const onWhatIs = (s: Snap, all: Geometry): Snap => ({ at: s.at, on: s.on !== null && all.has(s.on.of) ? s.on : null, way: s.way?.of === undefined || all.has(s.way.of) ? s.way : null });
 
 /** What the next click is for. */
 export const STEPS: Readonly<Record<DrawTool, readonly string[]>> = {
@@ -245,7 +270,7 @@ function put(fields: SketchFields, d: Drawing, places: readonly Snap[], closed: 
       const sizes: PlacedSize[] = [{ title: "Length", dimension: { type: "length", of: [line] } }];
       // Ended on something that was there, the outline is done.
       const ends = closes || (b.on !== null && b.on.type === "coincident" && fields.entities.some((e) => e.id === b.on!.of && e.type === "point"));
-      return done(sizes, ends ? begin("line") : { tool: "line", places: [{ at: b.at, on: null, way: null }], chain: { first: d.chain?.first ?? start, last: end, line } });
+      return done(sizes, ends ? begin("line") : { tool: "line", places: [{ at: b.at, on: null, way: null }], chain: { first: d.chain?.first ?? start, last: end, line, before: d.chain } });
     }
     case "rectangle":
     case "center_rectangle": {

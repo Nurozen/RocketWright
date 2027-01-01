@@ -38,7 +38,7 @@ export function SketchToolbar({ store, ui }: { store: AppStore; ui: SketchUi }) 
   const state = useSketchUi(ui);
   const held = useAppState(store, (s) => {
     const k = s.parts.sketch;
-    return k === null || k.fields === null ? "Choose where to draw first" : k.stale ? "The part changed: say what to do with the drawing first" : null;
+    return k === null || k.fields === null ? "Choose where to draw first" : k.stale ? "The part changed: say what to do with the drawing first" : k.saving ? "The sketch is being saved" : null;
   });
   const row = useRef<HTMLDivElement>(null);
   const [tight, setTight] = useState(0);

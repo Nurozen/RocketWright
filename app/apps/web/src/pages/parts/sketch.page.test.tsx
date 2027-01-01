@@ -16,7 +16,7 @@ import { helpOf } from "./fixtures.ts";
 import { browserDoubles, click, clickAt, dragOver, hoverAt, key, menuItem, openPage, settle, thing, type } from "./pageHarness.tsx";
 import { canvas, resetCanvas } from "./previewDouble.ts";
 import { SHORTCUTS } from "./shortcuts.ts";
-import { setSize } from "./sketch/commands.ts";
+import { constrain, setSize } from "./sketch/commands.ts";
 import { sketchFields, type P2, type SketchFields } from "./sketch/model.ts";
 
 vi.mock("../fabricate/previewView.ts", () => import("./previewDouble.ts"));
@@ -1024,5 +1024,204 @@ describe("what is not lines and circles", () => {
     await act(async () => void parts().undoDraw());
     await settle();
     expect(drawn().entities).toEqual([]);
+  });
+
+  it("drops a size that was typed beside a new shape when it is left with Escape", async () => {
+    const { drawn } = await open();
+    await edit("f6");
+    await click(q("sketch.tool.rectangle"));
+    await put([2, 30]);
+    await put([10, 36]);
+    await key("Tab", {}, view());
+    await type(sizes()[0]!, "40");
+    await key("Escape", {}, sizes()[0]!);
+    await settle();
+    expect(q("sketch.sizes")).toBeNull();
+    expect(document.activeElement).toBe(view());
+    expect(drawn().dimensions.map((d) => d.id)).toEqual(["d13"]);
+  });
+
+  describe("a size that is still being typed", () => {
+    const foot = () => qa("sketch.dimension").find((d) => d.dataset["id"] === "d13")!;
+    const written = (part: { features: { id: string; fields?: unknown }[] }) => sketchFields(part.features.find((f) => f.id === "f6")!.fields as never).dimensions;
+
+    it("is taken along by Confirm, by the button and by the keys", async () => {
+      const { part, parts } = await open();
+      await edit("f6");
+      await twice(foot());
+      await type(field(), "45");
+      await click(q("sketch.confirm"));
+      await settle(200);
+      expect(parts().sketch).toBeNull();
+      expect(written(part)).toMatchObject([{ value: "45 mm" }]);
+
+      await edit("f6");
+      await twice(foot());
+      await type(field(), "46");
+      await key("Enter", { ctrlKey: true }, field());
+      await settle(200);
+      expect(parts().sketch).toBeNull();
+      expect(written(part)).toMatchObject([{ value: "46 mm" }]);
+
+      // Beside a new shape too.
+      await edit("f6");
+      await click(q("sketch.tool.circle"));
+      await put([30, 30]);
+      await put([33, 30]);
+      await key("Tab", {}, view());
+      await type(sizes()[0]!, "9");
+      await key("Enter", { metaKey: true }, sizes()[0]!);
+      await settle(200);
+      expect(parts().sketch).toBeNull();
+      expect(written(part).at(-1)).toMatchObject({ type: "diameter", value: "9 mm" });
+    });
+
+    it("keeps the sketch open, with the reason on it, where it cannot be taken", async () => {
+      const { part, parts } = await open();
+      await edit("f6");
+      await twice(foot());
+      await type(field(), "= nothing_known");
+      await click(q("sketch.confirm"));
+      await settle(200);
+      expect(q("sketch.field.why")!.textContent).toContain("nothing_known");
+      expect(parts().sketch).not.toBeNull();
+      expect(part.steps).toEqual([]);
+      await key("Escape", {}, field());
+      await click(q("sketch.tool.circle"));
+      await put([30, 30]);
+      await put([33, 30]);
+      await key("Tab", {}, view());
+      await type(sizes()[0]!, "wide");
+      // The button takes the field's focus before it is pressed.
+      await act(async () => q("sketch.confirm")!.focus());
+      await click(q("sketch.confirm"));
+      await settle(200);
+      expect(q("sketch.size.why")!.textContent).toContain("parameter's name");
+      expect(parts().sketch).not.toBeNull();
+      await type(sizes()[0]!, "9");
+      await act(async () => q("sketch.confirm")!.focus());
+      await click(q("sketch.confirm"));
+      await settle(200);
+      expect(parts().sketch).toBeNull();
+    });
+
+    it("is no change while it says what it said", async () => {
+      const { part, parts } = await open();
+      await edit("f6");
+      await twice(foot());
+      await click(q("sketch.confirm"));
+      await settle(200);
+      expect(parts().sketch).toBeNull();
+      expect(part.steps).toEqual([]);
+    });
+  });
+
+  it("puts a size on the sketch as it is once the session has looked at it, with what was drawn meanwhile", async () => {
+    const solver = fakeSolver();
+    const { store, ui, drawn } = await open(solver);
+    await edit("f6");
+    const waiting: (() => void)[] = [];
+    const answer = solver.answer;
+    solver.answer = (p) => new Promise((r) => waiting.push(() => r(answer(p)))) as never;
+    const deck = { ui: ui.sketch, store } as never;
+    const through = async () => {
+      solver.answer = answer;
+      await act(async () => waiting.splice(0).forEach((go) => go()));
+      await settle();
+    };
+    const sized = setSize(deck, null, { type: "length", of: ["l8"] }, "15", null);
+    await click(q("sketch.tool.circle"));
+    await put([30, 30]);
+    await put([33, 30]);
+    const circle = drawn().entities.at(-1)!;
+    expect(circle.type).toBe("circle");
+    await through();
+    expect(await sized).toEqual({ done: true });
+    expect(drawn().entities.map((e) => e.id)).toContain(circle.id);
+    expect(dims(drawn()).at(-1)).toEqual({ type: "length", of: ["l8"], value: "15 mm" });
+
+    // What it was for is gone.
+    solver.answer = (p) => new Promise((r) => waiting.push(() => r(answer(p)))) as never;
+    const late = setSize(deck, null, { type: "diameter", of: [circle.id] }, "8", null);
+    await key("Escape");
+    await key("Escape");
+    await put([33, 30]);
+    await key("Delete");
+    await through();
+    expect(await late).toEqual({ why: "What it measures is no longer in the sketch." });
+    expect(drawn().dimensions).toHaveLength(2);
+  });
+
+  it("puts a text that is looked at first beside what was drawn meanwhile", async () => {
+    const solver = fakeSolver();
+    const { ui, store, drawn } = await open(solver);
+    await edit("f6");
+    await click(q("sketch.tool.text"));
+    await type(q("sketch.panel.text") as HTMLInputElement, "N42");
+    const waiting: (() => void)[] = [];
+    const answer = solver.answer;
+    solver.answer = (p) => new Promise((r) => waiting.push(() => r(answer(p)))) as never;
+    await put([5, 30]);
+    await act(async () => void constrain({ ui: ui.sketch, store: store } as never, "vertical", ["l6"]));
+    solver.answer = answer;
+    await act(async () => waiting.splice(0).forEach((go) => go()));
+    await settle();
+    expect(drawn().entities.at(-1)).toMatchObject({ type: "text", text: "N42" });
+    expect(drawn().constraints.map((c) => [c.type, ...c.of].join(" "))).toContain("vertical l6");
+  });
+
+  it("goes on with a run of lines from the last end that is left after an undo", async () => {
+    const { drawn, sheet } = await open();
+    await edit("f6");
+    const n = drawn().entities.length;
+    await key("l");
+    await put([40, 10]);
+    await put([50, 17]);
+    await put([57, 30]);
+    const [, middle] = drawn().entities.slice(n).filter((e) => e.type === "point").map((e) => e.id);
+    await key("z", { ctrlKey: true });
+    await click(q("sketch.undo"));
+    await settle();
+    await put([44, 33]);
+    const last = drawn().entities.at(-1)!;
+    expect(last).toMatchObject({ type: "line", start: middle });
+    expect(last.end).not.toBe(last.start);
+    // With none of it left it begins again.
+    await click(q("sketch.undo"));
+    await click(q("sketch.undo"));
+    await settle();
+    expect(drawn().entities).toHaveLength(n);
+    await put([41, 11]);
+    expect(drawn().entities).toHaveLength(n);
+    await put([52, 19]);
+    expect(drawn().entities).toHaveLength(n + 3);
+    expect(sheet().drawing!.chain).not.toBeNull();
+  });
+
+  it("takes no change while it is written, says so, and cannot be cancelled then", async () => {
+    const { world, part, parts, drawn } = await open();
+    await edit("f6");
+    await click(q("sketch.tool.circle"));
+    await put([30, 30]);
+    await put([33, 30]);
+    const n = drawn().entities.length;
+    const waiting: (() => void)[] = [];
+    world.edit = (p) => new Promise((r) => waiting.push(() => r(part.edit(p))));
+    await key("Enter", { ctrlKey: true });
+    expect(q("sketch")!.dataset["saving"]).toBe("true");
+    expect((q("sketch.cancel") as HTMLButtonElement).disabled).toBe(true);
+    expect((q("sketch.undo") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("sketch.tool.line")!.title).toBe("The sketch is being saved");
+    await put([10, 30]);
+    await put([13, 30]);
+    await key("Escape");
+    await key("Escape");
+    await key("Escape");
+    expect(drawn().entities).toHaveLength(n);
+    expect(parts().sketch).not.toBeNull();
+    await act(async () => waiting.splice(0).forEach((go) => go()));
+    await settle(200);
+    expect(parts()).toMatchObject({ sketch: null, cancelled: null });
+    expect(sketchFields(part.features.find((f) => f.id === "f6")!.fields!).entities).toHaveLength(n);
   });
 });

@@ -5,10 +5,10 @@ import { fitting, kindOfConstraint } from "./constrain.ts";
 import { kindOf, type NewDimension } from "./dims.ts";
 import { begin, type DrawOptions } from "./draw.ts";
 import { geometryOf, type Geometry } from "./geom.ts";
-import { Draft, solves, toggleConstruction, withItem, without, type Entity, type P2, type SketchFields } from "./model.ts";
+import { Draft, solves, toggleConstruction, withItem, without, type Entity, type P2, type SketchFields, type Solved } from "./model.ts";
 import { refKey, type Ref } from "../featureForm.ts";
 import { sentence } from "../featureText.ts";
-import type { SketchUi, Wording } from "./sketchUi.ts";
+import type { OpenField, SketchUi, Wording } from "./sketchUi.ts";
 import { FORMS, isDrawTool, newForm, toolOf, type SketchTool } from "./tools.ts";
 import { isWide, sizeText, WIDE_ANGLE } from "./values.ts";
 
@@ -86,17 +86,41 @@ export const wordingOf = (e: Entity, was: Wording): Wording => ({
   italic: e["italic"] === true,
 });
 
+/** A change of the drawing; null where what it is a change of is no longer there. */
+export type Change = (fields: SketchFields) => SketchFields | null;
+
+/**
+ * Has the session look at a change before it is made. The person draws on
+ * meanwhile, so it is then made on the drawing as it is by that time.
+ */
+export async function tryChange(d: Deck, change: Change, gone: string): Promise<{ solved: Solved; make: () => Promise<{ why: string } | null> } | { why: string }> {
+  const fields = drawing(d);
+  if (fields === null) return { why: "The sketch was closed." };
+  const next = change(fields);
+  if (next === null) return { why: gone };
+  const solved = await parts(d).tryDraw(next);
+  if ("why" in solved) return solved;
+  return {
+    solved,
+    async make() {
+      const now = drawing(d);
+      if (now === null) return { why: "The sketch was closed." };
+      const made = now === fields ? next : change(now);
+      if (made === null) return { why: gone };
+      await parts(d).draw(made);
+      return null;
+    },
+  };
+}
+
 /** Says a text that is there another way. */
 export async function reword(d: Deck, id: string, w: Wording): Promise<string | null> {
-  const fields = drawing(d);
   const said = drawOptions(d, "text", w);
   if ("why" in said) return said.why;
-  if (fields === null) return "The sketch was closed.";
-  const next = { ...fields, entities: fields.entities.map((e): Entity => (e.id !== id ? e : { id, type: "text", at: e.at!, ...said.lettering, ...(e.construction === true ? { construction: true } : {}) })) };
-  const tried = await parts(d).tryDraw(next);
+  const change: Change = (fields) => (fields.entities.some((e) => e.id === id) ? { ...fields, entities: fields.entities.map((e): Entity => (e.id !== id ? e : { id, type: "text", at: e.at!, ...said.lettering, ...(e.construction === true ? { construction: true } : {}) })) } : null);
+  const tried = await tryChange(d, change, "The text is no longer in the sketch.");
   if ("why" in tried) return plainWhy(tried.why);
-  await parts(d).draw(next);
-  return null;
+  return (await tried.make())?.why ?? null;
 }
 
 export async function constrain(d: Deck, type: string, of: readonly string[]): Promise<void> {
@@ -148,30 +172,82 @@ export function setSize(d: Deck, ...given: [id: string | null, dimension: NewDim
   // The sizes of one shape are typed quicker than each is solved: the next is put on what the one before it made.
   const next = (last.get(d.ui) ?? Promise.resolve()).then(() => size(d, ...given));
   last.set(d.ui, next);
+  void next.finally(() => (last.get(d.ui) === next ? last.delete(d.ui) : undefined));
   return next;
 }
-const last = new WeakMap<SketchUi, Promise<unknown>>();
+/** The size that is on its way, of those that are the one that was typed last. */
+const last = new WeakMap<SketchUi, Promise<SizeAnswer>>();
+
+/** Gives the open field's size. False when it is not taken: the field says why, or asks. */
+export function acceptField(d: Deck): Promise<boolean> {
+  const field = d.ui.get().field;
+  if (field === null) return Promise.resolve(true);
+  const was = accepting.get(field.dimension);
+  if (was !== undefined) return was;
+  const now = accept(d, field).finally(() => accepting.delete(field.dimension));
+  accepting.set(field.dimension, now);
+  return now;
+}
+const accepting = new WeakMap<NewDimension, Promise<boolean>>();
+
+async function accept(d: Deck, { id, dimension, text, offset }: OpenField): Promise<boolean> {
+  const got = await setSize(d, id, dimension, text, id === null ? offset : null);
+  const now = d.ui.get().field;
+  const same = now !== null && now.dimension === dimension;
+  if ("done" in got) {
+    if (same) d.ui.set({ field: null });
+    return true;
+  }
+  if (same) d.ui.set({ field: { ...now, ...("why" in got ? { why: got.why } : { twice: true, why: null }) } });
+  return false;
+}
+
+/** Saves the sketch, with the size that is still being typed. Where that cannot be taken the sketch stays open. */
+export async function confirm(d: Deck): Promise<boolean> {
+  const { field } = d.ui.get();
+  if (field?.twice === true) {
+    // It asks something: the answer comes first.
+    document.querySelector<HTMLElement>("[data-testid='sketch.twice'] [data-first]")?.focus();
+    return false;
+  }
+  const saved = field === null ? undefined : drawing(d)?.dimensions.find((x) => x.id === field.id);
+  // One that says what it said is no change, and a driven one is not typed.
+  if (field !== null && saved?.driven !== true && field.text.trim() !== saved?.value) {
+    if (!(await acceptField(d))) return false;
+  }
+  const placed = await last.get(d.ui);
+  if (placed !== undefined && !("done" in placed)) return false;
+  const { sizes, unfit } = d.ui.get();
+  if (sizes !== null && unfit === sizes) return false;
+  return parts(d).confirmSketch();
+}
 
 async function size(d: Deck, id: string | null, dimension: NewDimension, typed: string, offset: P2 | null): Promise<SizeAnswer> {
   const said = sizeText(typed, kindOf(dimension), units(d), params(d));
   if ("why" in said) return said;
   const angle = kindOf(dimension) === "angle";
   if (angle && isWide(said.value)) return { why: WIDE_ANGLE };
-  const fields = drawing(d);
-  if (fields === null) return { why: "The sketch was closed." };
-  const draft = new Draft(fields);
-  const own = id ?? draft.dimension({ ...dimension, value: said.value });
-  let next = draft.fields;
-  if (id !== null) {
-    next = withItem(fields, "dimensions", id, { value: said.value });
-    next = { ...next, dimensions: next.dimensions.map(({ driven, ...x }) => (x.id === id || driven === undefined ? x : { ...x, driven })) };
-  }
-  const tried = await parts(d).tryDraw(next);
+  /** What it is called in the drawing it was last put on. */
+  let own = id ?? "";
+  const change: Change = (fields) => {
+    if (id !== null) {
+      if (!fields.dimensions.some((x) => x.id === id)) return null;
+      const next = withItem(fields, "dimensions", id, { value: said.value });
+      return { ...next, dimensions: next.dimensions.map(({ driven, ...x }) => (x.id === id || driven === undefined ? x : { ...x, driven })) };
+    }
+    const all = geometryNow(d);
+    if (!dimension.of.every((of) => all.has(of))) return null;
+    const draft = new Draft(fields);
+    own = draft.dimension({ ...dimension, value: said.value });
+    return draft.fields;
+  };
+  const tried = await tryChange(d, change, "What it measures is no longer in the sketch.");
   if ("why" in tried) return { why: angle && /\b180\b/.test(tried.why) ? WIDE_ANGLE : plainWhy(tried.why) };
-  if (id === null && tried.rules?.[own] !== undefined && tried.rules[own] !== "satisfied") return { twice: true };
+  const rule = tried.solved.rules?.[own];
+  if (id === null && rule !== undefined && rule !== "satisfied") return { twice: true };
+  const made = tried.make();
   if (offset !== null) d.ui.set({ labels: { ...d.ui.get().labels, [own]: offset } });
-  await parts(d).draw(next);
-  return { done: true };
+  return (await made) ?? { done: true };
 }
 
 /** The session names the field first; the person is looking at it. */

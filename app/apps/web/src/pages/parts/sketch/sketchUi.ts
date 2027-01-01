@@ -45,6 +45,8 @@ export interface SketchUiState {
   field: OpenField | null;
   /** The sizes of what was just drawn, that can be typed. */
   sizes: { made: readonly string[]; list: readonly PlacedSize[] } | null;
+  /** Of those `sizes`, one that was typed was not taken, and says why. */
+  unfit: SketchUiState["sizes"];
   form: FormState | null;
   /** What the next polygon or text is; it stays for the one after. */
   wording: Wording;
@@ -56,7 +58,7 @@ export interface SketchUiState {
   faults: boolean;
 }
 
-export const IDLE: SketchUiState = { tool: "select", last: {}, construction: false, drawing: null, picks: [], marks: false, labels: {}, field: null, sizes: null, form: null, wording: { sides: "6", text: "", font: "Liberation Sans", height: "10 mm", turn: "0 deg", align: "left", bold: false, italic: false }, wordingWhy: null, ghost: null, faults: false };
+export const IDLE: SketchUiState = { tool: "select", last: {}, construction: false, drawing: null, picks: [], marks: false, labels: {}, field: null, sizes: null, unfit: null, form: null, wording: { sides: "6", text: "", font: "Liberation Sans", height: "10 mm", turn: "0 deg", align: "left", bold: false, italic: false }, wordingWhy: null, ghost: null, faults: false };
 
 export interface SketchUi {
   get(): SketchUiState;
