@@ -761,7 +761,7 @@ impl Session {
     ) -> Option<Looked> {
         super::placed(model).next()?;
         let read;
-        let store = if *known == self.known {
+        let store = if *known == *self.known {
             &self.store
         } else {
             read = TomlStore::load(known.clone()).ok()?;

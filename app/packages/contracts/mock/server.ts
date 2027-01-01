@@ -743,11 +743,14 @@ export class MockRpc {
     "part.sketch": (_c, params): PartSketchOut => {
       this.project(str(params, "projectId")!);
       const sketch = isObject(params.sketch) ? params.sketch : undefined;
+      // A frame of a drag against a sketch named by an earlier answer.
+      if (params.drawing != null) return { part: str(params, "part")!, feature: "f900", solved: { status: "full", freedom: 0, points: { origin: [0, 0] } } };
       const feature = str(params, "feature", true) ?? "f900";
       if (params.feature == null && sketch === undefined) throw new RpcFail("invalid_params", "feature: a sketch of the part, or all of a new one in `sketch`");
       const frame = { origin_mm: [0, 0, 0] as [number, number, number], x: [1, 0, 0] as [number, number, number], y: [0, 1, 0] as [number, number, number], normal: [0, 0, 1] as [number, number, number] };
       const out: PartSketchOut = { part: str(params, "part")!, feature, solved: { status: "full", freedom: 0, points: { origin: [0, 0] } }, frame };
-      if (isObject(params.tool)) out.change = { feature, status: "full", freedom: 0, added: [], removed: [], notes: [], sketch: sketch ?? {} };
+      if (!isObject(params.tool)) out.drawing = "0123456789abcdef01234567";
+      else out.change = { feature, status: "full", freedom: 0, added: [], removed: [], notes: [], sketch: sketch ?? {} };
       return out;
     },
 

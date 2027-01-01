@@ -248,9 +248,26 @@ that is being made (`making`), so that none is built twice.
 - **`part_sketch`** solves one sketch, saved or as the window has it, at rest,
   with something dragged or after a tool, and writes nothing. It is the app's: no
   agent is told of it. `part_sketch_shared` frees the session while the worker
-  solves, and keeps the last question, so a frame of a drag costs no evaluation
-  of the document. A frame waits for nobody: one that a newer one overtakes is a
+  solves. A frame waits for nobody: one that a newer one overtakes is a
   `conflict`. `more` in the answer means that the same request goes further.
+  - **A frame costs only its answer.** An answer names the sketch it was about
+    (`drawing`, a digest of the request), and a frame sends that name with `drag`
+    in place of the sketch. The Session keeps the last four, each with the
+    request to the worker written out (`cad/drag.rs`), so a frame reads no
+    document and no file, digests nothing and writes nothing out again but the
+    pointer's place. The worker is still sent the whole sketch: it knows nothing
+    else. The answer leaves out `free`, `rules` and `frame`, which no drag
+    changes, and is read once, from the pipe into the API's own type. A name the
+    Session does not have, after a restart or four other sketches, is
+    `not_found`, and the page sends that frame whole.
+  - A change of the project in the middle of a drag is noticed without a digest:
+    what the project is made of sits in an `Edition`, which counts how often it
+    was replaced. The question is then worked out again and the drag goes on. A
+    frame does not look at the disk as other commands do (`catch_up`); the
+    watcher does.
+  - What every call pays is paid sixty times a second here. The MCP layer adds
+    no text beside `structuredContent` for this command, and nothing on the way
+    may copy the tool list or the schemas.
   - A sketch the part does not have goes without `feature`; `after` and `before`
     say where it will come, which decides the parameters and planes it can use.
     The answer's `feature` is the id it will get if nothing else is added first.

@@ -105,7 +105,7 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "part.names": { projectId: true, part: true, kind: true, feature: true, body: true, text: true, offset: true, limit: true },
   "component.faces": { projectId: true, component: true },
   "part.importBody": { projectId: true, path: true, id: true, replace: true, dry_run: true },
-  "part.sketch": { projectId: true, part: true, feature: true, sketch: true, tool: true, drag: true, after: true, before: true, place: true },
+  "part.sketch": { projectId: true, part: true, feature: true, sketch: true, drawing: true, tool: true, drag: true, after: true, before: true, place: true },
   "part.help": { projectId: true, topic: true, topics: true, schema: true },
   "part.draft": { projectId: true, parts: true },
   "snapshot.list": { projectId: true },
@@ -523,7 +523,7 @@ export function partNamesArgs(p: JsonObject): schema.PartNamesIn {
 export function partSketchArgs(p: JsonObject): schema.PartSketchIn {
   const out: schema.PartSketchIn = { part: str(p, "part") };
   const { sketch, tool, drag } = p;
-  for (const key of ["feature", "after", "before"] as const) {
+  for (const key of ["feature", "drawing", "after", "before"] as const) {
     const value = optStr(p, key);
     if (value !== undefined) out[key] = value;
   }
@@ -531,7 +531,7 @@ export function partSketchArgs(p: JsonObject): schema.PartSketchIn {
     if (!isObject(sketch)) throw new RpcFail("invalid_params", "sketch: expected the sketch's fields");
     out.sketch = sketch;
   }
-  if (out.feature === undefined && out.sketch === undefined) throw new RpcFail("invalid_params", "feature: a sketch of the part, or all of a new one in `sketch`");
+  if (out.feature === undefined && out.sketch === undefined && out.drawing === undefined) throw new RpcFail("invalid_params", "feature: a sketch of the part, all of a new one in `sketch`, or in a drag the `drawing` of an earlier answer");
   if (tool !== undefined && tool !== null) {
     if (!isObject(tool)) throw new RpcFail("invalid_params", 'tool: expected {"do": "<tool>", ...}');
     out.tool = tool;

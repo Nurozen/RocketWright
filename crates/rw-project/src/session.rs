@@ -38,6 +38,7 @@ use rw_model::source::{PART_LOCK, SourceKind, parse_source_with_warnings, source
 use rw_model::{EvalOptions, EvaluatedModel, ModelValue, PatchError, PatchOp, SourceSet};
 use serde_json::Value;
 
+use self::edition::Edition;
 use self::parts::{AskedOpenings, comparable};
 use self::runs_cmd::check_options;
 use crate::cad::{CadConfig, CadService, CadSupervisor};
@@ -215,10 +216,10 @@ pub struct Session {
     writable: bool,
     store: TomlStore,
     /// Last good text of every source file as it is on disk.
-    known: BTreeMap<String, String>,
+    known: Edition<BTreeMap<String, String>>,
     /// Files on disk that do not parse (kept out of the store), by path.
     external: BTreeMap<String, Vec<Diagnostic>>,
-    library: Library,
+    library: Edition<Library>,
     lib_hashes: BTreeMap<String, String>,
     model: EvaluatedModel,
     report: CheckReport,
@@ -453,9 +454,9 @@ impl Session {
             _lock: lock,
             writable: opts.writable,
             store,
-            known,
+            known: Edition::new(known),
             external,
-            library,
+            library: Edition::new(library),
             lib_hashes,
             model: placeholder,
             report,
@@ -1366,7 +1367,7 @@ impl Session {
                     s.step_meta(&model, report, ctx, done)
                 })?;
             self.store = next;
-            self.known = next_known;
+            self.known.replace(next_known);
             self.model = model;
             (std::mem::replace(&mut self.report, report), step)
         } else {
@@ -1386,7 +1387,7 @@ impl Session {
                 self.external.remove(p);
             }
             self.store = next;
-            self.known = next_known;
+            self.known.replace(next_known);
             self.model = model;
             let report = self.check(&self.model, &self.known);
             let before = std::mem::replace(&mut self.report, report);
@@ -1584,20 +1585,20 @@ impl Session {
             });
             return match written {
                 Ok((report, step)) => {
-                    self.known = known;
+                    self.known.replace(known);
                     self.report = report;
                     Ok(step)
                 }
                 Err(e) => {
                     self.lock_on_disk = Some(on_disk);
-                    self.known = known;
+                    self.known.replace(known);
                     self.report = self.check(&self.model, &self.known);
                     Err(e)
                 }
             };
         }
         self.lock_on_disk = Some(on_disk);
-        self.known = known;
+        self.known.replace(known);
         self.report = self.check(&self.model, &self.known);
         Ok(None)
     }
@@ -1749,14 +1750,16 @@ impl Session {
             self.external.remove(p);
         }
         if lib_changed {
-            self.library = Library::load(&disk.lib, manifest_lib(next.sources()));
+            self.library
+                .replace(Library::load(&disk.lib, manifest_lib(next.sources())));
             self.lib_hashes = lib_hashes;
         } else if changed
             .iter()
             .any(|(p, _)| p == layout::MANIFEST || p == layout::MANIFEST_JSON)
         {
             // The recorded hashes may have changed.
-            self.library = Library::load(&disk.lib, manifest_lib(next.sources()));
+            self.library
+                .replace(Library::load(&disk.lib, manifest_lib(next.sources())));
         }
         if let Some(lock) = self.lock_on_disk.take()
             && !changed.iter().any(|(p, _)| p == PART_LOCK)
@@ -1774,7 +1777,7 @@ impl Session {
             }
         }
         let was = std::mem::replace(&mut self.store, next);
-        self.known = next_known;
+        self.known.replace(next_known);
         let names: Vec<&str> = changed.iter().map(|(p, _)| p.as_str()).collect();
         let title = if names.is_empty() && lock_behind {
             format!("Edited {PART_LOCK}")
@@ -1827,7 +1830,8 @@ impl Session {
             "Record library hashes".into(),
         )?;
         if !dry_run {
-            self.library = Library::load(&disk.lib, manifest_lib(self.store.sources()));
+            self.library
+                .replace(Library::load(&disk.lib, manifest_lib(self.store.sources())));
             self.lib_hashes = lib_hash_map(&disk.lib);
             // A font that is used from now on changes what a part is made from.
             self.take_in(Some((ctx, "Record library hashes".into())), None)?;
@@ -2103,6 +2107,7 @@ fn value_of(snap: &Snapshot) -> Value {
 mod catch_up;
 mod cfd_cmd;
 mod coedit;
+mod edition;
 mod engine_cmd;
 mod import;
 pub(crate) mod interop_cmd;

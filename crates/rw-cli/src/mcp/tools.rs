@@ -111,9 +111,13 @@ pub fn call(
             answer,
         )?
     };
-    let mut content = vec![ContentBlock::text(
-        serde_json::to_string(&out).unwrap_or_default(),
-    )];
+    // No model reads the frames of a drag, and the window takes the structure:
+    // the same again as text would be half of what is written.
+    let text = match def.name {
+        "part_sketch" => String::new(),
+        _ => serde_json::to_string(&out).unwrap_or_default(),
+    };
+    let mut content = vec![ContentBlock::text(text)];
     // The picture of a render, of a visual comparison (the render card's
     // thumbnail, B3), or of a part after a step.
     let picture = match def.name {

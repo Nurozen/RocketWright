@@ -367,7 +367,7 @@ fn hand_edit(d: &TempDir, s: &mut Session, id: &str, text: &str) {
 /// the documents on disk.
 fn assert_true(d: &TempDir, s: &Session) {
     let files = disk(d);
-    assert_eq!(files, s.known);
+    assert_eq!(files, *s.known);
     let mut store = TomlStore::load(files).unwrap();
     let lib = layout::read_project(d.path()).unwrap().lib;
     let lib = Library::load(&lib, manifest_lib(store.sources()));

@@ -41,7 +41,8 @@ notify.workspace = true
 notify-debouncer-full.workspace = true
 schemars.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# A worker's answer is read once, as what it is, and not as a tree of values first.
+serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
 thiserror.workspace = true
 toml_edit.workspace = true

@@ -9,6 +9,7 @@
 //! that the command finds it when it runs again ([`super::drive`]).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use rw_api::{
     ApiError, ApiErrorCode, PartSketchChange, PartSketchIn, PartSketchOut, PartSketchSolved,
@@ -31,7 +32,9 @@ use super::ops::{Draft, base, drawn_id, each_text, fields_of, no_item, place};
 use super::settle::{asked, font_files};
 use super::{Session, SharedSession, Task, bad_answer, err, lock, with_hint};
 use crate::cad::cache::PartCache;
-use crate::cad::{CadErrorCode, CadRole, CadService, api_error};
+use crate::cad::{
+    CadError, CadErrorCode, CadRole, CadService, HeldSketch, api_error, solved_in_the_api,
+};
 
 /// What the worker is asked about a sketch, what the sizes that were given with
 /// it come to, and every number of the document up to it.
@@ -45,11 +48,21 @@ const LENGTHS: [&str; 9] = [
 ];
 const ANGLES: [&str; 1] = ["step"];
 
-/// The last question of `part_sketch`, for the frames of a drag: they differ in
-/// where the pointer is and in nothing else.
+/// How many drawings are kept for their frames: every window drags one at a
+/// time, and the next one is asked about before the last frame of the other.
+const DRAWINGS: usize = 4;
+
+/// A question of `part_sketch`, for the frames of a drag: they differ in where
+/// the pointer is and in nothing else.
 #[derive(Debug)]
-pub(super) struct AskedSketch {
+pub(super) struct Drawing {
+    /// Made from `of`, so that a name given by a session that is gone means the
+    /// same sketch to the next one, or nothing.
+    name: String,
+    /// The project it was worked out from: a digest, and what says without one
+    /// that nothing has changed ([`Session::editions`]).
     revision: String,
+    editions: (u64, u64),
     /// Without its `drag`.
     of: PartSketchIn,
     asked: Asked,
@@ -64,9 +77,17 @@ struct Asked {
 
 #[derive(Debug, Clone)]
 enum Ask {
-    Solve(SolveSketch),
+    /// The sketch, and what it is called when it is kept.
+    Solve(Solve),
     /// The name is the feature's.
     Tool(Box<ApplySketchTool>, String),
+}
+
+#[derive(Debug, Clone)]
+struct Solve {
+    feature: String,
+    name: String,
+    held: Arc<HeldSketch>,
 }
 
 /// `part_sketch` on a shared session. The lock is free while the worker solves.
@@ -74,12 +95,55 @@ pub fn part_sketch_shared(
     session: &SharedSession,
     i: &PartSketchIn,
 ) -> Result<PartSketchOut, ApiError> {
+    if let Some(name) = &i.drawing {
+        let (held, cad) = {
+            let mut s = lock(session);
+            (s.drawn_before(i, name)?, s.cad.clone())
+        };
+        return frame(cad.as_ref(), held, i);
+    }
     let (asked, cad, cache) = {
         let mut s = lock(session);
         s.catch_up();
         (s.sketch_asked(i)?, s.cad.clone(), s.parts.cache.clone())
     };
     answer(cad.as_ref(), &cache, asked, i)
+}
+
+/// A frame of a drag against a sketch the session has. Everything in here is
+/// done sixty times a second.
+fn frame(cad: &dyn CadService, of: Solve, i: &PartSketchIn) -> Result<PartSketchOut, ApiError> {
+    let mut solved = drag(cad, &of.held, i)?;
+    solved.free.clear();
+    solved.rules.clear();
+    Ok(PartSketchOut {
+        part: i.part.clone(),
+        feature: of.feature,
+        drawing: None,
+        solved,
+        frame: None,
+        change: None,
+    })
+}
+
+/// What the worker makes of the `drag` of `i`.
+fn drag(
+    cad: &dyn CadService,
+    held: &HeldSketch,
+    i: &PartSketchIn,
+) -> Result<PartSketchSolved, ApiError> {
+    let Some(d) = &i.drag else {
+        return Err(with_hint(
+            err(ApiErrorCode::InvalidInput, "`drawing` is for a `drag`"),
+            "give the sketch itself to have it solved",
+        ));
+    };
+    let drag = SketchDrag {
+        of: d.of.clone(),
+        from: d.from,
+        to: d.to,
+    };
+    cad.drag(held, &drag).map_err(|e| refused(e, IDS))
 }
 
 fn answer(
@@ -89,27 +153,24 @@ fn answer(
     i: &PartSketchIn,
 ) -> Result<PartSketchOut, ApiError> {
     let part = i.part.clone();
-    let (feature, solved, change) = match asked.ask {
-        Ask::Solve(mut ask) => {
-            let feature = ask.feature.clone();
-            ask.drag = i.drag.as_ref().map(|d| SketchDrag {
-                of: d.of.clone(),
-                from: d.from,
-                to: d.to,
-            });
-            let solved = match ask.drag {
-                Some(_) => solve(cad, cache, ask)?,
+    let (feature, drawing, solved, change) = match asked.ask {
+        Ask::Solve(of) => {
+            let solved = match i.drag {
+                Some(_) => drag(cad, &of.held, i)?,
                 None => {
+                    let ask = of.held.sketch();
                     let solved = solve(cad, cache, ask.clone())?;
-                    fights::told_whole(solved, &ask, &mut |less| solve(cad, cache, less))
+                    let solved =
+                        fights::told_whole(solved, ask, &mut |less| solve(cad, cache, less));
+                    told(&solved)?
                 }
             };
-            (feature, told(&solved)?, None)
+            (of.feature, Some(of.name), solved, None)
         }
         Ask::Tool(ask, name) => {
             let id = ask.sketch.feature.clone();
             let call = Call::ApplySketchTool(ask);
-            let Output::SketchChanged(c) = put(cad, cache, call, false, HELP)? else {
+            let Output::SketchChanged(c) = put(cad, cache, call, HELP)? else {
                 return Err(bad_answer("the worker answered a tool with something else"));
             };
             let new = read_back(&id, &name, &c)?;
@@ -118,12 +179,13 @@ fn answer(
                 Some(s) => *s,
                 None => told(&c.solved)?,
             };
-            (id, solved, Some(change))
+            (id, None, solved, Some(change))
         }
     };
     Ok(PartSketchOut {
         part,
         feature,
+        drawing,
         solved,
         frame: asked.place.frame(cad, cache, i.place)?,
         change,
@@ -135,10 +197,7 @@ fn solve(
     cache: &PartCache,
     ask: SolveSketch,
 ) -> Result<SketchSolved, ApiError> {
-    // A frame nobody has begun on is of no use once there is a newer one.
-    let frame = ask.drag.is_some();
-    let hint = "part_get gives the sketch and the ids in it";
-    match put(cad, cache, Call::SolveSketch(Box::new(ask)), frame, hint)? {
+    match put(cad, cache, Call::SolveSketch(Box::new(ask)), IDS)? {
         Output::SketchSolved(solved) => Ok(*solved),
         _ => Err(bad_answer(
             "the worker answered a sketch with something else",
@@ -151,16 +210,17 @@ fn put(
     cad: &dyn CadService,
     cache: &PartCache,
     call: Call,
-    preview: bool,
     hint: &str,
 ) -> Result<Output, ApiError> {
-    let mut request = cache.request(CadRole::Sketch, call).map_err(api_error)?;
-    request.preview = preview;
-    let answer = cad.call(request).map_err(|e| match e.code {
+    let request = cache.request(CadRole::Sketch, call).map_err(api_error)?;
+    Ok((cad.call(request).map_err(|e| refused(e, hint))?).output)
+}
+
+fn refused(e: CadError, hint: &str) -> ApiError {
+    match e.code {
         CadErrorCode::BadRequest => with_hint(err(ApiErrorCode::InvalidInput, e.message), hint),
         _ => api_error(e),
-    })?;
-    Ok(answer.output)
+    }
 }
 
 /// What a tool made of the sketch `id`, which is called `name`.
@@ -171,8 +231,7 @@ fn read_back(id: &str, name: &str, c: &SketchChanged) -> Result<Feature, ApiErro
 
 /// The answer as the API has it: the same fields under the same names.
 fn told(solved: &SketchSolved) -> Result<PartSketchSolved, ApiError> {
-    (serde_json::to_value(solved).and_then(serde_json::from_value))
-        .map_err(|e| err(ApiErrorCode::Internal, format!("a solved sketch: {e}")))
+    solved_in_the_api(solved).map_err(api_error)
 }
 
 impl From<Stop> for ApiError {
@@ -190,9 +249,57 @@ impl From<Stop> for ApiError {
 
 impl Session {
     pub(crate) fn part_sketch(&mut self, i: &PartSketchIn) -> Result<PartSketchOut, ApiError> {
-        let asked = self.sketch_asked(i)?;
         let cad = self.cad.clone();
+        if let Some(name) = &i.drawing {
+            return frame(cad.as_ref(), self.drawn_before(i, name)?, i);
+        }
+        let asked = self.sketch_asked(i)?;
         answer(cad.as_ref(), &self.parts.cache, asked, i)
+    }
+
+    /// The sketch `name` of an earlier answer. It is worked out again when the
+    /// project has changed since, as it is for a frame that is sent whole; what
+    /// else there is to a frame is not looked at, the disk least of all: the
+    /// watcher sees to that.
+    fn drawn_before(&mut self, i: &PartSketchIn, name: &str) -> Result<Solve, ApiError> {
+        let alone = PartSketchIn {
+            part: i.part.clone(),
+            drag: i.drag.clone(),
+            drawing: i.drawing.clone(),
+            ..PartSketchIn::default()
+        };
+        if *i != alone {
+            return Err(with_hint(
+                err(
+                    ApiErrorCode::InvalidInput,
+                    "`drawing` stands for the sketch and its place",
+                ),
+                "give `part`, `drawing` and `drag` only, or the whole without `drawing`",
+            ));
+        }
+        let kept = (self.parts.drawings.iter()).find(|d| d.name == name && d.of.part == i.part);
+        let Some(d) = kept else {
+            return Err(with_hint(
+                err(
+                    ApiErrorCode::NotFound,
+                    format!("there is no drawing `{name}` any more"),
+                ),
+                "send this frame with the whole sketch; its answer names it anew",
+            ));
+        };
+        let asked = match d.editions == self.editions() {
+            true => &d.asked,
+            false => &self.sketch_asked(&d.of.clone())?,
+        };
+        match &asked.ask {
+            Ask::Solve(s) => Ok(s.clone()),
+            Ask::Tool(..) => Err(err(ApiErrorCode::Internal, "a tool was kept as a drawing")),
+        }
+    }
+
+    /// How often the files the project is made of were replaced in this session.
+    fn editions(&self) -> (u64, u64) {
+        (self.known.count(), self.library.count())
     }
 
     /// What the worker is asked for `i`, but for its `drag`.
@@ -202,11 +309,17 @@ impl Session {
             place: false,
             ..i.clone()
         };
-        let revision = self.project_revision();
-        if let Some(a) = &self.parts.sketch
-            && (&a.revision, &a.of) == (&revision, &of)
-        {
-            return Ok(a.asked.clone());
+        let editions = self.editions();
+        let mut kept = (self.parts.drawings.iter().position(|d| d.of == of))
+            .and_then(|at| self.parts.drawings.remove(at));
+        let revision = match &kept {
+            Some(d) if d.editions == editions => d.revision.clone(),
+            _ => self.project_revision(),
+        };
+        if let Some(d) = kept.take_if(|d| d.revision == revision) {
+            let asked = d.asked.clone();
+            self.keep_drawing(Drawing { editions, ..d });
+            return Ok(asked);
         }
         if i.tool.is_some() && i.drag.is_some() {
             return Err(with_hint(
@@ -222,7 +335,16 @@ impl Session {
             None => {
                 let (ask, _, values) = self.sketch_question(&i.part, &doc, at, &[])?;
                 let place = self.sketch_place(&i.part, &doc, at, &values)?;
-                let ask = Ask::Solve(ask);
+                let feature = ask.feature.clone();
+                let call = Call::SolveSketch(Box::new(ask));
+                let request = self.parts.cache.request(CadRole::Sketch, call);
+                let held = HeldSketch::new(request.map_err(api_error)?)
+                    .ok_or_else(|| err(ApiErrorCode::Internal, "a sketch is not asked about"))?;
+                let ask = Ask::Solve(Solve {
+                    feature,
+                    name: asked_name(&of),
+                    held: Arc::new(held),
+                });
                 Asked { ask, place }
             }
             Some(tool) => {
@@ -236,12 +358,24 @@ impl Session {
                 return Ok(Asked { ask, place });
             }
         };
-        self.parts.sketch = Some(AskedSketch {
-            revision,
-            of,
-            asked: asked.clone(),
-        });
+        if let Ask::Solve(s) = &asked.ask {
+            self.keep_drawing(Drawing {
+                name: s.name.clone(),
+                revision,
+                editions,
+                of,
+                asked: asked.clone(),
+            });
+        }
         Ok(asked)
+    }
+
+    fn keep_drawing(&mut self, d: Drawing) {
+        let kept = &mut self.parts.drawings;
+        kept.push_back(d);
+        while kept.len() > DRAWINGS {
+            kept.pop_front();
+        }
     }
 
     /// The document with the sketch of `i` in it as the window has it, and where.
@@ -452,6 +586,15 @@ impl Session {
     }
 }
 
+/// The name of a drawing: a digest of the question, without the project it is
+/// asked in.
+fn asked_name(of: &PartSketchIn) -> String {
+    let mut name = asked(of, "");
+    name.truncate(24);
+    name
+}
+
+const IDS: &str = "part_get gives the sketch and the ids in it";
 const HELP: &str = "part_help with the topic sketch_tool has every tool and what it takes";
 
 /// [`rw_part::document::sketch::Sketch::give_way`], for what somebody has just

@@ -30,6 +30,7 @@ const BUILDERS: readonly [RpcMethod, (p: JsonObject) => unknown, JsonObject][] =
   ["part.importBody", partImportBodyArgs, { projectId, path: "~/battery.step", id: "battery", replace: true, dry_run: true }],
   ["part.sketch", partSketchArgs, { projectId, part: "sled", feature: "f1", sketch: { on: { plane: "xy" } }, drag: { of: "p1", to: [1, 2] } }],
   ["part.sketch", partSketchArgs, { projectId, part: "sled", sketch: { on: { plane: "xy" } }, after: "f1", before: "f2", tool: { do: "split", of: "l1", at: [[1, 2]] }, place: true }],
+  ["part.sketch", partSketchArgs, { projectId, part: "sled", drawing: "0123456789abcdef01234567", drag: { of: "p1", from: [0, 0], to: [1, 2] } }],
   ["part.help", partHelpArgs, { projectId, topic: "fillet" }],
   ["part.draft", partDraftArgs, { projectId, parts: ["sled"] }],
   ["import.file", importFileArgs, { projectId, path: "a.eng", kind: "motor" }],

@@ -54,7 +54,7 @@ mod step_picture;
 mod tests;
 mod upgrade;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use rw_api::{ApiError, ApiErrorCode, CallCtx, Command, MutationOut, Origin, Response};
@@ -105,7 +105,8 @@ pub(super) struct Parts {
     differs: BTreeMap<String, Rebuilt>,
     /// What was answered about the call that runs now.
     answer: Option<Preflight>,
-    sketch: Option<sketch::AskedSketch>,
+    /// What `part_sketch` was asked about, the newest last.
+    drawings: VecDeque<sketch::Drawing>,
 }
 
 impl Parts {
@@ -118,7 +119,7 @@ impl Parts {
             drawn: BTreeSet::new(),
             differs: BTreeMap::new(),
             answer: None,
-            sketch: None,
+            drawings: VecDeque::new(),
         }
     }
 }

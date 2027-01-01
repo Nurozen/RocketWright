@@ -5920,6 +5920,13 @@
           "additionalProperties": true,
           "description": "All of the sketch's fields as the window has them, in the form\n`change_feature` takes; of a new one also `on`, as `part_get` names\nthings. Left out: as the part has them."
         },
+        "drawing": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only with `drag`, and in place of all else but `part`: the name an\nearlier answer gave its sketch. The session keeps the last few; of one it\ndoes not have it answers `not_found`, and the frame is to be sent whole.\nThe answer to such a frame leaves out `free`, `rules` and `frame`, which\nno drag changes."
+        },
         "after": {
           "type": [
             "string",
@@ -5959,7 +5966,7 @@
       "required": [
         "part"
       ],
-      "description": "Asks how a sketch solves, or what a tool makes of it. Nothing is written.\n\nEvery request is whole. For a drag, send the same one over and over with\nanother `drag.to`: only the first is solved from nothing.\n\nTwo lines of `sketch` that are to be perpendicular and are drawn along each\nother are solved from a start where one is turned by a right angle."
+      "description": "Asks how a sketch solves, or what a tool makes of it. Nothing is written.\n\nA request is whole, and its answer names what it was about in `drawing`. The\nframes of a drag then send that name and `drag` and nothing of the sketch:\nonly the first is solved from nothing. The same whole request over and over\nwith another `drag.to` comes to the same, at a higher cost.\n\nTwo lines of `sketch` that are to be perpendicular and are drawn along each\nother are solved from a start where one is turned by a right angle."
     },
     "PartSketchDrag": {
       "type": "object",

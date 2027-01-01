@@ -297,6 +297,107 @@ fn a_drag_frame_writes_nothing_and_says_when_there_is_more() {
     assert_eq!(o.solved, rest.solved);
 }
 
+/// The frames of a drag name the sketch the session has and send where the
+/// pointer is. They come to what the whole request comes to.
+#[test]
+fn a_frame_names_its_drawing_and_sends_the_pointer() {
+    let (d, cad, mut s) = with_blank("sk-held");
+    done(&mut s, "plate", tool(rectangle()));
+    let corner = ids(&outline(&mut s), "entities", "point")[2].clone();
+    let mut own = outline(&mut s);
+    own.as_object_mut().unwrap().remove("kind");
+    own["dimensions"][0]["value"] = "= params.wide * 3".into();
+    let s = shared(s);
+    let ask = |i: &PartSketchIn| part_sketch_shared(&s, i);
+
+    let whole = frame(Some(own.clone()), Some(&corner));
+    let rest = ask(&frame(Some(own.clone()), None)).unwrap();
+    let name = rest.drawing.clone().unwrap();
+    let as_one = ask(&whole).unwrap();
+    assert_eq!(as_one.drawing.as_ref(), Some(&name));
+    let held = PartSketchIn {
+        part: "plate".into(),
+        drawing: Some(name.clone()),
+        drag: whole.drag.clone(),
+        ..PartSketchIn::default()
+    };
+    cad.questions();
+    let mut one = ask(&held).unwrap();
+    assert!(one.drawing.is_none() && one.frame.is_none());
+    assert!(one.solved.rules.is_empty() && one.solved.free.is_empty());
+    assert!(!as_one.solved.rules.is_empty());
+    (one.solved.rules, one.solved.free) = (as_one.solved.rules.clone(), as_one.solved.free.clone());
+    assert_eq!(
+        (&one.solved, &one.feature),
+        (&as_one.solved, &as_one.feature)
+    );
+    ask(&whole).unwrap();
+    let asked = cad.questions();
+    assert_eq!(asked[0], asked[1]);
+
+    // The number behind an expression changed meanwhile: the drag goes on with
+    // the new one, without being told.
+    let wide = |asked: &[Call]| match asked.last() {
+        Some(Call::SolveSketch(q)) => q.values["dimensions/0/value"],
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(wide(&asked), 60.0);
+    let set = json!([{ "op": "set_param", "name": "wide", "value": "30 mm" }]);
+    done(&mut lock(&s), "plate", set);
+    cad.questions();
+    ask(&held).unwrap();
+    assert_eq!(wide(&cad.questions()), 90.0);
+
+    let (n, was) = (steps(&lock(&s)).len(), disk(&d));
+    let refused = |i: &PartSketchIn, code: ApiErrorCode| {
+        let e = ask(i).unwrap_err();
+        assert_eq!(e.code, code, "{e:?}");
+        assert!(e.hint.is_some(), "{e:?}");
+    };
+    let off = |of: &str| PartSketchDrag {
+        of: of.into(),
+        from: None,
+        to: [0.0, 0.0],
+    };
+    refused(
+        &PartSketchIn {
+            drag: Some(off("p99")),
+            ..held.clone()
+        },
+        ApiErrorCode::InvalidInput,
+    );
+    // It is for a drag, and stands for all of the sketch.
+    let with = |f: &dyn Fn(&mut PartSketchIn)| {
+        let mut i = held.clone();
+        f(&mut i);
+        i
+    };
+    refused(&with(&|i| i.drag = None), ApiErrorCode::InvalidInput);
+    refused(
+        &with(&|i| i.feature = Some("Outline".into())),
+        ApiErrorCode::InvalidInput,
+    );
+    refused(&with(&|i| i.place = true), ApiErrorCode::InvalidInput);
+    // One of another part, and one the session no longer has.
+    refused(&with(&|i| i.part = "other".into()), ApiErrorCode::NotFound);
+    for x in 0..4 {
+        let mut other = own.clone();
+        other["entities"][0]["at"] = json!([x, 50]);
+        ask(&frame(Some(other), None)).unwrap();
+    }
+    refused(&held, ApiErrorCode::NotFound);
+    // Sent whole it is there again, under the same name.
+    assert_eq!(ask(&whole).unwrap().drawing, Some(name));
+    ask(&held).unwrap();
+    assert_eq!((steps(&lock(&s)).len(), disk(&d)), (n, was));
+    // A tool's answer names none: what it drew is not what was asked about.
+    let drawn = PartSketchIn {
+        tool: rectangle().as_object().cloned(),
+        ..frame(None, None)
+    };
+    assert!(ask(&drawn).unwrap().drawing.is_none());
+}
+
 /// A sketch the window has and the part does not: it says what it sees, where
 /// it would come in the list, and nothing is written.
 #[test]

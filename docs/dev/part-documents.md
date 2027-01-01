@@ -307,6 +307,8 @@ caller has to know beyond the types.
     not jump to another solution. Frames are answered without `regions`; ask once
     without `drag` when it ends. The worker keeps one sketch, so two people who
     drag two sketches through one worker each start from nothing on every frame.
+    The Session's callers send the sketch once and then its name
+    ([project-session.md](project-session.md), `part_sketch`).
     A frame does a counted amount of work and never looks at a clock; one that
     ran out on the way says `more`, and the same frame sent again goes on. Where
     the constraints are in the way, a frame of a large sketch moves only what is

@@ -66,6 +66,13 @@ describe("sketch tools and drags through the app server", () => {
     expect(rest.frame).toEqual({ origin_mm: [0, 0, 0], x: [1, 0, 0], y: [0, 0, 1], normal: [0, -1, 0] });
     const frame = await app.call("part.sketch", { ...ask, drag: { of: "p2", to: [33, 21] } });
     expect(frame.solved.points.p2).toEqual([33, 21]);
+    // The frames after it send where the pointer is and nothing of the sketch.
+    expect(frame.drawing).toBe(rest.drawing);
+    const held = { projectId, part: "plate", drawing: rest.drawing! };
+    const next = await app.call("part.sketch", { ...held, drag: { of: "p2", to: [35, 22] } });
+    expect(next).toMatchObject({ feature: rest.feature, solved: { points: { p2: [35, 22] }, drag: { reached: true } } });
+    expect(next.solved.rules).toBeUndefined();
+    await expect(app.call("part.sketch", { ...held, drawing: "gone", drag: { of: "p2", to: [35, 22] } })).rejects.toThrow("no drawing `gone` any more");
 
     const changed = await app.call("part.sketch", { ...ask, tool: { do: "draw", shape: "rectangle", from: [0, 0], to: [30, 20], width: "30 mm" } });
     expect(changed.change!.added!.length).toBeGreaterThan(0);

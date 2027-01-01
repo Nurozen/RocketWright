@@ -9370,7 +9370,7 @@
               "type": "null"
             }
           ],
-          "description": "In answer to a `drag`. `freedom`, `free` and `rules` are then those from\nbefore it: a drag changes none of them."
+          "description": "In answer to a `drag`. `freedom`, `free` and `rules` are then those from\nbefore it: a drag changes none of them, and a frame that names its\n`drawing` is answered without the last two."
         }
       },
       "required": [
@@ -9998,6 +9998,13 @@
         "feature": {
           "type": "string",
           "description": "The sketch's id. Of a new one: the id it would have if it were added now."
+        },
+        "drawing": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What to call the sketch that was asked about in the frames of a drag\n(`PartSketchIn.drawing`). Absent from the answer to a `tool`, and to a\nframe that gives it."
         },
         "solved": {
           "$ref": "#/$defs/PartSketchSolved"

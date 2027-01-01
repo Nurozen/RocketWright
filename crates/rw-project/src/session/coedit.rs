@@ -228,7 +228,7 @@ impl Session {
         then.extend(lib.iter().map(|(p, b)| ((*p).clone(), (*b).clone())));
 
         let library = Library::load(&then, manifest_lib(next.sources()));
-        let library = std::mem::replace(&mut self.library, library);
+        let library = self.library.replace(library);
         let hashes = std::mem::replace(&mut self.lib_hashes, lib_hash_map(&then));
         let title = (ctx.label.clone())
             .unwrap_or_else(|| "Restore the project from before an agent's turn".to_owned());
@@ -239,7 +239,7 @@ impl Session {
         };
         let done = self.commit_with(next, writes, ctx, Some("snapshot_restore"), title, options);
         if i.dry_run || done.is_err() {
-            self.library = library;
+            self.library.replace(library);
             self.lib_hashes = hashes;
         }
         let mut out = done?;

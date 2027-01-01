@@ -3,12 +3,14 @@
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use rw_part::worker::frame::{FrameError, FrameLimits, encode_header, read_frame};
+use rw_part::worker::frame::{FrameError, FrameLimits, encode_header, encode_text, read_frame};
 use rw_part::worker::{CadError, CadErrorCode, Hello, HelloReply};
 use serde::Serialize;
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
 use super::{CadConfig, CadRole, PASSED_ENV, memory, unavailable};
@@ -22,19 +24,32 @@ const STDERR_TAIL: usize = 4096;
 
 /// A framed message ready for the pipe: header bytes, then payload.
 pub struct Outgoing {
-    header: Vec<u8>,
-    payload: Vec<u8>,
+    pub(super) header: Vec<u8>,
+    payload: Arc<Vec<u8>>,
 }
 
 impl Outgoing {
     pub fn new(message: &impl Serialize, payload: Vec<u8>) -> Result<Self, CadError> {
         let header = encode_header(message, payload.len(), &FrameLimits::default())
-            .map_err(|e| CadError::new(CadErrorCode::TooLarge, format!("the request: {e}")))?;
+            .map_err(|e| too_large(&e))?;
+        let payload = Arc::new(payload);
+        Ok(Self { header, payload })
+    }
+
+    /// A message that is JSON already, in pieces.
+    pub fn of_text(pieces: &[&str], payload: Arc<Vec<u8>>) -> Result<Self, CadError> {
+        let header = encode_text(pieces, payload.len(), &FrameLimits::default())
+            .map_err(|e| too_large(&e))?;
         Ok(Self { header, payload })
     }
 }
 
-type Incoming = Result<Option<(Value, Vec<u8>)>, FrameError>;
+fn too_large(e: &FrameError) -> CadError {
+    CadError::new(CadErrorCode::TooLarge, format!("the request: {e}"))
+}
+
+/// The text of a message, and its payload. Whoever asked reads the text.
+type Incoming = Result<Option<(Box<RawValue>, Vec<u8>)>, FrameError>;
 
 /// A running worker. Dropping it kills the process and reaps it, so no path
 /// out of the supervisor leaves a child behind.
@@ -110,7 +125,7 @@ impl Worker {
         let limits = &config.limits;
         let greeting = Outgoing::new(&ours, Vec::new())?;
         let (reply, _) = worker.exchange(greeting, "start", limits.start, limits.memory_bytes)?;
-        match serde_json::from_value(reply) {
+        match serde_json::from_str(reply.get()) {
             Ok(HelloReply::Hello(theirs)) => ours.check(&theirs)?,
             Ok(HelloReply::Refused(e)) => return Err(e),
             Err(e) => {
@@ -133,7 +148,7 @@ impl Worker {
         what: &str,
         limit: Duration,
         memory_limit: u64,
-    ) -> Result<(Value, Vec<u8>), CadError> {
+    ) -> Result<(Box<RawValue>, Vec<u8>), CadError> {
         let deadline = Instant::now() + limit;
         if self.pipe.as_ref().is_none_or(|p| p.send(message).is_err()) {
             return Err(self.died(what));

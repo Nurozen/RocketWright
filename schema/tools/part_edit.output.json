@@ -587,7 +587,7 @@
               "type": "null"
             }
           ],
-          "description": "In answer to a `drag`. `freedom`, `free` and `rules` are then those from\nbefore it: a drag changes none of them."
+          "description": "In answer to a `drag`. `freedom`, `free` and `rules` are then those from\nbefore it: a drag changes none of them, and a frame that names its\n`drawing` is answered without the last two."
         }
       },
       "required": [

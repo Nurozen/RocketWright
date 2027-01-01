@@ -5935,8 +5935,10 @@ export interface PartSketchFrame {
 /**
  * Asks how a sketch solves, or what a tool makes of it. Nothing is written.
  *
- * Every request is whole. For a drag, send the same one over and over with
- * another `drag.to`: only the first is solved from nothing.
+ * A request is whole, and its answer names what it was about in `drawing`. The
+ * frames of a drag then send that name and `drag` and nothing of the sketch:
+ * only the first is solved from nothing. The same whole request over and over
+ * with another `drag.to` comes to the same, at a higher cost.
  *
  * Two lines of `sketch` that are to be perpendicular and are drawn along each
  * other are solved from a start where one is turned by a right angle.
@@ -5956,6 +5958,14 @@ export interface PartSketchIn {
   sketch?: {
     [k: string]: unknown | undefined;
   } | null;
+  /**
+   * Only with `drag`, and in place of all else but `part`: the name an
+   * earlier answer gave its sketch. The session keeps the last few; of one it
+   * does not have it answers `not_found`, and the frame is to be sent whole.
+   * The answer to such a frame leaves out `free`, `rules` and `frame`, which
+   * no drag changes.
+   */
+  drawing?: string | null;
   /**
    * Where a new sketch goes in the feature list, as in `add_feature`: after
    * this feature. The last place when neither is given.
@@ -5989,6 +5999,12 @@ export interface PartSketchOut {
    * The sketch's id. Of a new one: the id it would have if it were added now.
    */
   feature: string;
+  /**
+   * What to call the sketch that was asked about in the frames of a drag
+   * (`PartSketchIn.drawing`). Absent from the answer to a `tool`, and to a
+   * frame that gives it.
+   */
+  drawing?: string | null;
   solved: PartSketchSolved;
   /**
    * Where it lies on the part. Absent when that is not known without a
@@ -6110,7 +6126,8 @@ export interface PartSketchSolved {
   regions?: PartSketchRegions | null;
   /**
    * In answer to a `drag`. `freedom`, `free` and `rules` are then those from
-   * before it: a drag changes none of them.
+   * before it: a drag changes none of them, and a frame that names its
+   * `drawing` is answered without the last two.
    */
   drag?: PartSketchDragged | null;
 }
