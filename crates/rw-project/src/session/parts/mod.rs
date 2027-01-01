@@ -65,7 +65,7 @@ use rw_model::diag::Diagnostic;
 use rw_model::parts::{self, FaceUse, PartLock, Rocket};
 use rw_model::source::{PART_LOCK, SourceKind, source_kind};
 use rw_model::{EvalOptions, EvalShape, EvaluatedModel, PartStatus, PlacedPart};
-use rw_part::document::path_of;
+use rw_part::document::{PartDoc, path_of};
 use rw_part::worker::{Call, FeatureStatus, PartBuilt};
 use serde_json::Value;
 
@@ -841,13 +841,8 @@ impl Session {
                 let key = p.key.as_ref().filter(|k| !before.contains(k))?;
                 let built =
                     (self.parts.cache).get(&parts::build_key(key, self.cad.kernel_pin()))?;
-                let failed: Vec<String> = (built.features.iter())
-                    .filter(|r| r.status == FeatureStatus::Failed)
-                    .map(|r| {
-                        let doc = self.store.part(&p.document);
-                        let f = doc.and_then(|d| d.features.iter().find(|f| f.id == r.id));
-                        format!("`{}`", f.map_or(&r.id, |f| &f.name))
-                    })
+                let failed: Vec<String> = (failed(self.store.part(&p.document), &built).iter())
+                    .map(|(name, _)| format!("`{name}`"))
                     .collect();
                 (!failed.is_empty()).then(|| {
                     format!(
@@ -963,6 +958,43 @@ fn placed(model: &EvaluatedModel) -> impl Iterator<Item = (&str, &PlacedPart)> {
         EvalShape::Part(p) => Some((c.id.as_str(), &**p)),
         _ => None,
     })
+}
+
+/// The features `built` is without, each by its name in `doc`, and why.
+fn failed(doc: Option<&PartDoc>, built: &PartBuilt) -> Vec<(String, String)> {
+    (built.features.iter())
+        .filter(|r| r.status == FeatureStatus::Failed)
+        .map(|r| {
+            let f = doc.and_then(|d| d.features.iter().find(|f| f.id == r.id));
+            let why = r.message.as_deref().unwrap_or("it does not build");
+            (f.map_or(&r.id, |f| &f.name).clone(), why.to_owned())
+        })
+        .collect()
+}
+
+/// Refuses to export `built`, the part `id`, when it is without a feature its
+/// document has: nobody is to print what looks finished and is not.
+fn refuse_failed(id: &str, doc: &PartDoc, built: &PartBuilt) -> Result<(), ApiError> {
+    let failed = failed(Some(doc), built);
+    if failed.is_empty() {
+        return Ok(());
+    }
+    let mut d = rw_check::failed_features(None, id, &failed);
+    d.file = Some(path_of(id));
+    let names: Vec<String> = failed.iter().map(|(n, _)| format!("`{n}`")).collect();
+    let mut e = with_hint(
+        err(
+            ApiErrorCode::InvalidInput,
+            format!(
+                "the part `{id}` is not exported, as it comes out without {}",
+                names.join(", ")
+            ),
+        ),
+        "mend or delete what does not build with part_edit, or suppress it if the part is meant \
+         to be without",
+    );
+    e.diagnostics.push(d);
+    Err(e)
 }
 
 /// The parts `id` is made with.

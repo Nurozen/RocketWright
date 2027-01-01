@@ -436,6 +436,10 @@ The findings are ordinary diagnostics, and the numbers behind them are
 - **A delta compares like with like.** While either of two reports still waits,
   `comparable` leaves the findings about solids out of the difference, so an
   edit does not seem to have solved what was only not looked at yet.
+- **A part without one of its features** (`RW-E160`) is found in its build, which
+  a row of the lock says nothing of: a check in a fresh clone has the placed
+  parts built for it. `refuse_failed` keeps such a part out of every export and
+  preview.
 - **A worker that is not there** is one warning for the project (`RW-W158`,
   `state: unavailable`). A question that ran into a fault is remembered with its
   reason and is a warning by itself; the session does not ask it again until

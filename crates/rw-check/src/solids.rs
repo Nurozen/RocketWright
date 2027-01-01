@@ -278,7 +278,8 @@ pub fn solid_diags(r: &SolidsReport, limits: &SolidLimits) -> Vec<Diagnostic> {
                 diag::W_SOLIDS_UNCHECKED,
                 None,
                 format!("not checked: {what}: there is no CAD worker to measure them"),
-                "This is not a pass: interference, fit and walls are missing from this check. \
+                "This is not a pass: interference, fit, walls and features that do not build are \
+                 missing from this check. \
                  `rw cad doctor` says why."
                     .into(),
             )
@@ -434,6 +435,32 @@ pub fn solid_diags(r: &SolidsReport, limits: &SolidLimits) -> Vec<Diagnostic> {
         }
     }
     out
+}
+
+/// That the part `document` comes out without `failed`, its features that do not
+/// build, each with its name and why. `component`: the first that places it so.
+///
+/// cite: n/a words for what the CAD worker said, no physics
+#[must_use]
+pub fn failed_features(
+    component: Option<&str>,
+    document: &str,
+    failed: &[(String, String)],
+) -> Diagnostic {
+    let each: Vec<String> = (failed.iter())
+        .map(|(name, why)| format!("`{name}`: {}", why.trim_end_matches('.')))
+        .collect();
+    let what = match component {
+        Some(c) => format!("`{c}` places the part `{document}`, which"),
+        None => format!("the part `{document}`"),
+    };
+    let them = if each.len() == 1 { "it" } else { "them" };
+    diag(
+        diag::E_PART_FEATURE,
+        component.map(|c| format!("/c/{c}/document")),
+        format!("{what} comes out without {}", each.join("; ")),
+        format!("Mend or delete {them} with part_edit; `part_get` says more of each."),
+    )
 }
 
 /// Whether a box fits on the bed on one of its sides, turned as it needs to be.

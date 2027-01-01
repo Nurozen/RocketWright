@@ -374,6 +374,82 @@ fn what_cannot_be_checked_is_told_with_why() {
     assert_eq!(found(&usual(&mut s)).len(), 2);
 }
 
+/// A part that is without one of its features looks finished and is not: the
+/// check of the rocket says so, also where nobody has built the part yet, and
+/// no export writes it.
+#[test]
+fn a_part_without_one_of_its_features_is_an_error_and_is_not_exported() {
+    use rw_api::{ExportFileIn, ExportFormat};
+    let round = r#"[[features]]
+id = "f2"
+name = "Round"
+kind = "fillet"
+edges = [{ edge = "f1/along" }]
+radius = "60 mm"
+"#;
+    let parts = [("a", cube("10 mm", round)), ("b", cube("10 mm", ""))];
+    let (d, cad, mut s) = project("so-failed", &parts);
+    let ops = json!([
+        material(),
+        add("one", "a", "60 mm"),
+        add("two", "b", "90 mm")
+    ]);
+    let out = patch(&mut s, ops).unwrap();
+    let new = out.delta.new_diagnostics.iter();
+    assert!(new.clone().any(|d| d.code == "RW-E160"), "{new:?}");
+    let told = |r: &CheckReport| {
+        let all = r.diagnostics.iter().filter(|d| d.code == "RW-E160");
+        all.map(|d| (d.path.clone().unwrap(), d.message.clone()))
+            .collect::<Vec<_>>()
+    };
+    let r = usual(&mut s);
+    assert_eq!(r.status, rw_check::CheckStatus::Errors);
+    let all = told(&r);
+    let starts = "`one` places the part `a`, which comes out without `Round`: ";
+    assert!(
+        all.len() == 1 && all[0].0 == "/c/one/document" && all[0].1.starts_with(starts),
+        "{all:?}"
+    );
+
+    let to = |format: &str, more: Value| -> ExportFileIn {
+        let mut i = json!({ "format": format, "path": "out/" });
+        (i.as_object_mut().unwrap()).extend(more.as_object().unwrap().clone());
+        serde_json::from_value(i).unwrap()
+    };
+    let whole = json!({ "assembly": true, "tab_slots": false });
+    let refused = [
+        to("stl", json!({ "part": "a" })),
+        to("3mf", json!({ "part": "a", "dry_run": true })),
+        to("step", json!({ "part": "a" })),
+        to("step", whole.clone()),
+        to("step", json!({ "assembly": true, "components": ["one"] })),
+    ];
+    for i in refused {
+        let e = s.execute(&Command::ExportFile(i), &ctx()).unwrap_err();
+        assert_eq!(e.code, ApiErrorCode::InvalidInput, "{e:?}");
+        assert!(
+            e.message.contains("`a`") && e.message.contains("`Round`"),
+            "{e:?}"
+        );
+        assert_eq!(e.diagnostics[0].code, "RW-E160");
+    }
+    assert!(!d.path().join("out").exists());
+    let preview = to("stl", json!({ "part": "a" }));
+    assert_eq!(preview.format, ExportFormat::Stl);
+    let e = s.part_preview_within(&preview, 1 << 20).unwrap_err();
+    assert_eq!(e.diagnostics[0].code, "RW-E160");
+    let sound = to("step", json!({ "assembly": true, "components": ["two"] }));
+    s.execute(&Command::ExportFile(sound), &ctx()).unwrap();
+
+    // A clone has the row, which says nothing of it, and no answer.
+    drop(s);
+    std::fs::remove_dir_all(d.path().join(".rw")).unwrap();
+    let mut s = open_with(&d, &cad);
+    assert_eq!(told(&usual(&mut s)), all);
+    let e = s.execute(&Command::ExportFile(to("step", whole)), &ctx());
+    assert_eq!(e.unwrap_err().diagnostics[0].code, "RW-E160");
+}
+
 /// A person's edit does not wait; the check follows by itself.
 #[test]
 fn the_check_follows_an_edit_made_on_the_screen() {

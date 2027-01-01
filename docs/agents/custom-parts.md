@@ -515,6 +515,10 @@ put right or report what you find:
   whose feature has `keep_clear = true` is looked at every time, and a covered
   one is a warning (`RW-W155`).
 
+A placed part with a feature that does not build is an error (`RW-E160`): the
+part is without it, and looks finished. Mend, suppress or delete the feature;
+until then no export writes the part.
+
 It also says when a wall is thinner than the project prints (`RW-W156`) or a part
 is larger than the printer's bed (`RW-W157`). What it could not work out is a
 warning too (`RW-W158`), never silence. The limits are in `rocketwright.toml`:

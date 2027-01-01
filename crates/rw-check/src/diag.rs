@@ -31,6 +31,7 @@ codes! {
     E_PROTRUSION = "RW-E157", "protrusion", Error, "An internal component sticks out of its parent tube.";
     E_SOLIDS_OVERLAP = "RW-E158", "solid-interference", Error, "A custom part shares space with another solid: more than the `interference` of the project's `[cad]` table (0.01 mm^3 unless set). Faces that touch are no interference.";
     E_PART_BORE_FIT = "RW-E159", "part-bore-fit", Error, "A custom part does not fit in the tube it is in: it reaches beyond the wall of the bore, or out of an end where the rocket ends.";
+    E_PART_FEATURE = "RW-E160", "part-feature-failed", Error, "A feature of a custom part does not build, or refers to something that is no longer there, so the part is without it. Such a part is not exported.";
     W_MOTOR_UNRESOLVED = "RW-W101", "motor-unresolved", Warning, "A configured motor was not resolved to a thrust curve, so it is missing from mass and motor checks.";
     W_LOW_THRUST_TO_WEIGHT = "RW-W102", "low-thrust-to-weight", Warning, "The liftoff thrust-to-weight ratio is below 5.";
     W_MOTOR_SUBSTITUTED = "RW-W103", "motor-substituted", Warning, "An imported motor had no curve offline, so the nearest built-in generic curve by impulse class and diameter stands in for it. Accept it with `accept_substitution = true` on the configuration's motor.";

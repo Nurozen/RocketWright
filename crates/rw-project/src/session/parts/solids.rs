@@ -11,11 +11,12 @@
 //! takes too long takes no other with it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use rw_api::{ApiError, ApiErrorCode, Origin};
 use rw_check::{
     CheckReport, SolidCover, SolidLimits, SolidMeeting, SolidMeets, SolidOpening, SolidOpeningEnd,
-    SolidRef, SolidWall, SolidsReport, SolidsState, solid_diags,
+    SolidRef, SolidWall, SolidsReport, SolidsState, failed_features, solid_diags,
 };
 use rw_geom::{ComponentGeometry, Geometry};
 use rw_model::anchors::inner_radius;
@@ -28,8 +29,8 @@ use rw_model::{
 use rw_part::document::{FeatureKind, FieldValue, PartDoc, RefKind};
 use rw_part::looks::faces_of;
 use rw_part::worker::{
-    BuildPart, Call, CheckSolids, ComponentShape, Meets, Motion, Named, Output, PlacedSolid, STAY,
-    SolidAnswer, SolidAsk, SolidScene, SolidSource,
+    BuildPart, Call, CheckSolids, ComponentShape, Meets, Motion, Named, Output, PartBuilt,
+    PlacedSolid, STAY, SolidAnswer, SolidAsk, SolidScene, SolidSource,
 };
 use rw_solid::tree::compose;
 use rw_units::{Qty, UnitDim};
@@ -339,12 +340,11 @@ impl Table<'_> {
         }
     }
 
-    /// The faces of a part, by name; `None` while its build is not at hand.
-    pub fn faces(&mut self, of: usize) -> Option<Result<Vec<Named>, String>> {
+    /// What the kernel made of a part; `None` while that is not at hand.
+    fn built(&mut self, of: usize) -> Option<Result<Arc<PartBuilt>, String>> {
         let request = &self.uses[of].request;
         if let Some(b) = self.kernel.cache.get(&request.key) {
-            let faces = b.named.iter().filter(|n| n.kind == RefKind::Face);
-            return Some(Ok(faces.cloned().collect()));
+            return Some(Ok(b));
         }
         if let Some(why) = self.kernel.cache.fault(&request.key) {
             return Some(Err(why));
@@ -352,6 +352,27 @@ impl Table<'_> {
         let q = Question::Build(Box::new(request.clone()));
         self.missing.insert(request.key.clone(), q);
         None
+    }
+
+    /// The faces of a part, by name; `None` while its build is not at hand.
+    pub fn faces(&mut self, of: usize) -> Option<Result<Vec<Named>, String>> {
+        let built = self.built(of)?;
+        Some(built.map(|b| {
+            let faces = b.named.iter().filter(|n| n.kind == RefKind::Face);
+            faces.cloned().collect()
+        }))
+    }
+
+    /// That a part comes out without some of its features. A row does not say
+    /// so, and neither would a check that only looks at what is there.
+    fn failed(&mut self, of: usize) -> Option<Diagnostic> {
+        // One the kernel gave up on is in what it could not check.
+        let built = self.built(of)?.ok()?;
+        let Used {
+            first, placed, doc, ..
+        } = self.uses[of];
+        let failed = super::failed(Some(doc), &built);
+        (!failed.is_empty()).then(|| failed_features(Some(&first.id), &placed.document, &failed))
     }
 }
 
@@ -538,8 +559,10 @@ fn look(
             .collect();
         out.openings.extend(table.openings(a, &near, openings));
     }
+    let mut failed = Vec::new();
     for i in 0..table.uses.len() {
         out.walls.extend(table.wall(i));
+        failed.extend(table.failed(i));
     }
     let missing: Vec<Question> = table.missing.into_values().collect();
     out.state = match (missing.is_empty(), kernel.cache.is_worker_gone()) {
@@ -547,8 +570,9 @@ fn look(
         (false, true) => SolidsState::Unavailable,
         (false, false) => SolidsState::Pending,
     };
+    failed.extend(solid_diags(&out, limits));
     Looked {
-        diagnostics: solid_diags(&out, limits),
+        diagnostics: failed,
         report: out,
         missing,
         unknown: table.unknown.into_iter().collect(),
@@ -914,7 +938,8 @@ pub(in crate::session) fn comparable(
     after: &CheckReport,
 ) -> Option<(CheckReport, CheckReport)> {
     use rw_check::diag as codes;
-    const OF_SOLIDS: [&str; 7] = [
+    const OF_SOLIDS: [&str; 8] = [
+        codes::E_PART_FEATURE,
         codes::E_SOLIDS_OVERLAP,
         codes::E_PART_BORE_FIT,
         codes::W_PART_CLEARANCE,

@@ -201,6 +201,7 @@ The Placement panel answers two questions about the solids themselves:
 |---|---|
 | `RW-E158` | Two solids overlap, with the volume they share |
 | `RW-E159` | A part does not fit in its tube |
+| `RW-E160` | A feature of a part does not build, so the part is without it and is not exported |
 | `RW-W155` | A hole that has to stay clear is covered |
 | `RW-W156` | A wall is thinner than your printer makes |
 | `RW-W157` | A part is larger than the printer's bed |

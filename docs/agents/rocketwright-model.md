@@ -1186,6 +1186,8 @@ Quote them; never work out a part's size or volume yourself.
   the side down that is down (-Z) in the drawing, so draw it the way it is to be
   printed or turn it in the slicer. `RW-W301` then says when it is larger than
   the bed, which is `--bed`, or else `bed` of `[cad]` in `rocketwright.toml`.
+  A part with a feature that does not build is not exported, alone or in an
+  assembly (`RW-E160`).
 - **Selection.** Repeat `--component` for several parts. `--children` adds
   the parts mounted on and inside each one. `--merge` unions the selection
   into one solid, named after the first component (`body-merged`). Fins,
@@ -1455,6 +1457,7 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-E157` | `protrusion` | error | An internal component sticks out of its parent tube. |
 | `RW-E158` | `solid-interference` | error | A custom part shares space with another solid: more than the `interference` of the project's `[cad]` table (0.01 mm^3 unless set). Faces that touch are no interference. |
 | `RW-E159` | `part-bore-fit` | error | A custom part does not fit in the tube it is in: it reaches beyond the wall of the bore, or out of an end where the rocket ends. |
+| `RW-E160` | `part-feature-failed` | error | A feature of a custom part does not build, or refers to something that is no longer there, so the part is without it. Such a part is not exported. |
 | `RW-E200` | `feed-graph-invalid` | error | A liquid engine's feed graph is inconsistent: an edge names an unknown node, a tank node names a component that is not a `tank`, the graph has no single `engine` node, or a tank has no open path to the engine. |
 | `RW-E201` | `engine-input-invalid` | error | A liquid engine input is out of range (a pressure, thrust, ratio, or volume that must be positive is not; a fraction outside 0..1; a tank fill larger than the tank; a node `volume` that disagrees with its tank geometry). |
 | `RW-E220` | `injector-pressure-drop` | error | The injector pressure drop lies outside 15-25% of chamber pressure (SP-125 p 137): lower risks chugging, higher wastes feed pressure. |

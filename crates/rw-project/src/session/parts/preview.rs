@@ -6,7 +6,7 @@ use rw_api::{ApiError, ExportFileIn, ExportFormat};
 
 use super::ask::GaveUp;
 use super::export::{Laid, gate, is_drawing, not_flat, solid_name};
-use super::{Attempt, OnFault, Session, SharedSession, bad_answer, drive, lock};
+use super::{Attempt, OnFault, Session, SharedSession, bad_answer, drive, lock, refuse_failed};
 use crate::cad::CadRole;
 use crate::export_parts;
 use crate::export_preview::{
@@ -50,6 +50,7 @@ impl Session {
         let looked = self.look(id, &doc, GaveUp::IsAnError)?;
         let built =
             (looked.built).ok_or_else(|| bad_answer("a part was looked at and is not there"))?;
+        refuse_failed(id, &doc, &built)?;
         let budget = max_bytes.saturating_sub(ENVELOPE_BYTES);
 
         if is_drawing(i.format) {

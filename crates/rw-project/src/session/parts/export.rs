@@ -31,7 +31,7 @@ use rw_solid::write::threemf::ThreeMfObject;
 use rw_solid::{ExportOptions, MeshSolid};
 
 use super::read::thread;
-use super::{Missing, Session, bad_answer, err, with_hint};
+use super::{Missing, Session, bad_answer, err, refuse_failed, with_hint};
 use crate::export_parts::{self, Computed, FileBytes, six};
 use crate::layout::sha256_hex;
 use crate::session::interop_cmd::export_path;
@@ -143,7 +143,9 @@ impl Session {
         let looked = self.look_now(id)?;
         let built =
             (looked.built).ok_or_else(|| bad_answer("a part was looked at and is not there"))?;
-        let name = self.document(id)?.name.clone();
+        let doc = self.document(id)?;
+        refuse_failed(id, doc, &built)?;
+        let name = doc.name.clone();
 
         let flat = self.flat(i, id, &looked.request, &built)?;
         let shape = if i.format == ExportFormat::Step {
