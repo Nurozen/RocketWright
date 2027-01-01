@@ -125,5 +125,12 @@ describe("the project's units", () => {
     expect(massText(0.0604, "mm", "kg")).toBe("0.0604 kg");
     expect(massText(0.0283495, "in")).toBe("1 oz");
     expect(inUnits("round face, diameter 11 mm", "cm")).toBe("round face, diameter 1.1 cm");
+    // A volume and an area go by the cube and the square, and a point as a whole.
+    expect(inUnits("Volume 30300 mm³, was 30000 mm^3 (+1%)", "in")).toBe(`Volume ${volumeText(30300, "in")}, was ${volumeText(30000, "in")} (+1%)`);
+    expect(inUnits("Volume 30300 mm³", "in")).toBe("Volume 1.85 in³");
+    expect(inUnits("Area 1330 mm², was 1000 mm^2", "cm")).toBe("Area 13.3 cm², was 10 cm²");
+    expect(inUnits("Centre (12, 0, 50.8) mm, was (12.7, -25.4, 0) mm", "in")).toBe("Centre (0.4724, 0, 2) in, was (0.5, -1, 0) in");
+    expect(inUnits("Box (0, 0, 0) to (254, 25.4, 2.54) mm", "in")).toBe("Box (0, 0, 0) to (10, 1, 0.1) in");
+    expect(inUnits("Volume 30300 mm³ at (1, 2, 3) mm", "mm")).toBe("Volume 30300 mm³ at (1, 2, 3) mm");
   });
 });

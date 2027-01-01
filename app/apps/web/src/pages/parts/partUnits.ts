@@ -62,7 +62,17 @@ export function massText(kg: number, units: Units, declared?: string): string {
   return `${number(x, figures(x, 1))} ${unit}`;
 }
 
-/** Sizes inside a sentence of the session's ("diameter 11 mm") in the project's unit. */
+const N = String.raw`-?\d+(?:\.\d+)?`;
+const POINT = String.raw`\(${N}(?:, ${N})*\)`;
+/** A point or two with one unit after them, or a number with a unit of length, area or volume. */
+const SIZED = new RegExp(String.raw`(${POINT}(?: to ${POINT})?) mm\b|(${N}) mm(?:\^?([23])|([²³])|\b)`, "g");
+
+/** Sizes inside a sentence of the session's ("diameter 11 mm", "volume 30300 mm³", "box (0, 0, 0) to (40, 20, 3) mm") in the project's unit. */
 export function inUnits(text: string, units: Units): string {
-  return units === "mm" ? text : text.replace(/(-?\d+(?:\.\d+)?) mm\b/g, (_, n: string) => lengthText(Number(n), units));
+  if (units === "mm") return text;
+  return text.replace(SIZED, (_, points: string | undefined, n: string, power: string | undefined, raised: string | undefined) => {
+    if (points !== undefined) return `${points.replace(/\(([^)]*)\)/g, (_all, list: string) => `(${pointText(list.split(", ").map(Number), units).replace(` ${units}`, "")})`)} ${units}`;
+    const size = power === "3" || raised === "³" ? volumeText : power === "2" || raised === "²" ? areaText : lengthText;
+    return size(Number(n), units);
+  });
 }
