@@ -187,8 +187,8 @@ regular file. `italic` is never refused: the kernel slants a font that has none.
 (`types::Appearance`). Code: `crates/rw-part/src/looks.rs`.
 
 - **The document names one, the row names all.** A look for a face is also for
-  its pieces and for every copy a pattern makes of it; a look for a body is for
-  the copies of the body. `looks::land` puts them on the built part, and the row
+  its pieces, on both sides of a split as well, and for every copy a pattern
+  makes of it; a look for a body is for the copies of the body. `looks::land` puts them on the built part, and the row
   has the result in `looks`: names of bodies and faces, and the whole look of
   each. So one recess of a light strip is named in the document, and the row has
   as many as the count says. The later entry wins.

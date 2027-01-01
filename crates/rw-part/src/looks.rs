@@ -6,7 +6,7 @@
 //! document names one recess of a light strip and never sixteen.
 //!
 //! This is the one place that takes the name of a face apart. It relies on
-//! three rules of the CAD worker's names, and on no other:
+//! four rules of the CAD worker's names, and on no other:
 //!
 //! - the name of a pattern's copy is the name of what was copied, then
 //!   `@<pattern>(<steps>)`, once for each pattern it went through; a rounded
@@ -15,6 +15,8 @@
 //!   is between;
 //! - the name of a piece of a face that something cut in two is the name of that
 //!   face, then `#[...]`;
+//! - where several bodies have a face that was made the same way, such as the two
+//!   sides of a split, each has `&<body>` behind its name;
 //! - the name of a body begins with the id of the feature that made it, up to
 //!   the first `.`.
 
@@ -60,7 +62,7 @@ pub fn land(doc: &PartDoc, bodies: &[BodyReport], named: &[Named]) -> Landed {
                     hit = true;
                 }
             } else {
-                for f in faces.iter().filter(|f| is_or_copies(&f.name, &r.name)) {
+                for f in faces.iter().filter(|f| is_or_copies(f, &r.name)) {
                     of_face.insert(&f.name, i);
                     hit = true;
                 }
@@ -127,7 +129,7 @@ pub fn faces_of<'n>(named: &'n [Named], feature: &str) -> Vec<&'n Named> {
         .filter(|n| n.feature.as_deref() == Some(feature))
         .collect();
     faces()
-        .filter(|n| own.iter().any(|o| is_or_copies(&n.name, &o.name)))
+        .filter(|n| own.iter().any(|o| is_or_copies(n, &o.name)))
         .collect()
 }
 
@@ -159,12 +161,15 @@ pub fn problems(doc: &PartDoc, landed: &Landed) -> Vec<Diagnostic> {
 /// Whether the face `name` is `of`, a piece of it, or a pattern's copy of it:
 /// that is, whether `of` is what is left when some copies are taken out of
 /// `name`. The copies can stand inside it, because a rounded edge and a piece
-/// are named by the faces around them.
-fn is_or_copies(name: &str, of: &str) -> bool {
+/// are named by the faces around them. So can the body a face is on, which is
+/// said only while another body has one like it: a look that was given before a
+/// split is on both sides of it, and one given to a side stays there when the
+/// split goes.
+fn is_or_copies(face: &Named, of: &str) -> bool {
     if of.is_empty() {
         return false;
     }
-    let whole = name;
+    let (name, whole) = (face.name.as_str(), face.name.as_str());
     let (mut name, mut of) = (name, of);
     // Whether a name begins here, the whole one or one inside it.
     let mut begins = true;
@@ -182,6 +187,18 @@ fn is_or_copies(name: &str, of: &str) -> bool {
             name = &name[step.len()..];
             continue;
         }
+        match (body_at(name), body_at(of)) {
+            (Some(on), None) => {
+                name = &name[1 + on.len()..];
+                continue;
+            }
+            (None, Some(on)) if on == face.body => {
+                of = &of[1 + on.len()..];
+                continue;
+            }
+            (Some(a), Some(b)) if a != b => return false,
+            _ => {}
+        }
         let (Some(a), Some(b)) = (name.chars().next(), of.chars().next()) else {
             return false;
         };
@@ -192,13 +209,20 @@ fn is_or_copies(name: &str, of: &str) -> bool {
         name = &name[a.len_utf8()..];
         of = &of[b.len_utf8()..];
     }
-    name.is_empty() || name.starts_with(['@', '#'])
+    name.is_empty() || name.starts_with(['@', '#', '&'])
 }
 
 /// The feature that rounded the edge, when `name` begins with a rounded edge.
 fn rounder(name: &str) -> Option<&str> {
     let (id, rest) = name.split_once(':')?;
     rest.starts_with("round(").then_some(id)
+}
+
+/// The body in `&<body>`, when `name` begins with that.
+fn body_at(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix('&')?;
+    let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '.');
+    Some(&rest[..end.unwrap_or(rest.len())])
 }
 
 /// `@<pattern>(<steps>)`, when `name` begins with one.
@@ -287,6 +311,15 @@ mod tests {
             ("f4:end@f5(1,2)@f6(3)", "f4:end@f5(1,2)"),
             ("f4:end#[f3:side:l1]", "f4:end"),
             ("f4:end@f5(1)#[f3:side:l1@f5(1)]", "f4:end#[f3:side:l1]"),
+            // On either side of a split, and a copy of one.
+            ("f4:end&f4", "f4:end"),
+            ("f4:end&f12", "f4:end"),
+            ("f4:end@f5(1)&f5.2", "f4:end"),
+            ("f9:round(f2:end&f2|f4:side:l1)", edge),
+            ("f9:round(f2:end@f7(1)&f7|f4:side:l1@f7(1))", edge),
+            // The split is gone.
+            ("f4:end", "f4:end&f4"),
+            (edge, "f9:round(f2:end&f4|f4:side:l1)"),
             ("f9:round(f2:end|f4:side:l1@f5(1))", edge),
             ("f9:round(f2:end@f7(1)|f4:side:l1@f5(1)@f7(1))", edge),
             // As the CAD worker names a peg's rim, copied with the peg.
@@ -295,7 +328,7 @@ mod tests {
                 "f15:round(f14:side:c13|f14:top)",
             ),
         ] {
-            assert!(is_or_copies(name, of), "{name} of {of}");
+            assert!(is_or_copies(&face("f4", name), of), "{name} of {of}");
         }
         for (name, of) in [
             ("f4:end", ""),
@@ -306,8 +339,14 @@ mod tests {
             ("f9:round(f2:end|f4:side:l2@f5(1))", edge),
             ("f8:round(f2:end|f4:side:l1@f5(1))", edge),
             ("f4:end@f5(1", "f4:end#"),
+            ("f4:end&f12", "f4:end&f4"),
+            ("f4:end&f12", "f4:end&f1"),
+            ("f4:end&f4.2", "f4:end&f4"),
+            // What had it was another body.
+            ("f4:end", "f4:end&f12"),
+            ("f4:end", "f4:end&f4.2"),
         ] {
-            assert!(!is_or_copies(name, of), "{name} of {of}");
+            assert!(!is_or_copies(&face("f4", name), of), "{name} of {of}");
         }
     }
 
