@@ -188,6 +188,14 @@ test("a part being placed is seen in what it goes in, named at every size, with 
     const [rocket, window] = [await page.locator(".rw-whole__rocket").boundingBox(), await page.getByTestId("vp.whole-window").boundingBox()];
     return window!.width / rocket!.width;
   };
+  /** What of the rocket is under the lower half of the panel, which has what is said in it by now. */
+  const under = async () =>
+    page.evaluate(({ x, y, width, height }) => {
+      const { pickAt } = (window as unknown as { __rwViewport: { pickAt(x: number, y: number): string | null } }).__rwViewport;
+      const found = new Set<string>();
+      for (let px = x + 2; px < x + width; px += 6) for (let py = y + height / 2; py <= y + height + 2; py += 3) found.add(pickAt(px, Math.min(py, y + height + 2)) ?? "");
+      return [...found].filter((id) => id !== "");
+    }, (await placement(page).boundingBox())!);
   const apart = async () => {
     const at = await vp<Record<string, [number, number]>>(page, "screenCentres");
     return at["airframe"]![0] - at["payload_tube"]![0];
@@ -200,15 +208,7 @@ test("a part being placed is seen in what it goes in, named at every size, with 
     expect((await page.getByTestId("vp.whole").boundingBox())!.width).toBeGreaterThan(260);
     for (const id of names) await expect(inView(id), `${id} is named at ${w}x${h}`).toHaveCount(1, SLOW);
     await expect(page.getByTestId("vp.mate-label")).toHaveCount(1);
-    // The panel has what is said in it by now, and nothing of the rocket is under it.
-    const panel = (await placement(page).boundingBox())!;
-    const under = await page.evaluate(({ x, y, width, height }) => {
-      const { pickAt } = (window as unknown as { __rwViewport: { pickAt(x: number, y: number): string | null } }).__rwViewport;
-      const found = new Set<string>();
-      for (let px = x + 2; px < x + width; px += 6) for (let py = y + height / 2; py <= y + height + 2; py += 3) found.add(pickAt(px, Math.min(py, y + height + 2)) ?? "");
-      return [...found].filter((id) => id !== "");
-    }, panel);
-    expect(under, `under the panel at ${w}x${h}`).toEqual([]);
+    expect(await under(), `under the panel at ${w}x${h}`).toEqual([]);
     // On the tube the part is in, which is a quarter of the rocket.
     await expect(page.getByTestId("vp.whole-window")).toBeVisible();
     expect(await share(), `the part's surroundings at ${w}x${h}`).toBeLessThan(0.6);
@@ -244,6 +244,15 @@ test("a part being placed is seen in what it goes in, named at every size, with 
     const [bar, last] = [await page.getByTestId("section-bar").boundingBox(), await page.getByTestId("section-bar.centre").boundingBox()];
     expect(last!.x + last!.width).toBeLessThanOrEqual(bar!.x + bar!.width);
   }
+
+  // The smallest window has no room for the rocket in small, and the panel still leaves the part in sight.
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await frames(page, 4);
+  await expect(page.getByTestId("vp.whole")).toHaveCount(0);
+  expect(await under(), "under the panel at 1024x700").toEqual([]);
+  expect(await vp(page, "pointFor", "carrier")).not.toBeNull();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await frames(page, 4);
 
   const near = await apart();
   await page.getByTestId("vp.whole-toggle").click();

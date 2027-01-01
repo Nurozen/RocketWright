@@ -107,7 +107,7 @@
   flex-direction: column;
   box-sizing: border-box;
   /* The rest of the height is the rocket's, with its names and the section's controls under it. */
-  max-height: max(240px, calc(100% - 156px));
+  max-height: max(176px, calc(100% - 156px));
   border: var(--rw-hairline) solid var(--rw-line);
   border-radius: var(--rw-radius-sm);
   background: var(--rw-panel);
