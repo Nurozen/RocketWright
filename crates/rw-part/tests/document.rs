@@ -1656,3 +1656,44 @@ radius = "= params.r - 3 mm"
         "Radius is -1 mm (= params.r - 3 mm); it must be above 0 mm"
     );
 }
+
+/// Two lines make an angle of half a turn at most. More than that is another
+/// angle than the one somebody wrote, and which one depends on the drawing.
+#[test]
+fn an_angle_between_lines_is_half_a_turn_at_most() {
+    let with = |value: &str| {
+        let text = format!(
+            r#"format = 1
+name = "Wedge"
+next_id = 9
+[[features]]
+id = "f1"
+name = "Sketch"
+kind = "sketch"
+on = {{ plane = "xy" }}
+entities = [
+  {{ id = "p1", type = "point", at = [0, 0] }},
+  {{ id = "p2", type = "point", at = [20, 0] }},
+  {{ id = "p3", type = "point", at = [15, 10] }},
+  {{ id = "l4", type = "line", start = "p1", end = "p2" }},
+  {{ id = "l5", type = "line", start = "p1", end = "p3" }},
+]
+dimensions = [{{ id = "d6", name = "Corner", type = "angle", of = ["l4", "l5"], value = "{value}" }}]
+"#
+        );
+        parse("parts/wedge.part.toml", &text).unwrap()
+    };
+    assert_eq!(with("180 deg").check(), []);
+    assert_eq!(with("3.141592653589793 rad").check(), []);
+    let at = "/features/0/dimensions/0/value";
+    let expr = BTreeMap::from([(at.to_owned(), 200.0)]);
+    for found in [
+        with("200 deg").check(),
+        with("= rocket.params.turn").check_with(&expr),
+    ] {
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].code, rw_part::diag::E_RANGE);
+        assert_eq!(found[0].path.as_deref(), Some(at));
+        assert!(found[0].message.contains("at most 180 deg"), "{found:?}");
+    }
+}

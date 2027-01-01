@@ -205,6 +205,17 @@ pub struct Limit {
     pub inclusive: bool,
 }
 
+/// Where the value of a dimension that measures `of` may lie. Two lines make an
+/// angle of half a turn at most; more would be another angle than the one given.
+pub(super) fn dimension_range(of: QuantityKind) -> (Option<Limit>, Option<Limit>) {
+    let limit = |value| Limit {
+        value,
+        inclusive: true,
+    };
+    let most = (of == QuantityKind::Angle).then(|| limit(180.0));
+    (Some(limit(0.0)), most)
+}
+
 /// One field of a feature kind.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct FieldDef {

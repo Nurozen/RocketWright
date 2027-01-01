@@ -6,7 +6,7 @@ use std::ops::Range;
 use rw_model::diag::{self as model_diag, Diagnostic};
 use serde_json::{Map, Value as Json};
 
-use super::def::{FeatureKind, FieldDef, FieldType, Limit, RefKind};
+use super::def::{FeatureKind, FieldDef, FieldType, Limit, RefKind, dimension_range};
 use super::sketch::{
     ALIGN, ALONG, CONSTRAINTS, Constraint, DIMENSIONS, Dimension, ENTITIES, Entity, Geometry,
     KindDef, PROJECTED, RuleDef, SHAPES, Shape,
@@ -1569,17 +1569,13 @@ pub(super) fn check(doc: &PartDoc, values: &BTreeMap<String, f64>) -> Vec<Diagno
         }
         for (k, d) in sk.dimensions.iter().enumerate() {
             if let Some(v) = &d.value {
-                let zero = Some(Limit {
-                    value: 0.0,
-                    inclusive: true,
-                });
                 let ptr = format!("{at}/dimensions/{k}/value");
                 let known = values.get(&ptr).copied();
                 out.extend(range(
                     v,
                     known,
                     d.quantity(),
-                    (zero, None),
+                    dimension_range(d.quantity()),
                     &ptr,
                     "Dimension",
                 ));

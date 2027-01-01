@@ -116,7 +116,7 @@ What can be in one:
   collinear, fix and pierce. They can name the origin and the two axes as well.
 - **Dimensions**, which set the sizes: length, distance, radius, diameter and
   angle. A dimension takes a number with a unit or an expression, such as
-  `= params.plate_length / 2`.
+  `= params.plate_length / 2`. An angle is 180 degrees at most.
 
 Curves can be trimmed, split, extended, offset, mirrored, repeated in a row or
 around a point, and rounded or cut off at a corner.
