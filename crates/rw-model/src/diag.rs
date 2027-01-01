@@ -106,6 +106,7 @@ codes! {
     E_EXPR_DIM = "RW-E043", "expr-dimension", Error, "An expression mixes dimensions or has the wrong dimension for its field.";
     E_EXPR_NOT_NUMERIC = "RW-E044", "expr-not-numeric", Error, "An expression refers to a value that is not a number or quantity.";
     E_EXPR_DOMAIN = "RW-E045", "expr-domain", Error, "An expression divides by zero or leaves the domain of a function.";
+    E_EXPR_DEEP = "RW-E046", "expr-chain-too-long", Error, "Expressions read one another in a chain too long to follow.";
     E_ATTACH_MISSING = "RW-E050", "attach-missing", Error, "A component other than the first body component has no `attach`.";
     E_ATTACH_TARGET = "RW-E051", "attach-unknown-target", Error, "`attach.to` names a component that does not exist.";
     E_ATTACH_ANCHOR = "RW-E052", "attach-unknown-anchor", Error, "`attach.to` names an anchor the target component does not have.";

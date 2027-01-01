@@ -473,7 +473,7 @@ impl<'p, 's, 'a> PartValues<'p, 's, 'a> {
     fn read(&mut self, text: &str) -> Result<Val, ExprError> {
         if expr::is_expr(text) {
             let e = expr::parse_in(text, Roots::Part)?;
-            return expr::evaluate(&e, self);
+            return expr::evaluate_in(&e, text, self, |s| s.rocket.open());
         }
         parse_quantity(text)
             .map(|q| Val {

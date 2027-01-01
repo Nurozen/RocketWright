@@ -1410,6 +1410,7 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-E043` | `expr-dimension` | error | An expression mixes dimensions or has the wrong dimension for its field. |
 | `RW-E044` | `expr-not-numeric` | error | An expression refers to a value that is not a number or quantity. |
 | `RW-E045` | `expr-domain` | error | An expression divides by zero or leaves the domain of a function. |
+| `RW-E046` | `expr-chain-too-long` | error | Expressions read one another in a chain too long to follow. |
 | `RW-E050` | `attach-missing` | error | A component other than the first body component has no `attach`. |
 | `RW-E051` | `attach-unknown-target` | error | `attach.to` names a component that does not exist. |
 | `RW-E052` | `attach-unknown-anchor` | error | `attach.to` names an anchor the target component does not have. |

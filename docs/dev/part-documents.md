@@ -44,6 +44,13 @@ The language is the rocket's (`rw_model::expr`), read with other roots
 parses and that its own parameters exist; the session finds the values and
 sends the worker a number for each (`rw_part::worker::PartSource`).
 
+Reading and working out an expression are calls in calls, and a stack that runs
+out ends the program with everything else it was doing. So `expr.rs` has a limit
+for each way to go deeper: 64 parentheses, signs, powers or calls in one another
+and 500 operators in one expression (`RW-E040`), and so much of a chain of values
+that read one another (`RW-E046`). A test holds them to a small stack; a new kind
+of expression has to count too.
+
 ## The feature table
 
 `def.rs` has one row for each kind of feature: its fields with type, unit,

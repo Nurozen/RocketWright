@@ -1697,3 +1697,52 @@ fn the_page_tests_have_the_forms_as_they_are() {
         "featureDefs.json is not part_help's answer; look at what changed and rerun with RW_BLESS=1"
     );
 }
+
+/// Parentheses without end are an answer like any other mistake, in a call and
+/// in a file. A program that ran out of stack would end, with every other call.
+#[test]
+fn what_is_nested_too_deep_is_refused() {
+    let (d, _, mut s) = with_shroud("tool-deep");
+    let n = 50_000;
+    let deep = format!("= {}1 mm{}", "(".repeat(n), ")".repeat(n));
+    for op in [
+        json!({ "op": "set_param", "name": "height", "value": deep }),
+        json!({ "op": "set_param", "name": "height", "value": format!("2 {}mm{}", "(".repeat(n), ")".repeat(n)) }),
+        json!({ "op": "change_feature", "feature": "Shell", "set": { "distance": deep } }),
+        json!({ "op": "edit_sketch", "feature": "Outline", "set": { "Bore": deep } }),
+    ] {
+        let out = edit(&mut s, "shroud", json!([op]));
+        let why = out.refused.unwrap().messages.join(" ");
+        assert!(why.len() < 2 * n + 500 && !out.applied, "{}", &why[..200]);
+    }
+    let e = s
+        .execute(&set("/params/span/value", &deep), &ctx())
+        .unwrap();
+    let Response::ModelPatch(out) = e else {
+        panic!("{e:?}")
+    };
+    let new = &out.delta.new_diagnostics;
+    assert!(new.iter().any(|d| d.code == "RW-E040"), "{new:?}");
+
+    // A file that somebody sent: of a part, and of a rocket.
+    let good = disk(&d)[&file("shroud")].clone();
+    for (rel, text) in [
+        (
+            file("shroud"),
+            good.replace("\"20 mm\"", &format!("\"{deep}\"")),
+        ),
+        (
+            file("shroud"),
+            format!("{good}\nmore = {}{}", "[".repeat(n), "]".repeat(n)),
+        ),
+        (
+            "rocket.rw.toml".to_owned(),
+            format!("more = {}{}", "[".repeat(n), "]".repeat(n)),
+        ),
+    ] {
+        write(&d, &rel, &text);
+        let r = s.sync_from_disk(Origin::Watcher).unwrap();
+        assert!(matches!(r, SyncOutcome::ParseError(_)), "{rel}");
+    }
+    Session::open(d.path(), SessionOptions::read_only()).unwrap();
+}
