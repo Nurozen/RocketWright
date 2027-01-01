@@ -21,5 +21,7 @@ describe("the agent pane's own style", () => {
   it("lets a tool's row wrap, and cuts nothing in it", () => {
     expect(PANE_STYLE).toContain("white-space: normal");
     expect(PANE_STYLE).not.toMatch(/ellipsis|nowrap|hidden/);
+    // "Edit part · Added Flats": in one text there is no gap between the two, and Lecturn's summary starts with its dot.
+    expect(PANE_STYLE).toMatch(/summary"\]::before \{\s*content: " ";/);
   });
 });
