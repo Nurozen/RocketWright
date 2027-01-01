@@ -38,7 +38,7 @@ codes! {
     W_PART_PENDING = "RW-W151", "part-not-built", Warning, "A placed custom part is not built for what the project says now, so its size, its material mass and its centre of mass are missing.";
     W_PART_DRAG = "RW-W152", "part-drag", Warning, "A custom part is placed on the outside of the airframe, and its drag is not modelled.";
     W_MOUNT_PENDING = "RW-W153", "part-mount-pending", Warning, "What a custom part is mounted on is not worked out for what the project says now, so the part is where `attach` alone puts it.";
-    W_PART_CLEARANCE = "RW-W154", "part-clearance", Warning, "A custom part is closer to the wall of its tube than the `clearance` of the project's `[cad]` table. Off until a project sets one.";
+    W_PART_CLEARANCE = "RW-W154", "part-clearance", Warning, "A custom part is closer to a wall around it, that of its tube or of something in the tube, than the `clearance` of the project's `[cad]` table. Off until a project sets one.";
     W_OPENING_COVERED = "RW-W155", "opening-covered", Warning, "Something is within 5 mm of the mouth of a hole that its custom part marks `keep_clear`.";
     W_PART_THIN_WALL = "RW-W156", "part-thin-wall", Warning, "The thinnest wall of a custom part is thinner than the project prints (`min_wall` in the `[cad]` table, 0.8 mm unless set). A part with a stated mass is bought and not measured.";
     W_PART_TOO_BIG = "RW-W157", "part-too-big", Warning, "A custom part is larger than the printer bed, whichever side it stands on and however it is turned (`bed` in the `[cad]` table, 256 x 256 x 256 mm unless set).";

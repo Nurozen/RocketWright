@@ -17,7 +17,7 @@
  *
  * Visual tier only (I13): nothing here feeds mass or aero.
  */
-import { materialEmissive, normalView, positionViewDirection, uniform } from "three/tsl";
+import { float, materialEmissive, mix, normalLocal, normalView, output, positionViewDirection, uniform, vec4 } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { ownGlassTargets } from "../render/glassTargets.ts";
 import type { PbrLook } from "./materials.ts";
@@ -44,21 +44,66 @@ export const THIN_WALL_IOR = 1.0;
  */
 const CUT_GLASS = { color: [0.62, 0.86, 0.92], face: 0.03, edge: 0.4, falloff: 3 } as const;
 
-/** Lights the edges of every clear surface under `root` at `share` of what a cut rocket's are, in `color` (default daylight); 0 stops it. */
+/**
+ * With a light in it a clear tube is as clear as before: its light is a thin
+ * line where the wall turns away. Its ends have none: they are ring faces a
+ * fraction of a pixel wide against the next part, and drew a row of dots there.
+ */
+const LIT_GLASS = { face: 0.004, edge: 0.7, falloff: 6, ends: 0 } as const;
+
+/** A window's light along a clear wall, on both its sides, where it is turned this much toward the eye: without one a wall with nothing behind it is only dark. */
+const SHEEN = { at: 0.5, wide: 0.075, strength: 0.2 } as const;
+
+interface Edges {
+  share: { value: number };
+  color: { value: THREE.Vector3 };
+  face: { value: number };
+  edge: { value: number };
+  falloff: { value: number };
+  ends: { value: number };
+  sheen: { value: number };
+}
+
+/** Lights the edges of every clear surface under `root` at `share` of what a cut rocket's are; 0 stops it. In `color`, that of a light in it, or else in daylight. */
 export function lightEdges(root: THREE.Object3D, share: number, color?: THREE.Color): void {
   root.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     for (const m of (Array.isArray(o.material) ? o.material : [o.material]) as THREE.Material[]) {
-      const edges = m.userData["rwEdges"] as { share: { value: number }; color: { value: THREE.Vector3 } } | undefined;
+      const edges = m.userData["rwEdges"] as Edges | undefined;
       if (edges === undefined) continue;
       edges.share.value = share;
+      const glass = color === undefined ? CUT_GLASS : LIT_GLASS;
+      for (const k of ["face", "edge", "falloff"] as const) edges[k].value = glass[k];
+      edges.ends.value = color === undefined ? 1 : LIT_GLASS.ends;
       edges.color.value.set(...(color === undefined ? CUT_GLASS.color : ([color.r, color.g, color.b] as const)));
     }
   });
 }
 
+/** The bore of a tube is lined in the colour of its paper; with a part being placed, in a dark one. */
+export const LINER = "tube-liner";
+const LINER_QUIET = "#6f6a63";
+
+/**
+ * While a part is placed in a cut rocket, what is round it is there to say where
+ * it goes: the bores of the other tubes are dark, and a clear tube has a sheen,
+ * so it is seen to be there and to be clear.
+ */
+export function placingLight(root: THREE.Object3D, on: boolean): void {
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    for (const m of (Array.isArray(o.material) ? o.material : [o.material]) as THREE.MeshPhysicalNodeMaterial[]) {
+      const edges = m.userData["rwEdges"] as Edges | undefined;
+      if (edges !== undefined) edges.sheen.value = on ? SHEEN.strength : 0;
+      if (o.name !== LINER) continue;
+      m.userData["rwPaper"] ??= m.color.clone();
+      m.color.copy(on ? new THREE.Color(LINER_QUIET) : (m.userData["rwPaper"] as THREE.Color));
+    }
+  });
+}
+
 /** How much deeper: 1 leaves the colour as it is. */
-export const DEEPER = 3;
+export const DEEPER = 5;
 
 /**
  * The colour of a light where there is no other to see by. A warm white lamp is
@@ -131,9 +176,17 @@ export function applyLook(m: THREE.MeshPhysicalNodeMaterial, look: PbrLook, opts
     if (m.userData["rwEdges"] === undefined) {
       const share = uniform(0);
       const color = uniform(new THREE.Vector3(...CUT_GLASS.color));
-      m.userData["rwEdges"] = { share, color };
-      const edge = normalView.dot(positionViewDirection).abs().oneMinus().pow(CUT_GLASS.falloff);
-      m.emissiveNode = materialEmissive.add(color.mul(edge.mul(CUT_GLASS.edge).add(CUT_GLASS.face)).mul(share));
+      const [face, edge, falloff, ends, sheen] = [uniform(CUT_GLASS.face as number), uniform(CUT_GLASS.edge as number), uniform(CUT_GLASS.falloff as number), uniform(1), uniform(0)];
+      m.userData["rwEdges"] = { share, color, face, edge, falloff, ends, sheen } satisfies Edges;
+      const facing = normalView.dot(positionViewDirection).abs();
+      const turned = facing.oneMinus().pow(falloff);
+      const off = facing.sub(SHEEN.at).div(SHEEN.wide);
+      const window = off.mul(off).negate().exp();
+      // A tube lies along its own x.
+      const wall = mix(float(1).sub(normalLocal.x.abs()), float(1), ends);
+      m.emissiveNode = materialEmissive.add(color.mul(turned.mul(edge).add(face).add(window.mul(sheen))).mul(wall).mul(share));
+      // With nothing behind it glass covers next to nothing of the page's backdrop, and its own light shows as little.
+      m.outputNode = vec4(output.rgb, output.a.max(window.mul(sheen.greaterThan(0).select(0.8, 0))));
     }
     m.userData["rwDepthWrite"] = m.depthWrite;
   } else {

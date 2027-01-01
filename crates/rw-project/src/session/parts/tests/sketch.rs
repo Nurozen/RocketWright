@@ -38,13 +38,14 @@ fn rectangle() -> Value {
 fn frame(sketch: Option<Value>, of: Option<&str>) -> PartSketchIn {
     PartSketchIn {
         part: "plate".into(),
-        feature: "Outline".into(),
+        feature: Some("Outline".into()),
         sketch: sketch.map(|s| s.as_object().unwrap().clone()),
         drag: of.map(|of| PartSketchDrag {
             of: of.into(),
             from: None,
             to: [31.0, 22.0],
         }),
+        ..PartSketchIn::default()
     }
 }
 
@@ -280,7 +281,7 @@ fn a_drag_frame_writes_nothing_and_says_when_there_is_more() {
         ApiErrorCode::InvalidInput
     );
     let mut other = frame(None, None);
-    other.feature = "Nothing".into();
+    other.feature = Some("Nothing".into());
     assert_eq!(wrong(&other).code, ApiErrorCode::InvalidInput);
     other.part = "nothing".into();
     assert_eq!(wrong(&other).code, ApiErrorCode::NotFound);
@@ -294,4 +295,232 @@ fn a_drag_frame_writes_nothing_and_says_when_there_is_more() {
         panic!()
     };
     assert_eq!(o.solved, rest.solved);
+}
+
+/// The frames of a drag name the sketch the session has and send where the
+/// pointer is. They come to what the whole request comes to.
+#[test]
+fn a_frame_names_its_drawing_and_sends_the_pointer() {
+    let (d, cad, mut s) = with_blank("sk-held");
+    done(&mut s, "plate", tool(rectangle()));
+    let corner = ids(&outline(&mut s), "entities", "point")[2].clone();
+    let mut own = outline(&mut s);
+    own.as_object_mut().unwrap().remove("kind");
+    own["dimensions"][0]["value"] = "= params.wide * 3".into();
+    let s = shared(s);
+    let ask = |i: &PartSketchIn| part_sketch_shared(&s, i);
+
+    let whole = frame(Some(own.clone()), Some(&corner));
+    let rest = ask(&frame(Some(own.clone()), None)).unwrap();
+    let name = rest.drawing.clone().unwrap();
+    let as_one = ask(&whole).unwrap();
+    assert_eq!(as_one.drawing.as_ref(), Some(&name));
+    let held = PartSketchIn {
+        part: "plate".into(),
+        drawing: Some(name.clone()),
+        drag: whole.drag.clone(),
+        ..PartSketchIn::default()
+    };
+    cad.questions();
+    let mut one = ask(&held).unwrap();
+    assert!(one.drawing.is_none() && one.frame.is_none());
+    assert!(one.solved.rules.is_empty() && one.solved.free.is_empty());
+    assert!(!as_one.solved.rules.is_empty());
+    (one.solved.rules, one.solved.free) = (as_one.solved.rules.clone(), as_one.solved.free.clone());
+    assert_eq!(
+        (&one.solved, &one.feature),
+        (&as_one.solved, &as_one.feature)
+    );
+    ask(&whole).unwrap();
+    let asked = cad.questions();
+    assert_eq!(asked[0], asked[1]);
+
+    // The number behind an expression changed meanwhile: the drag goes on with
+    // the new one, without being told.
+    let wide = |asked: &[Call]| match asked.last() {
+        Some(Call::SolveSketch(q)) => q.values["dimensions/0/value"],
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(wide(&asked), 60.0);
+    let set = json!([{ "op": "set_param", "name": "wide", "value": "30 mm" }]);
+    done(&mut lock(&s), "plate", set);
+    cad.questions();
+    ask(&held).unwrap();
+    assert_eq!(wide(&cad.questions()), 90.0);
+
+    let (n, was) = (steps(&lock(&s)).len(), disk(&d));
+    let refused = |i: &PartSketchIn, code: ApiErrorCode| {
+        let e = ask(i).unwrap_err();
+        assert_eq!(e.code, code, "{e:?}");
+        assert!(e.hint.is_some(), "{e:?}");
+    };
+    let off = |of: &str| PartSketchDrag {
+        of: of.into(),
+        from: None,
+        to: [0.0, 0.0],
+    };
+    refused(
+        &PartSketchIn {
+            drag: Some(off("p99")),
+            ..held.clone()
+        },
+        ApiErrorCode::InvalidInput,
+    );
+    // It is for a drag, and stands for all of the sketch.
+    let with = |f: &dyn Fn(&mut PartSketchIn)| {
+        let mut i = held.clone();
+        f(&mut i);
+        i
+    };
+    refused(&with(&|i| i.drag = None), ApiErrorCode::InvalidInput);
+    refused(
+        &with(&|i| i.feature = Some("Outline".into())),
+        ApiErrorCode::InvalidInput,
+    );
+    refused(&with(&|i| i.place = true), ApiErrorCode::InvalidInput);
+    // One of another part, and one the session no longer has.
+    refused(&with(&|i| i.part = "other".into()), ApiErrorCode::NotFound);
+    for x in 0..4 {
+        let mut other = own.clone();
+        other["entities"][0]["at"] = json!([x, 50]);
+        ask(&frame(Some(other), None)).unwrap();
+    }
+    refused(&held, ApiErrorCode::NotFound);
+    // Sent whole it is there again, under the same name.
+    assert_eq!(ask(&whole).unwrap().drawing, Some(name));
+    ask(&held).unwrap();
+    assert_eq!((steps(&lock(&s)).len(), disk(&d)), (n, was));
+    // A tool's answer names none: what it drew is not what was asked about.
+    let drawn = PartSketchIn {
+        tool: rectangle().as_object().cloned(),
+        ..frame(None, None)
+    };
+    assert!(ask(&drawn).unwrap().drawing.is_none());
+}
+
+/// A sketch the window has and the part does not: it says what it sees, where
+/// it would come in the list, and nothing is written.
+#[test]
+fn a_sketch_of_the_window_alone_is_asked_about() {
+    let (d, cad, mut s) = with_blank("sk-new");
+    done(
+        &mut s,
+        "plate",
+        json!([
+            { "op": "set_param", "name": "high", "value": "7 mm", "add": true },
+            { "op": "add_feature", "name": "Up", "feature": {
+                "kind": "plane", "base": { "plane": "xz" }, "offset": "= params.high", "flip": true } }
+        ]),
+    );
+    cad.questions();
+    let (n, was) = (steps(&s).len(), disk(&d));
+    let p = s.document("plate").unwrap();
+    let (next, up) = (p.next_id, p.feature_named("Up").unwrap().id.clone());
+    let s = shared(s);
+    let drawn = json!({ "on": { "plane": up }, "turn": "90 deg", "entities": [
+        { "id": "p1", "type": "point", "at": [1, 2] }, { "id": "p2", "type": "point", "at": [9, 2] },
+        { "id": "l1", "type": "line", "start": "p1", "end": "p2" } ],
+        "dimensions": [{ "id": "d1", "type": "length", "of": ["l1"], "value": "= params.wide" }] });
+    let mut new = PartSketchIn {
+        feature: None,
+        ..frame(Some(drawn), None)
+    };
+    let o = part_sketch_shared(&s, &new).unwrap();
+    assert_eq!(o.feature, format!("f{next}"));
+    let Some(Call::SolveSketch(q)) = cad.questions().pop() else {
+        panic!()
+    };
+    assert_eq!(q.values["dimensions/0/value"], 20.0);
+    // xz looks along -y; flipped, along y, with x the other way; then a quarter
+    // turn about that.
+    let f = o.frame.unwrap();
+    assert_eq!(f.origin_mm, [0.0, -7.0, 0.0]);
+    assert_eq!((f.x, f.y), ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
+    assert_eq!(f.normal, [0.0, 1.0, 0.0]);
+
+    new.drag = frame(None, Some("p2")).drag;
+    let dragged = part_sketch_shared(&s, &new).unwrap();
+    assert_eq!(dragged.solved.points["p2"], [31.0, 22.0]);
+    assert!(dragged.frame.is_some());
+
+    // With a tool, in place of a drag.
+    new.tool = rectangle().as_object().cloned();
+    let refused = |i: &PartSketchIn| {
+        let e = part_sketch_shared(&s, i).unwrap_err();
+        assert_eq!(e.code, ApiErrorCode::InvalidInput, "{e:?}");
+        e.message
+    };
+    assert!(refused(&new).contains("both given"));
+    new.drag = None;
+    let o = part_sketch_shared(&s, &new).unwrap();
+    let c = o.change.unwrap();
+    let sketch = Value::Object(c.sketch.unwrap());
+    assert_eq!(ids(&sketch, "entities", "line").len(), 5);
+    assert!(
+        c.added
+            .iter()
+            .all(|id| !["p1", "p2", "l1", "d1"].contains(&id.as_str()))
+    );
+    assert_eq!(sketch["dimensions"][1]["value"], "= params.wide * 1.5");
+    assert_eq!(o.solved.regions.unwrap().closed.len(), 1);
+    new.tool = json!({ "do": "nothing" }).as_object().cloned();
+    refused(&new);
+    new.tool = None;
+
+    // Before the plane it lies on there are no axes yet; a name that is not
+    // there is an error.
+    new.before = Some("Up".into());
+    assert!(part_sketch_shared(&s, &new).unwrap().frame.is_none());
+    new.before = Some("Nothing".into());
+    refused(&new);
+    (new.before, new.after) = (None, Some("Up".into()));
+    assert!(part_sketch_shared(&s, &new).is_ok());
+    new.feature = Some("Outline".into());
+    assert!(refused(&new).contains("its place"));
+    (new.feature, new.after, new.sketch) = (None, None, None);
+    assert!(refused(&new).contains("no sketch"));
+
+    let mut s = lock(&s);
+    assert_eq!((steps(&s).len(), disk(&d)), (n, was));
+    // The same through the one door.
+    let one = json!({ "part": "plate", "sketch": { "on": { "plane": "xy" } } });
+    let Response::PartSketch(o) = call(&mut s, "part_sketch", one).unwrap() else {
+        panic!()
+    };
+    assert_eq!(o.frame.unwrap().normal, [0.0, 0.0, 1.0]);
+}
+
+/// The axes of a sketch on a face take a build, which only who wants them waits
+/// for, once.
+#[test]
+fn axes_that_take_a_build_are_had_on_request() {
+    let (_d, cad, mut s) = with_blank("sk-axes");
+    let slab = json!([{ "op": "add_feature", "name": "Slab", "feature": {
+        "kind": "extrude", "profiles": { "sketch": "Outline" }, "distance": "4 mm" } }]);
+    done(&mut s, "plate", tool(rectangle()));
+    done(&mut s, "plate", slab);
+    let first = s.part_built("plate").unwrap();
+    let face = (first.named.iter())
+        .find(|n| n.shape.as_deref() == Some("plane"))
+        .unwrap();
+    let on = json!({ "on": { "face": face.name } });
+    // Nothing of it is the same but the plane.
+    let more = json!({ "on": { "face": face.name, "label": "the top" }, "flip": true,
+        "entities": [{ "id": "p95", "type": "point", "at": [1, 2] }] });
+    let s = shared(s);
+    let mut new = PartSketchIn {
+        feature: None,
+        ..frame(Some(on), None)
+    };
+    cad.asked();
+    assert!(part_sketch_shared(&s, &new).unwrap().frame.is_none());
+    assert_eq!(cad.asked().len(), 0);
+    new.place = true;
+    let a = part_sketch_shared(&s, &new).unwrap().frame.unwrap();
+    assert_eq!(cad.asked(), ["plate"]);
+    new.place = false;
+    new.sketch = more.as_object().cloned();
+    let b = part_sketch_shared(&s, &new).unwrap().frame.unwrap();
+    assert_eq!(cad.asked().len(), 0);
+    assert_eq!(b.normal, a.normal.map(|x| 0.0 - x));
 }

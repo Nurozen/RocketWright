@@ -1272,7 +1272,7 @@ impl Session {
         let mut next = self.store.clone();
         let mut writes = Vec::new();
         let mut changed = Vec::new();
-        for (p, text) in &self.known {
+        for (p, text) in self.known.iter() {
             if !wanted.is_empty() && !wanted.contains(p.as_str()) {
                 continue;
             }

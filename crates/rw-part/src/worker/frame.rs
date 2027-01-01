@@ -72,6 +72,31 @@ pub fn encode_header<M: Serialize>(
     payload_len: usize,
     limits: &FrameLimits,
 ) -> Result<Vec<u8>, FrameError> {
+    let payload = checked(payload_len, limits)?;
+    let mut out = vec![0; 4];
+    serde_json::to_writer(&mut out, &HeaderOut { payload, message })
+        .map_err(|e| FrameError::Malformed(e.to_string()))?;
+    sized(out, limits)
+}
+
+/// [`encode_header`] for a message that is JSON already, in pieces: one that is
+/// sent over and over need not be written out again each time.
+pub fn encode_text(
+    pieces: &[&str],
+    payload_len: usize,
+    limits: &FrameLimits,
+) -> Result<Vec<u8>, FrameError> {
+    let payload = checked(payload_len, limits)?;
+    let mut out = vec![0; 4];
+    out.extend_from_slice(format!("{{\"payload\":{payload},\"message\":").as_bytes());
+    for p in pieces {
+        out.extend_from_slice(p.as_bytes());
+    }
+    out.push(b'}');
+    sized(out, limits)
+}
+
+fn checked(payload_len: usize, limits: &FrameLimits) -> Result<u64, FrameError> {
     let payload = payload_len as u64;
     if payload > limits.payload {
         return Err(FrameError::Oversize {
@@ -80,9 +105,11 @@ pub fn encode_header<M: Serialize>(
             limit: limits.payload,
         });
     }
-    let mut out = vec![0; 4];
-    serde_json::to_writer(&mut out, &HeaderOut { payload, message })
-        .map_err(|e| FrameError::Malformed(e.to_string()))?;
+    Ok(payload)
+}
+
+/// Puts the length of the header in the four bytes left for it.
+fn sized(mut out: Vec<u8>, limits: &FrameLimits) -> Result<Vec<u8>, FrameError> {
     let size = (out.len() - 4) as u64;
     match u32::try_from(size) {
         Ok(n) if n <= limits.header => out[..4].copy_from_slice(&n.to_le_bytes()),

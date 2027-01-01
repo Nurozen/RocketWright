@@ -534,7 +534,7 @@ fn an_error_after_the_commit_point_is_finished_by_the_next_command() {
         let e = patch(&mut s).unwrap_err();
         assert_eq!(e.code, ApiErrorCode::Conflict, "{why}: {e:?}");
         assert_eq!(disk(&d), first, "{why}");
-        assert_eq!(s.known, first, "{why}");
+        assert_eq!(*s.known, first, "{why}");
         assert_eq!(titles(&s).last().unwrap(), "Restore step:1", "{why}");
         patch(&mut s).unwrap();
         assert_eq!(titles(&s).len(), 4, "{why}");
@@ -555,6 +555,6 @@ fn a_command_after_a_failed_commit_sees_it_finished() {
         panic!()
     };
     assert_eq!(h.steps.len(), 3);
-    assert_eq!(s.known, first);
+    assert_eq!(*s.known, first);
     assert_eq!(leftovers(&d), Vec::<String>::new());
 }

@@ -597,6 +597,22 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "component_outlines"
+        },
+        "output": {
+          "$ref": "#/$defs/ComponentOutlinesOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "part_render"
         },
         "output": {
@@ -1194,7 +1210,27 @@
             "null"
           ],
           "format": "double",
-          "description": "What is left between the part and the wall; below zero, by how much too\nfar out the part reaches. Absent when it was not checked.",
+          "description": "The least that is left between the part and any wall around it, over its\nwhole length: the bore of `tube`, and every coupler, shoulder, ring and\nother custom part around the part there. `wall` says which. Below zero\nthe part does not fit: by how much too far out it reaches, or how deep it\nis in something that has no bore around it. A wall that tapers, as\ninside a nose cone, is not counted. Absent when it was not checked.",
+          "x-unit-dimension": "length"
+        },
+        "wall": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SolidRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What `clearance` is to: `tube`, or what is nearer to the part than that."
+        },
+        "tube_clearance": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "What is left between the part and the bore of `tube` alone, as if it were\nbare.",
           "x-unit-dimension": "length"
         },
         "beyond": {
@@ -1236,7 +1272,7 @@
           },
           "minItems": 3,
           "maxItems": 3,
-          "description": "Where it is closest to the wall, or farthest out.",
+          "description": "Where it is closest to `wall`, or farthest out.",
           "x-unit-dimension": "length"
         },
         "why": {
@@ -8501,6 +8537,17 @@
             }
           ],
           "description": "The screw thread it is, also when its turns are not in the shape."
+        },
+        "frame": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchFrame"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Of a sketch: where its axes are in the part. Absent with `outline`, and\nwhere only a build says it that is not at hand on this machine."
         }
       },
       "required": [
@@ -8576,6 +8623,55 @@
         "value"
       ],
       "description": "One size of a feature."
+    },
+    "PartSketchFrame": {
+      "type": "object",
+      "properties": {
+        "origin_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "x": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "y": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The way an extrusion of it goes: out of the face it lies on, unless it is\nflipped."
+        }
+      },
+      "required": [
+        "origin_mm",
+        "x",
+        "y",
+        "normal"
+      ],
+      "description": "The axes of a sketch in the part's: a place [x, y] of the sketch is\n`origin_mm + x * X + y * Y`. They are of length one and square to each other."
     },
     "PartBody": {
       "type": "object",
@@ -9178,7 +9274,7 @@
         "status",
         "freedom"
       ],
-      "description": "What one `sketch_tool` of a `part_edit` did."
+      "description": "What a sketch tool did."
     },
     "PartSketchStatus": {
       "type": "string",
@@ -9254,7 +9350,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/PartSketchRule"
           },
-          "description": "Every constraint, and every dimension that sets something, by its id.\nA conflicting one does not hold together with the others that are; a\nredundant one says what the others already do."
+          "description": "Every constraint, and every dimension that sets something, by its id.\nThe conflicting ones cannot all hold, and all that take part are marked;\na redundant one says what the others already do."
         },
         "turned": {
           "type": "array",
@@ -9290,7 +9386,7 @@
               "type": "null"
             }
           ],
-          "description": "In answer to a `drag`. `freedom`, `free` and `rules` are then those from\nbefore it: a drag changes none of them."
+          "description": "In answer to a `drag`. `freedom`, `free` and `rules` are then those from\nbefore it: a drag changes none of them, and a frame that names its\n`drawing` is answered without the last two."
         }
       },
       "required": [
@@ -9917,10 +10013,39 @@
         },
         "feature": {
           "type": "string",
-          "description": "The sketch's id."
+          "description": "The sketch's id. Of a new one: the id it would have if it were added now."
+        },
+        "drawing": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What to call the sketch that was asked about in the frames of a drag\n(`PartSketchIn.drawing`). Absent from the answer to a `tool`, and to a\nframe that gives it."
         },
         "solved": {
           "$ref": "#/$defs/PartSketchSolved"
+        },
+        "frame": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchFrame"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it lies on the part. Absent when that is not known without a\nbuild: see `place`."
+        },
+        "change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchChange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "In answer to a `tool`, with `sketch`; `solved` is beside it and not in it."
         }
       },
       "required": [
@@ -10027,6 +10152,118 @@
         "label",
         "exact",
         "drawn"
+      ]
+    },
+    "ComponentOutlinesOut": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "part": {
+          "type": "string"
+        },
+        "feature": {
+          "type": "string",
+          "description": "The sketch's id. Of a new one: the id it would have if it were added now."
+        },
+        "frame": {
+          "$ref": "#/$defs/PartSketchFrame",
+          "description": "Where the sketch lies on the part. It is worked out, as with `place` in\n`part_sketch`."
+        },
+        "rocket": {
+          "$ref": "#/$defs/PartFrameOut",
+          "description": "The rocket's axes in the part's: with them the mesh and the faces of\n`component_faces` are drawn where an outline is taken from. It is where a\npart is to meet the rocket, not where a component has placed it."
+        },
+        "outlines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ComponentOutline"
+          },
+          "description": "Edges first, then flat faces, each by its name."
+        },
+        "left": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ComponentUnseen"
+          },
+          "description": "The edges and flat faces that have a name to refer to and cannot be seen on\nthis plane."
+        }
+      },
+      "required": [
+        "component",
+        "part",
+        "feature",
+        "frame",
+        "rocket",
+        "outlines"
+      ],
+      "description": "What of a component can be projected into a sketch, as it would be there."
+    },
+    "ComponentOutline": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "`edge` or `face`. With the name and the component this is the `from` of a\n`projected` entity: `{\"edge\": \"bore|fore\", \"component\": \"airframe\"}`."
+        },
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "at_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "A point on it, in the part's axes."
+        },
+        "curves": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartSketchCurve"
+          },
+          "description": "In mm in the sketch's axes: what the sketch would have of it."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "label",
+        "curves"
+      ],
+      "description": "An edge or a face, seen square to a sketch."
+    },
+    "ComponentUnseen": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string",
+          "description": "For people."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "label",
+        "why"
       ]
     },
     "PartRenderOut": {

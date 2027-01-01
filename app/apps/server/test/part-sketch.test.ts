@@ -52,4 +52,34 @@ describe("sketch tools and drags through the app server", () => {
     const refused = await edit([{ op: "sketch_tool", feature: "Outline", tool: { do: "trim", of: "l99", at: [0, 0] } }]);
     expect(refused).toMatchObject({ applied: false, refused: { reason: "op", op: 0 } });
   });
+
+  it("solves, drags and changes a sketch the part does not have, and says where it lies", async () => {
+    const before = await app.call("part.get", { projectId, part: "plate" });
+    const entities = [
+      { id: "p1", type: "point", at: [0, 0] },
+      { id: "p2", type: "point", at: [30, 0] },
+      { id: "l1", type: "line", start: "p1", end: "p2" },
+    ];
+    const ask = { projectId, part: "plate", sketch: { on: { plane: "xz" }, entities } };
+    const rest = await app.call("part.sketch", ask);
+    expect(before.features.map((f) => f.id)).not.toContain(rest.feature);
+    expect(rest.frame).toEqual({ origin_mm: [0, 0, 0], x: [1, 0, 0], y: [0, 0, 1], normal: [0, -1, 0] });
+    const frame = await app.call("part.sketch", { ...ask, drag: { of: "p2", to: [33, 21] } });
+    expect(frame.solved.points.p2).toEqual([33, 21]);
+    // The frames after it send where the pointer is and nothing of the sketch.
+    expect(frame.drawing).toBe(rest.drawing);
+    const held = { projectId, part: "plate", drawing: rest.drawing! };
+    const next = await app.call("part.sketch", { ...held, drag: { of: "p2", to: [35, 22] } });
+    expect(next).toMatchObject({ feature: rest.feature, solved: { points: { p2: [35, 22] }, drag: { reached: true } } });
+    expect(next.solved.rules).toBeUndefined();
+    await expect(app.call("part.sketch", { ...held, drawing: "gone", drag: { of: "p2", to: [35, 22] } })).rejects.toThrow("no drawing `gone` any more");
+
+    const changed = await app.call("part.sketch", { ...ask, tool: { do: "draw", shape: "rectangle", from: [0, 0], to: [30, 20], width: "30 mm" } });
+    expect(changed.change!.added!.length).toBeGreaterThan(0);
+    expect((changed.change!.sketch!.entities as { id: string }[]).map((e) => e.id)).toContain("l1");
+    expect(changed.solved.regions!.closed.length).toBeGreaterThan(0);
+    await expect(app.call("part.sketch", { ...ask, tool: { do: "trim", of: "l99", at: [0, 0] } })).rejects.toThrow("no `l99`");
+    await expect(app.call("part.sketch", { projectId, part: "plate" })).rejects.toThrow("invalid_params");
+    expect((await app.call("part.get", { projectId, part: "plate" })).revision).toBe(before.revision);
+  });
 });

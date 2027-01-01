@@ -27,7 +27,11 @@ pub(super) fn kernel() -> bool {
 
 /// A session with the kernel on `fixture`, all of its parts built. `None`
 /// without one.
-fn with_kernel(tag: &str, fixture: &str, more: &[(&str, &str)]) -> Option<(TempDir, Session)> {
+pub(super) fn with_kernel(
+    tag: &str,
+    fixture: &str,
+    more: &[(&str, &str)],
+) -> Option<(TempDir, Session)> {
     if !kernel() {
         return None;
     }
@@ -231,10 +235,30 @@ fn the_lit_rocket_has_no_interference_and_its_sled_fits() {
         .find(|f| f.a.component == "sled")
         .unwrap();
     assert_eq!(sled.tube, "electronics_bay");
-    // Its corners are 29.15 mm out in a bore of 63.
-    assert!(
-        (sled.clearance.unwrap() - 0.002345).abs() < 1e-6,
-        "{sled:?}"
+    // Each part, mm: the room over its length and what it is to, and the room in
+    // a tube that were bare. The payload coupler is 58 mm inside and reaches over
+    // the last 10 mm of the carrier. Over a strip it has only the bare end of the
+    // tape, so the LEDs are nearer to the nose cone's shoulder, 59 mm inside.
+    let room: Vec<(&str, f64, &str, f64)> = (solids.fits.iter())
+        .map(|f| {
+            let mm = |v: Option<f64>| (v.unwrap() * 1e6).round() / 1e3;
+            let wall = &f.wall.as_ref().unwrap().component;
+            let bare = mm(f.tube_clearance);
+            (&*f.a.component, mm(f.clearance), &**wall, bare)
+        })
+        .collect();
+    let strip = ("light_strip", 9.171, "nose", 11.171);
+    assert_eq!(
+        room,
+        [
+            ("carrier", 10.0, "payload_coupler", 12.5),
+            strip,
+            strip,
+            strip,
+            strip,
+            // Its corners are 29.15 mm out in a bore of 63.
+            ("sled", 2.345, "electronics_bay", 2.345),
+        ]
     );
     // Each LED shines out: 16 windows on each of 4 strips.
     assert_eq!(solids.openings.len(), 64);
@@ -326,6 +350,151 @@ fn what_is_planted_is_found() {
         "{got:?}"
     );
     assert!(has("RW-E158", "`long` and `thin` share"), "{got:?}");
+}
+
+/// Round pieces about the x axis, each from, to, its radius and that of the bore
+/// in it (0: none), in mm. Each is a body of its own unless it touches the one
+/// before.
+fn turned(pieces: &[[f64; 4]]) -> String {
+    let mut text = format!(
+        "format = 1\nname = \"Turned\"\nnext_id = {}\n",
+        2 * pieces.len() + 1
+    );
+    for (i, [from, to, outer, inner]) in pieces.iter().enumerate() {
+        let (sketch, body) = (2 * i + 1, 2 * i + 2);
+        let bore = match *inner > 0.0 {
+            true => format!(
+                "  {{ id = \"c2\", type = \"circle\", center = \"p1\", radius = {inner:?} }},\n"
+            ),
+            false => String::new(),
+        };
+        let joined = i > 0 && pieces[i - 1][1] == *from;
+        let operation = if joined { "add" } else { "new_body" };
+        text += &format!(
+            r#"
+[[features]]
+id = "f{sketch}"
+name = "Outline {i}"
+kind = "sketch"
+on = {{ plane = "yz" }}
+entities = [
+  {{ id = "p1", type = "point", at = [0, 0] }},
+  {{ id = "c1", type = "circle", center = "p1", radius = {outer:?} }},
+{bore}]
+
+[[features]]
+id = "f{body}"
+name = "Piece {i}"
+kind = "extrude"
+profiles = {{ sketch = "f{sketch}" }}
+start_offset = "{from} mm"
+distance = "{} mm"
+operation = "{operation}"
+"#,
+            to - from
+        );
+    }
+    rw_part::document::format_text("parts/x.part.toml", &text).unwrap()
+}
+
+/// The room of a part is that to the nearest wall around it over its whole
+/// length, and it is told which that is.
+#[test]
+fn the_room_of_a_part_is_to_the_nearest_wall_along_it() {
+    let parts = [
+        ("parts/rod.part.toml", &*turned(&[[0.0, 100.0, 5.0, 0.0]])),
+        (
+            "parts/step.part.toml",
+            &*turned(&[[0.0, 60.0, 5.0, 0.0], [60.0, 100.0, 9.0, 0.0]]),
+        ),
+        (
+            "parts/gap.part.toml",
+            &*turned(&[[0.0, 30.0, 5.0, 0.0], [70.0, 100.0, 5.0, 0.0]]),
+        ),
+        ("parts/collar.part.toml", &*turned(&[[0.0, 8.0, 14.0, 7.0]])),
+    ];
+    let Some((_d, mut s)) = with_kernel("rk-room", "simple", &parts) else {
+        return;
+    };
+    let place = |id: &str, document: &str, offset: &str| {
+        json!({ "op": "add", "path": format!("/c/{id}"), "value": {
+            "type": "part", "document": document, "material": "cardboard",
+            "attach": { "to": "body.fore", "at": "fore", "offset": offset }
+        }})
+    };
+    let inside = |id: &str, value: serde_json::Value| {
+        let mut value = value;
+        value["attach"] = json!({ "to": "body.fore", "at": "fore", "offset": "100 mm" });
+        value["material"] = json!("cardboard");
+        json!({ "op": "add", "path": format!("/c/{id}"), "value": value })
+    };
+    let ring = |id: &str| {
+        inside(
+            "stop",
+            json!({ "type": "centering_ring", "length": "5 mm", "id": id }),
+        )
+    };
+    let gone = |id: &str| json!({ "op": "remove", "path": format!("/c/{id}") });
+    // The bore of the body is 28.2 mm: a rod of 10 mm has 9.1 mm.
+    let mut look = |ops: Vec<serde_json::Value>, id: &str| {
+        patch(&mut s, json!(ops));
+        let r = check(&mut s, DesignCheckIn::default());
+        let codes: Vec<String> = found(&r).iter().map(|(c, _)| (*c).to_owned()).collect();
+        let fits = r.solids.unwrap().fits;
+        let f = fits.into_iter().find(|f| f.a.component == id).unwrap();
+        assert_eq!((f.tube.as_str(), f.why.as_deref()), ("body", None));
+        let mm = |v: Option<f64>| (v.unwrap() * 1e6).round() / 1e3;
+        let wall = f.wall.unwrap().component;
+        (mm(f.clearance), wall, mm(f.tube_clearance), codes)
+    };
+    let is = |room: f64, wall: &str, tube: f64, codes: &[&str]| {
+        let codes: Vec<String> = codes.iter().map(|c| (*c).to_owned()).collect();
+        (room, wall.to_owned(), tube, codes)
+    };
+    assert_eq!(
+        look(vec![place("rod", "rod", "60 mm")], "rod"),
+        is(9.1, "body", 9.1, &[])
+    );
+    assert_eq!(look(vec![ring("20 mm")], "rod"), is(5.0, "stop", 9.1, &[]));
+    // Before the ring, and right up to it, it is not around the rod.
+    let moved = json!({ "op": "replace", "path": "/c/stop/attach/offset", "value": "160 mm" });
+    assert_eq!(look(vec![moved], "rod"), is(9.1, "body", 9.1, &[]));
+
+    // A rod that is thicker behind the ring is held to each wall where it is.
+    let step = vec![gone("rod"), gone("stop"), place("step", "step", "60 mm")];
+    assert_eq!(look(step, "step"), is(5.1, "body", 5.1, &[]));
+    assert_eq!(look(vec![ring("20 mm")], "step"), is(5.0, "stop", 5.1, &[]));
+    assert_eq!(
+        look(vec![gone("stop"), ring("22 mm")], "step"),
+        is(5.1, "body", 5.1, &[])
+    );
+
+    // The ring is between the two bodies of this one and around neither.
+    let gap = vec![
+        gone("step"),
+        gone("stop"),
+        ring("8 mm"),
+        place("gap", "gap", "60 mm"),
+    ];
+    assert_eq!(look(gap, "gap"), is(9.1, "body", 9.1, &[]));
+
+    // Into a ring, and into what has no bore at all: one finding, and no fit.
+    let into = vec![gone("gap"), place("rod", "rod", "60 mm")];
+    assert_eq!(look(into, "rod"), is(-1.0, "stop", 9.1, &["RW-E158"]));
+    let disc = vec![
+        gone("stop"),
+        inside("stop", json!({ "type": "bulkhead", "length": "5 mm" })),
+        json!({ "op": "replace", "path": "/c/rod/attach/offset", "value": "3 mm" }),
+    ];
+    assert_eq!(look(disc, "rod"), is(-3.0, "stop", 9.1, &["RW-E158"]));
+
+    // A custom part with a hole around the rod is a wall like any other.
+    let collar = vec![
+        gone("stop"),
+        json!({ "op": "replace", "path": "/c/rod/attach/offset", "value": "60 mm" }),
+        place("collar", "collar", "100 mm"),
+    ];
+    assert_eq!(look(collar, "rod"), is(2.0, "collar", 9.1, &[]));
 }
 
 /// An edit of the tube builds the carrier and the strips anew and checks them,
@@ -953,13 +1122,14 @@ fn a_blocked_drag_settles_when_the_same_frame_is_sent_again() {
     let frame = |to: [f64; 2]| {
         let i = rw_api::PartSketchIn {
             part: "row".into(),
-            feature: "Circles".into(),
+            feature: Some("Circles".into()),
             sketch: row.as_object().cloned(),
             drag: Some(rw_api::PartSketchDrag {
                 of: "p1".into(),
                 from: None,
                 to,
             }),
+            ..Default::default()
         };
         let start = std::time::Instant::now();
         let o = crate::session::part_sketch_shared(&s, &i).unwrap().solved;
@@ -1056,6 +1226,35 @@ operation = "new_body"
     assert_true(&d, &s);
 }
 
+/// What the help says of bold and italic letters in the font that is shipped.
+#[test]
+fn the_shipped_font_has_no_bold_and_leans() {
+    use super::commands::edit;
+    let Some((_d, mut s)) = with_kernel("rk-bold", "simple", &[]) else {
+        return;
+    };
+    let mut of = |style: &str| {
+        let mut text = json!({ "id": "t", "type": "text", "at": "p", "text": "RW8",
+            "height": "10 mm", "font": "Liberation Sans" });
+        text[style] = json!(true);
+        let ops = json!([
+            { "op": "create_part", "name": "Sign" },
+            { "op": "add_feature", "name": "Words", "feature": {
+                "kind": "sketch", "on": { "plane": "xy" },
+                "entities": [{ "id": "p", "type": "point", "at": [0, 0] }, text] } },
+        ]);
+        let refused = edit(&mut s, &format!("sign_{style}"), ops).refused;
+        refused.map(|r| (r.messages.join("; "), r.hint.unwrap()))
+    };
+    assert_eq!(of("italic"), None);
+    let (why, hint) = of("bold").expect("it has none");
+    assert!(
+        why.contains("`Liberation Sans` has no bold letters"),
+        "{why}"
+    );
+    assert!(hint.contains("leave `bold` out"), "{hint}");
+}
+
 /// A project an older kernel built is opened with this one: the parts come out
 /// the same, and the two that were tampered with are told. Nothing is written.
 #[test]
@@ -1088,7 +1287,12 @@ fn parts_of_an_older_kernel_are_compared_and_kept() {
     let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
     let was = (disk(&d), steps(&s).len());
     s.fill_parts().unwrap();
-    for p in s.part_list().parts {
+    // The next program knows as much, without a build.
+    let found = s.part_list();
+    drop(s);
+    let s = Session::open(d.path(), SessionOptions::read_only()).unwrap();
+    assert_eq!(s.part_list(), found);
+    for p in found.parts {
         let up = p.upgrade.unwrap();
         assert_eq!(
             (up.built_with.as_str(), up.now.as_str()),
@@ -1155,4 +1359,96 @@ fn the_faces_of_the_rockets_own_components_can_be_picked() {
     for kind in ["NoseCone", "Transition", "BodyTube", "TrapezoidalFinSet"] {
         assert!(whole.contains(kind), "{whole:?}");
     }
+}
+
+/// What a feature that fails says, from the kernel's own words to some that say
+/// which size is too large and where.
+#[test]
+fn a_feature_that_fails_says_what_to_change() {
+    use super::commands::edit;
+    let Some((_d, mut s)) = with_kernel("rk-why", "simple", &[]) else {
+        return;
+    };
+    let mut fails = |corners: &[[f64; 2]], height: &str, feature: serde_json::Value| {
+        let n = corners.len();
+        let mut all: Vec<serde_json::Value> = (corners.iter().enumerate())
+            .map(|(i, p)| json!({ "id": format!("p{i}"), "type": "point", "at": p }))
+            .collect();
+        all.extend((0..n).map(|i| {
+            json!({ "id": format!("l{i}"), "type": "line",
+                "start": format!("p{i}"), "end": format!("p{}", (i + 1) % n) })
+        }));
+        if n == 1 {
+            all.truncate(1);
+            all.push(json!({ "id": "c", "type": "circle", "center": "p0", "radius": 3.5 }));
+        }
+        let ops = json!([
+            { "op": "create_part", "name": "T" },
+            { "op": "add_feature", "name": "O", "feature": {
+                "kind": "sketch", "on": { "plane": "xy" }, "entities": all } },
+            { "op": "add_feature", "name": "B", "feature": {
+                "kind": "extrude", "profiles": { "sketch": "O" }, "distance": height } },
+            { "op": "add_feature", "name": "F", "feature": feature },
+        ]);
+        let r = edit(&mut s, "t", ops).refused.expect("it fails");
+        assert_eq!(r.messages.len(), 1, "{r:?}");
+        (r.messages[0].clone(), r.hint.unwrap())
+    };
+    let (why, _) = fails(
+        &[[0.0, 0.0]],
+        "6 mm",
+        json!({ "kind": "thread", "face": { "face": [3.5, 0, 3] }, "size": "M6" }),
+    );
+    assert_eq!(
+        why,
+        "`F` fails: an M6 thread goes in a rod 6 mm across, and this one is 7 mm"
+    );
+
+    let block = [[0.0, 0.0], [60.0, 0.0], [60.0, 40.0], [0.0, 40.0]];
+    let round = |edges: &[[i32; 3]], start: [i32; 3], from: &str, to: &str| {
+        let edges: Vec<_> = edges.iter().map(|e| json!({ "edge": e })).collect();
+        json!({ "kind": "variable_fillet", "edges": edges, "start": { "vertex": start },
+            "radius": from, "end_radius": to })
+    };
+    // On both long edges of a top 40 mm wide.
+    let both = [[30, 0, 10], [30, 40, 10]];
+    let (why, hint) = fails(&block, "10 mm", round(&both, [0, 0, 10], "6 mm", "25 mm"));
+    assert_eq!(
+        why,
+        "`F` fails: the end radius of 25 mm, at (60, 0, 10) and (60, 40, 10), is too large: each edge alone takes it, but the rounds run into each other"
+    );
+    let hinted = "it builds with an end_radius of 20 mm;";
+    assert!(hint.starts_with(hinted), "{hint}");
+    let (why, hint) = fails(&block, "10 mm", round(&both, [0, 0, 10], "25 mm", "6 mm"));
+    assert!(
+        why.contains("the radius of 25 mm, at (0, 0, 10) and (0, 40, 10), is too large"),
+        "{why}"
+    );
+    let hinted = "it builds with a radius of 20 mm;";
+    assert!(hint.starts_with(hinted), "{hint}");
+    let (why, hint) = fails(&block, "10 mm", round(&both, [0, 0, 10], "25 mm", "26 mm"));
+    assert!(
+        why.contains("25 mm at the start and 26 mm at the other end are both too large"),
+        "{why}"
+    );
+    let hinted = "it builds when they are 12 mm and 13 mm;";
+    assert!(hint.starts_with(hinted), "{hint}");
+
+    // The tip of a wedge is as far from one end of its base as from the other.
+    let wedge = [[0.0, 0.0], [60.0, 0.0], [30.0, 40.0]];
+    let (why, hint) = fails(
+        &wedge,
+        "10 mm",
+        round(&[[30, 0, 10]], [30, 40, 10], "2 mm", "3 mm"),
+    );
+    assert!(
+        why.starts_with(
+            "`F` fails: the start, the corner at (30, 40, 10), is as near to one end of the edge"
+        ) && !why.contains("the edge `"),
+        "{why}"
+    );
+    assert!(
+        hint.contains("a corner that is an end of that edge"),
+        "{hint}"
+    );
 }

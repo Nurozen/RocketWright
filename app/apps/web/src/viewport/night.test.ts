@@ -1,10 +1,11 @@
 /** The Night look without a GPU: which lights a rocket has, and that the studio gets back what Night changed. */
 import * as THREE from "three/webgpu";
 import { describe, expect, it } from "vitest";
-import { lookFor } from "./materials.ts";
-import { beforeToneMapping, emitterOf, emittersOf, isLit, lampsFor, NIGHT } from "./night.ts";
+import { STUDIO_ONLY } from "./look.ts";
+import { lookFor, PRESET_LOOKS, type PbrLook } from "./materials.ts";
+import { dusk, emitterOf, emittersOf, isLit, lampsFor, NIGHT } from "./night.ts";
 import { glow, PANES, plain, rocket, stripGeometry } from "./nightFixture.ts";
-import { lampColor } from "./presets.ts";
+import { lampColor, physicalMaterial } from "./presets.ts";
 import type { AssemblyModel } from "./scene.ts";
 
 const emission = (m: AssemblyModel) => m.parts.get("strip")!.materials.map((x) => x.emissiveIntensity);
@@ -109,16 +110,29 @@ describe("what a part's look says it gives off", () => {
   });
 });
 
-describe("the backdrop", () => {
-  it("comes out of the tone mapping as the colour that was asked for", () => {
-    for (const hex of ["#0c0f11", "#07090a"]) {
-      const want = new THREE.Color(hex);
-      const c = beforeToneMapping(want);
-      // Khronos' neutral curve below its shoulder.
-      const low = Math.min(c.r, c.g, c.b);
-      expect(low).toBeLessThan(0.08);
-      const offset = low - 6.25 * low * low;
-      expect([c.r - offset, c.g - offset, c.b - offset].every((x, i) => Math.abs(x - want.toArray()[i]!) < 1e-9)).toBe(true);
-    }
+describe("paint in the dark", () => {
+  it("is no paler for being white, and is its own again by day", () => {
+    const body = (look: PbrLook) => new THREE.Mesh(new THREE.BoxGeometry(), physicalMaterial(look));
+    const { composite_white: paint, composite_gray, black_gloss, clear_polycarbonate } = PRESET_LOOKS;
+    const parts = [paint, composite_gray, black_gloss, { ...paint, metalness: 1 }, clear_polycarbonate].map(body);
+    const sleeve = new THREE.Mesh();
+    sleeve.userData[STUDIO_ONLY] = true;
+    const all = new THREE.Group().add(...parts, sleeve);
+    const colors = () => parts.map((m) => m.material.color.toArray());
+    const day = colors();
+    dusk(all, true);
+    const [w, g, d, m, c] = colors() as [number[], number[], number[], number[], number[]];
+    expect(day[0]![1]! / day[1]![1]!).toBeGreaterThan(1.6);
+    expect(w[1]! / g[1]!).toBeLessThan(1.2);
+    expect([d, m]).toEqual([day[2], day[3]]);
+    // Clear plastic has no colour of its own for a warm light to go through.
+    expect(new Set(c).size).toBe(1);
+    expect(sleeve.visible).toBe(false);
+    // Twice is once, and nothing is left of it.
+    dusk(all, true);
+    expect(colors()[0]).toEqual(w);
+    dusk(all, false);
+    expect(colors()).toEqual(day);
+    expect(sleeve.visible).toBe(true);
   });
 });

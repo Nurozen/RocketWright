@@ -7,7 +7,9 @@
  *
  * Hard rules, met or the label is left out: inside the view, off the panels
  * and off the rocket, no line across a line or through a name, no two lines
- * from one point, and no line that turns back under its own name.
+ * from one point, and no line that turns back under its own name. The part the
+ * placement is for (`keep`) is not left out for another one's name, and where
+ * there is no room beside the rocket its name goes over it.
  * Pure; screen pixels, y down.
  */
 import { labelWidth, leaderSegments, rectsOverlap, segmentHitsRect, segmentsCross, type Obstacle, type PlacedLabel, type Rect } from "./labels.ts";
@@ -23,6 +25,8 @@ export interface CalloutAnchor {
   points: readonly (readonly [number, number])[];
   /** It is a mark with an axis straight up: its own line leaves it to one side, and no other starts in line with it, whether it has a name or not. */
   aside?: boolean;
+  /** Its name comes before how many of the others have theirs. */
+  keep?: boolean;
 }
 
 export interface CalloutOptions {
@@ -127,26 +131,41 @@ function place(a: CalloutAnchor, placed: readonly PlacedLabel[], opts: CalloutOp
   return best;
 }
 
+/** The points of `a` that are not in line with a mark's axis; what is no wider than that line keeps its own if it has to be named. */
+function offMarks(a: CalloutAnchor, marks: CalloutAnchor["points"]): CalloutAnchor {
+  if (a.aside === true) return a;
+  const points = a.points.filter((p) => !marks.some((m) => Math.abs(m[0] - p[0]) < APART / 2));
+  return points.length === 0 && a.keep === true ? a : { ...a, points };
+}
+
 /**
  * One label per anchor that has a place. Each takes the best place that the
  * ones before it left, so every anchor is tried as the first once; the order
- * with the most names wins, then the one with the shortest lines.
+ * with the names to `keep` wins, then the one with the most names, then the one
+ * with the shortest lines.
  */
 export function layoutCallouts(anchors: readonly CalloutAnchor[], opts: CalloutOptions): PlacedLabel[] {
   const marks = anchors.filter((a) => a.aside === true).flatMap((a) => a.points);
-  const all = anchors.map((a) => (a.aside === true ? a : { ...a, points: a.points.filter((p) => !marks.some((m) => Math.abs(m[0] - p[0]) < APART / 2)) })).filter((a) => a.points.length > 0);
-  let best: { labels: PlacedLabel[]; cost: number } = { labels: [], cost: Infinity };
-  for (const first of all) {
-    const labels: PlacedLabel[] = [];
-    let cost = 0;
-    for (const a of [first, ...all.filter((o) => o !== first)]) {
-      const got = place(a, labels, opts);
-      if (got === null) continue;
-      labels.push(got.label);
-      cost += got.cost;
+  const all = anchors.map((a) => offMarks(a, marks)).filter((a) => a.points.length > 0);
+  const wanted = all.filter((a) => a.keep === true).length;
+  const arrange = (over: boolean) => {
+    let best: { labels: PlacedLabel[]; kept: number; cost: number } = { labels: [], kept: 0, cost: Infinity };
+    for (const first of all) {
+      const labels: PlacedLabel[] = [];
+      let [kept, cost] = [0, 0];
+      for (const a of [first, ...all.filter((o) => o !== first)]) {
+        const got = place(a, labels, opts) ?? (over && a.keep === true ? place(a, labels, { ...opts, obstacles: [] }) : null);
+        if (got === null) continue;
+        labels.push(got.label);
+        if (a.keep === true) kept++;
+        cost += got.cost;
+      }
+      if ((kept - best.kept || labels.length - best.labels.length || best.cost - cost) > 0) best = { labels, kept, cost };
     }
-    if (labels.length > best.labels.length || (labels.length === best.labels.length && cost < best.cost)) best = { labels, cost };
-  }
+    return best;
+  };
+  const beside = arrange(false);
+  const { labels } = beside.kept < wanted ? arrange(true) : beside;
   const rank = new Map(anchors.map((a, i) => [a.id, i]));
-  return best.labels.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+  return labels.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
 }

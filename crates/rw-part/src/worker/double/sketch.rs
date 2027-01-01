@@ -11,7 +11,8 @@ use rw_model::PartFrame;
 use serde_json::Value;
 
 use crate::document::sketch::{Entity, Geometry, Sketch};
-use crate::document::{Feature, feature_from_json};
+use crate::document::{PartDoc, feature_from_json};
+use crate::plane::of_sketch;
 use crate::worker::{
     BuiltSketch, CadError, CadErrorCode, Dragged, LoopFault, LoopFaultKind, OutlineCurve,
     OutlineLoop, RuleState, SketchDrag, SketchRegion, SketchRegions, SketchSolved, SketchState,
@@ -49,16 +50,21 @@ pub fn solve(request: &SolveSketch) -> Result<SketchSolved, CadError> {
         .ok_or_else(|| bad(format!("there is no `{}` in the sketch", drag.of)))
 }
 
-/// The sketch of the feature at `i` as a build leaves it.
-pub(super) fn built(f: &Feature, i: usize, values: &BTreeMap<String, f64>) -> Option<BuiltSketch> {
-    let sketch = f.sketch.as_ref()?;
+/// The sketch of the feature at `i` as a build leaves it. One whose place takes
+/// a kernel to say lies on `xy`.
+pub(super) fn built(
+    doc: &PartDoc,
+    i: usize,
+    values: &BTreeMap<String, f64>,
+) -> Option<BuiltSketch> {
+    let sketch = doc.features[i].sketch.as_ref()?;
     let value = |at: &str| values.get(&format!("/features/{i}/{at}")).copied();
     Some(BuiltSketch {
-        frame: PartFrame {
+        frame: of_sketch(doc, i, values).unwrap_or(PartFrame {
             origin: [0.0; 3],
             x: [1.0, 0.0, 0.0],
             z: [0.0, 0.0, 1.0],
-        },
+        }),
         state: state(sketch, &value),
         faults: regions(sketch).faults,
     })

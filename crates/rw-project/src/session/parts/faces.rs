@@ -74,7 +74,19 @@ impl Session {
     }
 
     fn faces_look(&mut self, i: &ComponentFacesIn) -> Result<FacesLook, ApiError> {
-        let id = i.component.as_str();
+        let (built, axes) = self.component_built(&i.component)?;
+        Ok(FacesLook {
+            component: i.component.clone(),
+            model: self.model.clone(),
+            built,
+            axes,
+            cache: self.parts.cache.clone(),
+        })
+    }
+
+    /// The component `id` as the worker builds it by itself, and the way from the
+    /// axes it was asked in to the rocket's.
+    pub(super) fn component_built(&mut self, id: &str) -> Result<(Arc<Output>, Motion), ApiError> {
         let Some(c) = self.model.components.iter().find(|c| c.id == id) else {
             return Err(err(
                 ApiErrorCode::NotFound,
@@ -103,13 +115,7 @@ impl Session {
         let key = asked(&ask, self.cad.kernel_pin());
         let held = (self.at_hand()).tell(&key, || Call::BuildShape(Box::new(ask.clone())));
         match held {
-            Ok(Some(built)) => Ok(FacesLook {
-                component: id.to_owned(),
-                model: self.model.clone(),
-                built,
-                axes: shapes::motion(&axes),
-                cache: self.parts.cache.clone(),
-            }),
+            Ok(Some(built)) => Ok((built, shapes::motion(&axes))),
             Ok(None) => {
                 let call = Box::new(Call::BuildShape(Box::new(ask)));
                 Err(self.leave(format!("faces {key}"), Task::Tell { key, call }))

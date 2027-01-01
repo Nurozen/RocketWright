@@ -80,12 +80,12 @@ impl Session {
                 fsutil::write_atomic(&self.root.join(p), b).map_err(|e| io_err(p, e))?;
             }
         }
-        let old_library = std::mem::replace(&mut self.library, new_library);
+        let old_library = self.library.replace(new_library);
         let old_hashes = std::mem::replace(&mut self.lib_hashes, lib_hash_map(&lib));
         let tool = Some("import_file");
         let out = self.commit(next, writes, dry_run, ctx, tool, title);
         if dry_run || out.is_err() {
-            self.library = old_library;
+            self.library.replace(old_library);
             self.lib_hashes = old_hashes;
         }
         Ok(ImportOut {

@@ -18,15 +18,14 @@ import type { MarkMap } from "./marks.ts";
 import { SELECTION_TEAL } from "./materials.ts";
 import { crispOutline, loadStudioRig, readCanvas, STUDIO, STUDIO_RIG } from "./lighting.ts";
 import { NIGHT_BRIGHTNESS, type Look } from "./look.ts";
-import { glowLines } from "./glow.ts";
-import { emittersOf, isLit, NIGHT, NightView } from "./night.ts";
+import { dusk, isLit, NIGHT, NightView } from "./night.ts";
 import { analyzeOutput, type OutputProbe } from "./outputProbe.ts";
 import { freshCapture, nextRenderFrame } from "./renderFrame.ts";
 import { bakeStage, POOL_GRADIENT, STAGE_LOOK, type StageBake } from "./stage.ts";
 import { type AssemblyModel, hitPart, pickPart } from "./scene.ts";
-import { alignOffset, FOCUS_SHARE, LIT_SHARE, fitPlacement, focusPlacement, footprintClear, unionRect } from "./fit.ts";
-import { lightEdges } from "./presets.ts";
-import { cameraBasis, fitDistance, isoTiltFor, viewPose, type Vec3, type ViewPose } from "./views.ts";
+import { alignOffset, FOCUS_SHARE, fitPlacement, focusPlacement, footprintClear, unionRect } from "./fit.ts";
+import { lightEdges, placingLight } from "./presets.ts";
+import { cameraBasis, fitDistance, isoTiltFor, reachToward, scaledDistance, viewPose, type Vec3, type ViewPose } from "./views.ts";
 import { explodeAt, ExplodeAnimator } from "./explodeAnim.ts";
 import { CAP_LAYER, HATCH_PITCH_PX } from "../render/section.ts";
 import type { StillOutput, StillRequest } from "../render/still.ts";
@@ -61,10 +60,8 @@ export interface EngineState {
   brightness?: number;
   /** Parts the section leaves whole (`PartStateInput.uncut`). */
   uncut?: readonly string[];
-  /** Frame these, with what is next to them, and not the whole rocket; the preset gives the direction. Null: all of it, or at Night what is lit. */
+  /** Frame these, with what is next to them, and not the whole rocket; the preset gives the direction. Null: all of it, in either look. */
   focus?: readonly string[] | null;
-  /** With no focus all of the rocket is framed, at Night as well. */
-  whole?: boolean;
   /**
    * M3.2: ease a change of `explode` (Assembled/Exploded buttons, agent
    * requests) instead of jumping to it (slider drags). The camera eases
@@ -207,9 +204,6 @@ export class ViewportEngine {
   private framed: { view: ViewId; explode: number; model: AssemblyModel; focus: string } | null = null;
   /** The camera is where a person or an agent put it, and no longer where a framing did. */
   private moved = false;
-  /** What Night frames: its lit parts and what they are in, unless the camera had been moved before. */
-  private studioRoom: { key: string; clear: ScreenRect[] } | null = null;
-  private litFocus: { model: AssemblyModel | null; look: Look; ids: readonly string[] } = { model: null, look: "studio", ids: [] };
   /** M3.2 exploded-view tween (explodeAnim.ts) and the camera framings it eases between. */
   private readonly anim = new ExplodeAnimator();
   /** Camera framings at key times of the tween (piecewise-linear in t between them). */
@@ -389,7 +383,6 @@ export class ViewportEngine {
       const f = this.framed;
       const turned = f === null || f.model !== m || f.view !== s.view;
       if (turned) this.moved = false;
-      this.frameLook(m, turned);
       const reframe = turned || f.focus !== this.focusKey();
       if (!reframe && s.explodeAnimate === true && this.renderer !== null && target !== this.anim.target) {
         this.startExplodeTween(target);
@@ -412,22 +405,6 @@ export class ViewportEngine {
     this.applyLook();
     this.applySelection();
     this.invalidate();
-  }
-
-  /** What the studio's framing was for beside the parts: with it the same, it is made again as it was. */
-  private roomKey(): string {
-    return [this.size.w, this.size.h, this.state?.view, this.state?.section, this.anim.target].join();
-  }
-
-  /** Night's framing goes on and off with the look, and leaves a view that was moved where it is. */
-  private frameLook(m: AssemblyModel, turned: boolean): void {
-    const look = this.look();
-    const was = this.litFocus;
-    if (was.look === look && was.model === m && !turned) return;
-    // What stands over the view (the part panel) has grown since the studio was framed, or is gone at Night.
-    if (!turned && look === "studio" && this.studioRoom?.key === this.roomKey()) this.occluders = this.studioRoom.clear;
-    this.litFocus = { model: m, look, ids: look === "night" && !this.moved ? litSurroundings(m) : [] };
-    if (this.moved && this.framed !== null) this.framed.focus = this.focusKey();
   }
 
   /** The look on screen: the one asked for, or the studio while nothing of the rocket gives off light. */
@@ -459,6 +436,8 @@ export class ViewportEngine {
       for (const g of drawnGroups(this.model)) {
         dimGlass(g, on ? NIGHT.glass : 1);
         lightEdges(g, !on && this.model.section ? 1 : 0);
+        placingLight(g, !on && this.model.section && (this.state?.uncut ?? []).length > 0);
+        dusk(g, on);
       }
     this.front.visible = !on && this.model?.section === true;
     this.model?.showLamps(!on && this.model.section);
@@ -881,7 +860,17 @@ export class ViewportEngine {
     const rect = { x: mg.left, y: mg.top, w: Math.max(40, W - mg.left - right), h: Math.max(40, H - mg.top - mg.bottom) };
     const camRight = new THREE.Vector3();
     const camUp = new THREE.Vector3();
+    /** How much nearer than the target the parts named come (all of them: null). */
+    const reachOf = (ids: ReadonlySet<string> | null): number => {
+      const b = new THREE.Box3();
+      if (ids === null) b.copy(box);
+      else for (const id of ids) b.union(m.partBounds(id) ?? new THREE.Box3());
+      if (b.isEmpty()) return 0;
+      const size = b.getSize(new THREE.Vector3());
+      return b.getCenter(new THREE.Vector3()).sub(target).dot(dir) + reachToward([dir.x, dir.y, dir.z], [size.x, size.y, size.z]);
+    };
     // Scale and centre on the projected footprint (a few rounds converge under perspective).
+    const reach = reachOf(null);
     for (let i = 0; i < 5; i++) {
       const b = unionRect(this.partFootprints(16));
       if (!b) break;
@@ -889,16 +878,14 @@ export class ViewportEngine {
       camRight.setFromMatrixColumn(this.camera.matrixWorld, 0);
       camUp.setFromMatrixColumn(this.camera.matrixWorld, 1);
       target.addScaledVector(camRight, (b.x + b.w / 2 - W / 2) * worldPerPx).addScaledVector(camUp, -(b.y + b.h / 2 - H / 2) * worldPerPx);
-      dist /= Math.min(rect.w / b.w, rect.h / b.h);
+      dist = scaledDistance(dist, Math.min(rect.w / b.w, rect.h / b.h), reach);
       place();
     }
     const focus = this.focusIds();
-    const placing = (this.state?.focus ?? []).length > 0;
-    const whole = { target: target.clone(), dist };
     const near = (n: number) => this.partFootprints(n).filter((r) => focus.has(r.id));
     if (focus.size > 0) {
-      const share = placing ? FOCUS_SHARE : LIT_SHARE;
       // On what is in focus instead, as large as its share of the view.
+      const nearest = reachOf(focus);
       for (let i = 0; i < 6; i++) {
         const b = unionRect(near(16));
         if (!b) break;
@@ -906,16 +893,9 @@ export class ViewportEngine {
         camRight.setFromMatrixColumn(this.camera.matrixWorld, 0);
         camUp.setFromMatrixColumn(this.camera.matrixWorld, 1);
         target.addScaledVector(camRight, (b.x + b.w / 2 - W / 2) * worldPerPx).addScaledVector(camUp, -(b.y + b.h / 2 - H / 2) * worldPerPx);
-        dist /= Math.min((share.w * rect.w) / b.w, (share.h * rect.h) / b.h);
+        dist = scaledDistance(dist, Math.min((FOCUS_SHARE.w * rect.w) / b.w, (FOCUS_SHARE.h * rect.h) / b.h), nearest);
         place();
       }
-    }
-    if (focus.size > 0 && !placing && dist > whole.dist) {
-      // A short rocket, most of it lit: all of it is nearer than its lit part would be.
-      target.copy(whole.target);
-      dist = whole.dist;
-      place();
-    } else if (focus.size > 0) {
       const plan = focusPlacement(near(24), this.partFootprints(24), rect, { w: W, h: H }, this.occluders, FIT_CLEARANCE);
       dist /= plan.scale;
       place();
@@ -966,7 +946,6 @@ export class ViewportEngine {
       this.controls.target.copy(target);
       this.controls.update();
     }
-    if (this.look() === "studio") this.studioRoom = { key: this.roomKey(), clear: this.occluders };
     this.placeStage(m.bounds(new THREE.Box3()), sphere);
     this.hatch = HATCH_PITCH_PX * this.metresPerPx();
     this.framed = { view, explode: m.explode, model: m, focus: this.focusKey() };
@@ -976,19 +955,14 @@ export class ViewportEngine {
     return (2 * this.camera.position.distanceTo(this.target) * Math.tan((this.camera.fov * Math.PI) / 360)) / this.size.h;
   }
 
-  /** What the page asks to be framed, or else the look. */
-  private framing(): readonly string[] {
-    return this.state?.focus ?? (this.state?.whole === true ? [] : this.litFocus.ids);
-  }
-
   /** The parts in focus that are on the model and shown. */
   private focusIds(): Set<string> {
-    return new Set(this.framing().filter((id) => this.model?.isVisible(id) === true));
+    return new Set((this.state?.focus ?? []).filter((id) => this.model?.isVisible(id) === true));
   }
 
-  /** What a framing is for: with another one the camera frames again. Hiding a lit part is no reason to. */
+  /** What a framing is for: with another one the camera frames again. The look is no part of it: Night is the same view in the dark. */
   private focusKey(): string {
-    return [...(this.state?.focus == null ? this.framing() : this.focusIds())].sort().join();
+    return [...this.focusIds()].sort().join();
   }
 
   /** What of the rocket's length the view shows, seen from the side or from above (m from the nose tip); null from elsewhere. */
@@ -1510,12 +1484,6 @@ export function contactFloor(model: AssemblyModel, all: THREE.Box3): number {
   bottoms.sort((x, y) => x - y);
   const median = bottoms[Math.floor(bottoms.length / 2)]!;
   return median - Math.abs(median) * STUDIO_RIG.floorGap;
-}
-
-/** The parts that give off light, and the clear parts with one of them in it: a strip alone is a line, and its tube is what is seen to glow. */
-export function litSurroundings(m: AssemblyModel): string[] {
-  const lights = emittersOf(m);
-  return [...new Set([...lights.map((l) => l.part), ...glowLines(m, lights).through])];
 }
 
 /** What of the model draws parts: those the section cuts, and those it leaves whole. */

@@ -118,12 +118,19 @@ fn of_solids(s: &Value) -> Vec<String> {
     let each = |k: &str| s[k].as_array().cloned().unwrap_or_default();
     let mut lines = Vec::new();
     for f in each("fits").iter().filter(|f| !f["clearance"].is_null()) {
-        lines.push(format!(
-            "  fit: {} in {}: {} mm to spare on each side",
-            named(&f["a"]),
-            f["tube"].as_str().unwrap_or("?"),
-            mm(&f["clearance"])
-        ));
+        let (part, tube) = (named(&f["a"]), f["tube"].as_str().unwrap_or("?"));
+        let wall = match &f["wall"] {
+            Value::Null => tube.to_owned(),
+            w => named(w),
+        };
+        lines.push(match f["clearance"].as_f64() {
+            // By how much is in the finding about it.
+            Some(c) if c < -1e-6 => format!("  fit: {part} in {tube}: runs into {wall}"),
+            _ => format!(
+                "  fit: {part} in {tube}: {} mm to {wall}, the nearest wall",
+                mm(&f["clearance"])
+            ),
+        });
     }
     for w in each("walls").iter().filter(|w| !w["thickness"].is_null()) {
         let id = w["component"].as_str().unwrap_or("?");

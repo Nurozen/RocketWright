@@ -10,7 +10,9 @@ import type { AssemblyModel } from "./scene.ts";
 
 const PAD = 14;
 /** The marks and their names under the outline (px). */
-const MARKS = 40;
+const MARKS = 46;
+/** From the outline to the middle of a mark: with its cross it stays off the frame of what the view shows, which ends 3 px under the outline. */
+const MARK_AT = 18;
 const HEAD = 30;
 
 export interface WholeRocketProps {
@@ -62,8 +64,8 @@ export function WholeRocket({ model, width, part, stations, span, whole, onWhole
         {window !== null && window[1] > window[0] && <rect className="rw-whole__window" data-testid="vp.whole-window" x={window[0]} y={1} width={window[1] - window[0]} height={foot + 2} rx={2} />}
         {stations.map((s) => (
           <g key={s.id} data-testid="vp.whole-station" data-station={s.id}>
-            <StationMark small station={{ id: s.id, label: s.label, x: x(s.x), y: foot + 12, was: s.was !== undefined && Math.abs(x(s.was) - x(s.x)) >= 1 ? x(s.was) : null }} />
-            <text className="rw-whole__name" x={x(s.x)} y={foot + 33} textAnchor="middle">
+            <StationMark small station={{ id: s.id, label: s.label, x: x(s.x), y: foot + MARK_AT, was: s.was !== undefined && Math.abs(x(s.was) - x(s.x)) >= 1 ? x(s.was) : null }} />
+            <text className="rw-whole__name" x={x(s.x)} y={foot + MARK_AT + 21} textAnchor="middle">
               {s.label}
             </text>
           </g>

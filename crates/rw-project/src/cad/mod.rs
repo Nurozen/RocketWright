@@ -7,6 +7,7 @@
 
 pub(crate) mod cache;
 mod doctor;
+mod drag;
 mod memory;
 pub(crate) mod meshes;
 mod process;
@@ -15,10 +16,12 @@ mod supervisor;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rw_api::PartSketchSolved;
 pub use rw_part::worker::{CadError, CadErrorCode, PASSED_ENV};
-use rw_part::worker::{Call, DeadlineClass, Output};
+use rw_part::worker::{Call, DeadlineClass, Output, SketchDrag};
 
 pub use doctor::{api_error, doctor};
+pub use drag::HeldSketch;
 pub use meshes::{MESH_CACHE, MESH_SUFFIX};
 pub use supervisor::CadSupervisor;
 
@@ -109,6 +112,12 @@ pub struct CadAnswer {
 pub trait CadService: Send + Sync {
     fn call(&self, request: CadRequest) -> Result<CadAnswer, CadError>;
 
+    /// One frame of a drag of `held`, a preview of the sketches' worker. The
+    /// answer is already as the API has it.
+    fn drag(&self, held: &HeldSketch, drag: &SketchDrag) -> Result<PartSketchSolved, CadError> {
+        solved_in_the_api(&drag::solved(self.call(held.frame(drag))?.output)?)
+    }
+
     /// The kernel source its workers must be made from ([`KERNEL_PIN`]).
     fn kernel_pin(&self) -> &str {
         KERNEL_PIN
@@ -122,6 +131,14 @@ pub trait CadService: Send + Sync {
     fn find_worker(&self) -> Result<PathBuf, CadError> {
         Err(unavailable("this session has no CAD worker".to_string()))
     }
+}
+
+/// A solved sketch as the API has it: the same fields under the same names.
+pub(crate) fn solved_in_the_api(
+    solved: &rw_part::worker::SketchSolved,
+) -> Result<PartSketchSolved, CadError> {
+    (serde_json::to_value(solved).and_then(serde_json::from_value))
+        .map_err(|e| CadError::new(CadErrorCode::BadReply, format!("a solved sketch: {e}")))
 }
 
 /// Limits the parent enforces: macOS refuses process resource limits.

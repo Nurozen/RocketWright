@@ -148,7 +148,9 @@ in the payload of every request about a part that names it (`MadeWith.fonts`,
 `SolveSketch.fonts`), the way those of a STEP file do, and its digest is in the
 key. The adapter (`cad/crates/rw-cad/src/fonts.rs`) refuses every other name, and a
 letter the font does not have: the kernel would take one from the computer, and the
-part would come out differently on the next.
+part would come out differently on the next. `bold` is refused for the same reason
+where the font has no bold letters and no weight axis, and `Liberation Sans` is one
+regular file. `italic` is never refused: the kernel slants a font that has none.
 
 ## Looks
 
@@ -266,6 +268,10 @@ caller is told is made from the definitions here and never written twice:
   Schema, which the app server asks for because the dialogs are made from it.
 - Names and labels come from the worker. A command compares them and returns
   them; it never takes one apart.
+- Why a feature fails is the worker's to say. `session/parts/why.rs` goes over
+  it once, as the build comes in and before it is kept: it takes out zeros that
+  say nothing, and where the kernel names no size (a variable fillet) it has the
+  part built with others, to say which end and edge is at fault and what builds.
 - An id is assigned by the session (`id_prefix` and a number), so an op names
   what an earlier op of its call made by the name it gave.
 
@@ -294,7 +300,10 @@ caller has to know beyond the types.
   `projected` entity or a `pierce`.
   - `rules` says of each constraint and dimension whether it holds, contradicts
     others or repeats them, `free` what can still move, `status` the worst of it.
-    A conflict names every rule that takes part in it, not the one written last.
+    Of a conflict it names the rules that are not met where the solver stopped.
+    The others that take part in it are the Session's to find
+    (`project-session.md`, `part_sketch`).
+  - It does not say where the sketch lies: `rw_part::plane`, or a build.
   - `regions.closed` are the regions, with the lists of ids a document's
     `profiles` takes, and `regions.faults` the loops that are open, cross
     themselves or enclose nothing.
@@ -304,6 +313,8 @@ caller has to know beyond the types.
     not jump to another solution. Frames are answered without `regions`; ask once
     without `drag` when it ends. The worker keeps one sketch, so two people who
     drag two sketches through one worker each start from nothing on every frame.
+    The Session's callers send the sketch once and then its name
+    ([project-session.md](project-session.md), `part_sketch`).
     A frame does a counted amount of work and never looks at a clock; one that
     ran out on the way says `more`, and the same frame sent again goes on. Where
     the constraints are in the way, a frame of a large sketch moves only what is
@@ -311,6 +322,16 @@ caller has to know beyond the types.
     pointer rests, until it no longer does, and the whole sketch gives way.
   - `turned` lists the arcs whose `start` and `end` a drag has exchanged.
     Exchange them in the document as well when the positions are written down.
+- **A DXF or an SVG** becomes ordinary entities, and nothing in the document says
+  where they came from. `rw-project`'s `linework` reads both, from the published
+  DXF Reference and SVG 2. Lines, circles, arcs and ellipses stay what they are.
+  A Bézier within 5e-4 of its radius of an arc is an arc, because that is how
+  other programs draw one; any other, a B-spline and a piece of an ellipse become
+  splines within 0.01 mm of the curve, or a thousandth of its size where that is
+  less. That holds because `pen.rs` works out the same spline through points as
+  the worker: change the two together. Ends within 1 µm are one point, so an
+  outline is closed. More than 1,500 curves, or 6,000 points on splines, are
+  refused.
 - **`apply_sketch_tool`** draws a shape in a sketch or changes it by a tool. It
   takes what `solve_sketch` takes, the tool with what was picked for it
   (`SketchTool`), and the document's `next_id`; it answers the whole changed
@@ -409,7 +430,8 @@ caller has to know beyond the types.
     ([cad-upstream-gaps.md](cad-upstream-gaps.md)).
   - `bore_fit`: what is left between a solid and a bore's wall, below zero by how
     much it is too wide, and how far it reaches beyond the bore's ends. The bore
-    is given in numbers, so the tube need not be built.
+    is given in numbers, so the tube need not be built, and a stretch of a wall
+    can be asked about as well as a whole tube.
   - `openings`: each round hole with what is in the way at either end, over the
     distance asked for. It is told by a pin a little thinner than the hole, so a
     part that only touches the rim covers nothing, and a hole that is only half
@@ -585,9 +607,9 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
 - **What can be picked** (`viewport/mates.ts`): the computed frames of every
   component (ends, middle, axis, bore, outside) and the mate frames of placed
   parts. Each frame has to lie where the model puts a part mounted on it; the
-  tests compare the two. The session gives the app no faces of the other
-  components, so a click on a surface means the frame it belongs to. A mount on
-  a named face is shown and kept.
+  tests compare the two. The page does not ask for the faces of the other
+  components (`component.faces`), so a click on a surface means the frame it
+  belongs to. A mount on a named face is shown and kept.
 - **Nothing is written** until the tick: the edits are one draft, and one step.
   Undo with the panel open takes the draft away and nothing else. A placement
   the model cannot be worked out with is refused.
@@ -609,7 +631,10 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
 - **Its names** (`viewport/callouts.ts`) are not laid out as the exploded
   view's are (`labels.ts`): the parts lie in one another, so the view looks
   for points where a click would find each part and a line may end only there.
-  A name without a place is left out, never forced.
+  A name without a place is left out, with one exception: the part being
+  placed is always named, over the rocket if there is no room beside it. Two
+  small parts a few pixels apart can leave room for one line only, and that
+  line is then the placed part's, whichever is shorter.
 - **A cut wall is a few pixels thick**, so the hatch has its pitch in pixels
   (`HATCH_PITCH_PX`, set when the camera frames); one in millimetres was a row
   of dots at one size and stripes at another. A clear part has a plain cut

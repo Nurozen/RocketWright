@@ -245,12 +245,59 @@ that is being made (`making`), so that none is built twice.
   what each tool did, and for the window has the sketch and how it solves. The
   worker's answer is kept as a build is, so a dry run and the write that follows
   ask once.
-- **`part_sketch`** solves one sketch, saved or as the window has it, at rest or
-  with something dragged, and writes nothing. It is the app's: no agent is told
-  of it. `part_sketch_shared` frees the session while the worker solves, and
-  keeps the last question, so a frame of a drag costs no evaluation of the
-  document. A frame waits for nobody: one that a newer one overtakes is a
+  - The tool `import` is the session's own (`bring.rs`): the worker never hears
+    of the file, and solves the sketch with the curves in it like any other. The
+    readers are in `src/linework/`, which knows nothing of parts. An agent can
+    name only a file in the project's folder, because `part_edit` asks nobody
+    first and the tools that read any file (`import_file`, `part_import_body`)
+    always do; the window and the command line can name any. The file is read
+    once more when the command is run again for the worker's answer, so what is
+    written is always what the file has then.
+- **`part_sketch`** solves one sketch, saved or as the window has it, at rest,
+  with something dragged or after a tool, and writes nothing. It is the app's: no
+  agent is told of it. `part_sketch_shared` frees the session while the worker
+  solves. A frame waits for nobody: one that a newer one overtakes is a
   `conflict`. `more` in the answer means that the same request goes further.
+  - **A frame costs only its answer.** An answer names the sketch it was about
+    (`drawing`, a digest of the request), and a frame sends that name with `drag`
+    in place of the sketch. The Session keeps the last four, each with the
+    request to the worker written out (`cad/drag.rs`), so a frame reads no
+    document and no file, digests nothing and writes nothing out again but the
+    pointer's place. The worker is still sent the whole sketch: it knows nothing
+    else. The answer leaves out `free`, `rules` and `frame`, which no drag
+    changes, and is read once, from the pipe into the API's own type. A name the
+    Session does not have, after a restart or four other sketches, is
+    `not_found`, and the page sends that frame whole.
+  - A change of the project in the middle of a drag is noticed without a digest:
+    what the project is made of sits in an `Edition`, which counts how often it
+    was replaced. The question is then worked out again and the drag goes on. A
+    frame does not look at the disk as other commands do (`catch_up`); the
+    watcher does.
+  - What every call pays is paid sixty times a second here. The MCP layer adds
+    no text beside `structuredContent` for this command, and nothing on the way
+    may copy the tool list or the schemas.
+  - A sketch the part does not have goes without `feature`; `after` and `before`
+    say where it will come, which decides the parameters and planes it can use.
+    The answer's `feature` is the id it will get if nothing else is added first.
+  - `tool` asks what `sketch_tool` would do to the sketch in the request. It is
+    the same question with the same checks, so what it answers can be saved as
+    it is.
+  - `frame` (`axes.rs`) is where the sketch lies. `rw_part::plane` works it out
+    for the part's own planes, its origin and planes offset from them; for a
+    sketch on the plane it is saved with, the last build has it. For the rest a
+    bare sketch is built on the same plane, behind what comes before it, when
+    the request has `place`: it is a build like any other and kept as one, and
+    what is drawn, a flip and a turn ask for no other.
+  - On a conflict the worker names only the rules its last attempt left unmet.
+    `fights.rs` takes rules away until what is left no longer fights, for each
+    of those that were named, and marks the smallest sets that do. Every such
+    question is a solve; it ends after 120 of them with what it has (0.4 s for a
+    sketch of 180 rules).
+  - `Sketch::give_way` turns one of two lines that are to be square and are
+    drawn along each other, before the worker sees them: from there no small
+    step makes them any squarer, and it would call it a conflict. Only what the
+    caller just drew is touched, here and in the ops that write a sketch; a
+    saved document is read as it is.
 - **`component_faces`** (`faces.rs`) is what the app needs to let a person pick a
   face of a tube, a fin or another of the rocket's own components: the names a
   mount may use, their frames, and a mesh whose faces have those names. It too
@@ -260,6 +307,16 @@ that is being made (`making`), so that none is built twice.
   gets the name of the one face that has its point there and the same area;
   otherwise it has none, and the face says `drawn: false`. The two sides of an
   airfoil are such faces.
+- **`component_outlines`** (`outlines.rs`) says what of such a component a sketch
+  can project, as curves in the sketch's axes, for the app's Project tool: an
+  agent uses the names it knows. All of the component's edges and flat faces go
+  to the worker in one sketch. A projection it cannot make fails that whole
+  sketch, so what is plainly turned away is left out first, and a question that
+  fails is halved until the one at fault stands alone. The worker is sent the
+  component where it is in the rocket, in the rocket's axes, and takes those for
+  the part's ([part-documents.md](part-documents.md)). `rocket` says so, for a
+  page that draws the rocket round the part: placing it where a component has
+  put the part would show edges where they are not projected from.
 - **What a person has to agree to** (`guard.rs`): a call that deletes a part, or
   more than half of its features, or restores a version without them. A command
   cannot raise a prompt, so the MCP server asks `Session::preflight` first,
@@ -308,8 +365,14 @@ that is being made (`making`), so that none is built twice.
   Otherwise the part `Differs`, each difference is told in words, and with the old
   build still in `.rw/parts` also which names went and which features fail now.
   `Session::accept_rebuilt` takes the new numbers of all its uses as an ordinary
-  step. A part this kernel cannot build at all is told too (`cannot_build`) and has
-  nothing to accept. Nothing is written over by any of it.
+  step, and compares them first where no filler has: `rw part edit` is a session
+  of its own. What was found outlives its session: a session that opens compares
+  again with the builds that are kept (`recall_comparisons`), which builds
+  nothing. A part this kernel cannot build at all is told too (`cannot_build`)
+  and has nothing to accept. Why it could not is in `<build key>.failed`, for
+  the next session to say; it is tried again by the next that builds, since a
+  deadline on a busy machine is no property of the part. Nothing of the project
+  is written over by any of it.
 - **Checking solids** has a section of its own, below.
 - Tests: `session/parts/tests.rs`, and `tests/commands.rs` and
   `tests/placed.rs` beside it (a kernel in
@@ -334,6 +397,20 @@ The findings are ordinary diagnostics, and the numbers behind them are
   solids beside it told from that part. An answer then holds while the whole
   assembly moves, and one that takes too long costs no other. Only pairs with a
   custom part in them, whose boxes come near, are asked about.
+- **The room of a part** (`parts/room.rs`) is to the nearest wall over its whole
+  length, not to the bore of its tube alone: a coupler or a shoulder that reaches
+  over the last 10 mm of a part is what it has to pass. Each straight stretch of
+  a bore around the part (`ComponentGeometry::inner`, and the round holes along
+  the rocket of other custom parts) is one `bore_fit` of the real part.
+  - Whether the part runs into something is the meeting's to say. A part that is
+    wider than a ring without overlapping it is around it, and the ring is no wall.
+  - Two custom parts of which one is mounted on the other are joined, and neither
+    is a wall of the other.
+  - A wall that tapers (the cavity of a nose cone) is left out, because a cylinder
+    does not say how far it is. That would take an ask for the distance of two
+    solids, which the worker does not have.
+  - `RW-E159` goes by `tube_clearance`. What is in the tube and in the way is
+    `RW-E158`, once.
 - **Who asks.** `design_check` always waits for the answers, and so do the edits
   of an agent or the CLI that change the model (`waits_for_solids`): the ticket
   has `Task::Solids`, and the command runs again when they are kept. An edit from

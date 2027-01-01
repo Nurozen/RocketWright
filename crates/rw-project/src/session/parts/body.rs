@@ -189,29 +189,13 @@ impl Session {
 
     /// The text of the STEP file at `given`.
     fn step_file(&self, given: &str) -> Result<Arc<str>, ApiError> {
-        let abs = self.root.join(given);
-        let io = |e: std::io::Error| match e.kind() {
-            std::io::ErrorKind::NotFound => err(
-                ApiErrorCode::NotFound,
-                format!("there is no file `{given}`"),
-            ),
-            _ => err(ApiErrorCode::Io, format!("{given}: {e}")),
-        };
-        let about = std::fs::metadata(&abs).map_err(io)?;
-        if !about.is_file() {
-            return Err(err(
-                ApiErrorCode::InvalidInput,
-                format!("`{given}` is not a file"),
-            ));
-        }
-        if about.len() > LARGEST {
-            let (size, most) = (about.len() >> 20, LARGEST >> 20);
-            return Err(unusable(
-                given,
-                &format!("it has {size} MB, and {most} MB is the most"),
-            ));
-        }
-        let bytes = std::fs::read(&abs).map_err(io)?;
+        let bytes = (self.given_file(given, LARGEST)).map_err(|e| match e.code {
+            // What is wrong with a file that is there is said of it as a body.
+            ApiErrorCode::InvalidInput if self.root.join(given).is_file() => {
+                unusable(given, &format!("it is over {} MB", LARGEST >> 20))
+            }
+            _ => e,
+        })?;
         Ok(as_text(&bytes).into())
     }
 

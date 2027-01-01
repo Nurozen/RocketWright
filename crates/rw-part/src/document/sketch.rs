@@ -96,6 +96,8 @@ pub enum Geometry {
         /// Of the baseline, from the sketch's x axis.
         turn: Value,
         align: String,
+        /// Refused where the font has no bold letters, as [`SHIPPED_FONT`] has
+        /// none: the kernel makes none up.
         bold: bool,
         italic: bool,
     },
@@ -239,6 +241,109 @@ impl Sketch {
             || self
                 .entity(id.split_once('.').map_or(id, |(base, _)| base))
                 .is_some()
+    }
+}
+
+/// Two lines closer than this, as a sine, are drawn along each other.
+const ALONG_EACH_OTHER: f64 = 1e-3;
+
+impl Sketch {
+    /// Turns one of two lines by a right angle where they are to be square and are
+    /// drawn along each other. A solver goes where the error gets less, and from
+    /// there turning either way changes it by nothing: it would call the two a
+    /// conflict. Turned all the way, as a little would do for the solver, the line
+    /// keeps its length. Returns whether anything was moved.
+    pub fn give_way(&mut self) -> bool {
+        let mut moved = false;
+        for c in 0..self.constraints.len() {
+            if self.constraints[c].kind != "perpendicular" {
+                continue;
+            }
+            let [a, b] = self.constraints[c].of.as_slice() else {
+                continue;
+            };
+            let (Some(da), Some(db)) = (self.way(a), self.way(b)) else {
+                continue;
+            };
+            let sine = (da[0] * db[1] - da[1] * db[0]) / (da[0].hypot(da[1]) * db[0].hypot(db[1]));
+            // Not for a line without a length, which has no way at all.
+            if !matches!(sine.abs().partial_cmp(&ALONG_EACH_OTHER), Some(o) if o.is_lt()) {
+                continue;
+            }
+            // The one said last gives way, unless something holds its direction.
+            let turns = [(b, a), (a, b)].map(|(l, other)| Some((l, self.pivot(l, other)?)));
+            let free = turns.iter().flatten().find(|(l, _)| !self.is_held(l));
+            let Some((_, (end, about))) = free.or_else(|| turns.iter().flatten().next()) else {
+                continue;
+            };
+            let (Some(p), Some(o)) = (self.at(end), self.at(about)) else {
+                continue;
+            };
+            let to = [o[0] - (p[1] - o[1]), o[1] + (p[0] - o[0])];
+            let end = (*end).clone();
+            for e in self.entities.iter_mut().filter(|e| e.id == end) {
+                e.geometry = Geometry::Point { at: to };
+                moved = true;
+            }
+        }
+        moved
+    }
+
+    /// Where a point of its own, or the origin, is drawn.
+    fn at(&self, id: &str) -> Option<[f64; 2]> {
+        match &self.entity(id).map(|e| &e.geometry) {
+            _ if id == ORIGIN => Some([0.0; 2]),
+            Some(Geometry::Point { at }) => Some(*at),
+            _ => None,
+        }
+    }
+
+    /// From the start of a line to its end, as it is drawn.
+    fn way(&self, line: &str) -> Option<[f64; 2]> {
+        match line {
+            X_AXIS => return Some([1.0, 0.0]),
+            Y_AXIS => return Some([0.0, 1.0]),
+            _ => {}
+        }
+        let Geometry::Line { start, end } = &self.entity(line)?.geometry else {
+            return None;
+        };
+        let (a, b) = (self.at(start)?, self.at(end)?);
+        Some([b[0] - a[0], b[1] - a[1]])
+    }
+
+    /// The end of `line` that can be moved, and the one it turns about: one that
+    /// is not on `other` too, which would turn with it.
+    fn pivot<'s>(&'s self, line: &str, other: &str) -> Option<(&'s String, &'s String)> {
+        let ends = |l: &str| match &self.entity(l)?.geometry {
+            Geometry::Line { start, end } => Some([start, end]),
+            _ => None,
+        };
+        let [start, end] = ends(line)?;
+        let shared = ends(other).unwrap_or([start, start]);
+        let on_other = |p: &String| ends(other).is_some() && shared.contains(&p);
+        let fixed = |p: &String| {
+            (self.constraints.iter()).any(|c| c.kind == "fix" && c.of.first() == Some(p))
+        };
+        let goes = |p: &String| *p != ORIGIN && !fixed(p);
+        let ways = [(end, start), (start, end)];
+        (ways.iter().find(|(p, _)| goes(p) && !on_other(p)))
+            .or_else(|| ways.iter().find(|(p, _)| goes(p)))
+            .copied()
+    }
+
+    /// Whether something but the other line says which way `line` runs.
+    fn is_held(&self, line: &str) -> bool {
+        let ends = match self.entity(line).map(|e| &e.geometry) {
+            Some(Geometry::Line { start, end }) => [start, end],
+            _ => return true,
+        };
+        self.constraints.iter().any(|c| match c.kind {
+            "horizontal" | "vertical" | "fix" => {
+                c.of.iter().any(|o| o == line) || ends.iter().all(|e| c.of.contains(e))
+            }
+            _ => false,
+        })
     }
 }
 
@@ -453,3 +558,69 @@ pub static ALIGN: &[KindDef] = &[
     kind("center", "The point is the middle of the text."),
     kind("right", "The text ends at the point."),
 ];
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value as Json, json};
+
+    use crate::document::feature_from_json;
+
+    /// Two lines, and where the ends of the second, `c` and `d`, are after
+    /// [`Sketch::give_way`]; `None` when nothing was moved.
+    fn given_way(c: [f64; 2], d: [f64; 2], rules: Json) -> Option<[[f64; 2]; 3]> {
+        let p = |id: &str, at: [f64; 2]| json!({ "id": id, "type": "point", "at": at });
+        let f = feature_from_json(
+            "f1",
+            "Sketch",
+            &json!({ "kind": "sketch", "on": { "plane": "xy" }, "constraints": rules, "entities": [
+                p("p1", [0.0, 0.0]), p("p2", [30.0, 0.0]), p("p3", c), p("p4", d),
+                { "id": "l1", "type": "line", "start": "p1", "end": "p2" },
+                { "id": "l2", "type": "line", "start": "p3", "end": "p4" },
+                { "id": "l3", "type": "line", "start": "p2", "end": "p3" }] }),
+        );
+        let mut s = f.unwrap().sketch.unwrap();
+        let was = s.clone();
+        let moved = s.give_way();
+        assert_eq!(moved, s != was);
+        moved.then(|| ["p2", "p3", "p4"].map(|id| s.at(id).unwrap()))
+    }
+
+    fn square(a: &str, b: &str) -> Json {
+        json!([{ "id": "k1", "type": "perpendicular", "of": [a, b] }])
+    }
+
+    #[test]
+    fn of_two_lines_along_each_other_the_last_is_turned() {
+        let apart = ([5.0, 10.0], [25.0, 10.0]);
+        let moved = given_way(apart.0, apart.1, square("l1", "l2")).unwrap();
+        assert_eq!(moved, [[30.0, 0.0], [5.0, 10.0], [5.0, 30.0]]);
+        // The one that says which way it runs stays.
+        let mut rules = square("l1", "l2");
+        let all = rules.as_array_mut().unwrap();
+        all.push(json!({ "id": "k2", "type": "horizontal", "of": ["l2"] }));
+        let moved = given_way(apart.0, apart.1, rules).unwrap();
+        assert_eq!(moved, [[0.0, 30.0], [5.0, 10.0], [25.0, 10.0]]);
+        // About the end they share.
+        let moved = given_way([50.0, 0.0], [60.0, 9.0], square("l3", "l1")).unwrap();
+        assert_eq!(moved[0], [30.0, 0.0]);
+        // And about an axis there is only one to turn.
+        let moved = given_way(apart.0, apart.1, square("l2", "x_axis")).unwrap();
+        assert_eq!(moved[2], [5.0, 30.0]);
+    }
+
+    #[test]
+    fn lines_that_cross_are_left_as_they_are() {
+        // A little off is enough for a solver.
+        assert_eq!(
+            given_way([5.0, 10.0], [25.0, 11.0], square("l1", "l2")),
+            None
+        );
+        // One without a length has no direction.
+        assert_eq!(
+            given_way([5.0, 10.0], [5.0, 10.0], square("l1", "l2")),
+            None
+        );
+        let level = json!([{ "id": "k1", "type": "parallel", "of": ["l1", "l2"] }]);
+        assert_eq!(given_way([5.0, 10.0], [25.0, 10.0], level), None);
+    }
+}

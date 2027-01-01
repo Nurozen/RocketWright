@@ -15,7 +15,7 @@ import { glbModelHash } from "./glb-source.ts";
 import { outlineKernel } from "./lighting.ts";
 import { analyzeOutput, distanceField, outputProbeFailures, type Frame } from "./outputProbe.ts";
 import { lookFor, PRESET_LOOKS, SELECTION_TEAL } from "./materials.ts";
-import { applyLook, ensureTangents, needsTangents, physicalMaterial, THIN_WALL_IOR } from "./presets.ts";
+import { applyLook, ensureTangents, LINER, needsTangents, physicalMaterial, placingLight, THIN_WALL_IOR } from "./presets.ts";
 import { AssemblyModel } from "./scene.ts";
 
 const repo = new URL("../../../../../", import.meta.url);
@@ -244,5 +244,25 @@ describe("output probes", () => {
     const p = analyzeOutput(...scene({ outline: 7, shadowDy: 6 }), SELECTION_TEAL);
     expect(p.outline.medianWidth).toBeGreaterThan(3);
     expect(outputProbeFailures(p).some((s) => s.includes("median width"))).toBe(true);
+  });
+});
+
+describe("what is round a part that is being placed", () => {
+  it("has dark bores and a sheen on what is clear, and its own look again after", () => {
+    const liner = new THREE.Mesh(new THREE.BoxGeometry(), new DetailMaterials().finish("liner"));
+    liner.name = LINER;
+    const shell = new THREE.Mesh(new THREE.BoxGeometry(), physicalMaterial(PRESET_LOOKS.composite_white));
+    const clear = new THREE.Mesh(new THREE.BoxGeometry(), physicalMaterial(PRESET_LOOKS.clear_polycarbonate));
+    const all = new THREE.Group().add(liner, shell, clear);
+    const light = () => liner.material.color.getHSL({ h: 0, s: 0, l: 0 }).l;
+    const sheen = () => (clear.material.userData["rwEdges"] as { sheen: { value: number } }).sheen.value;
+    const [paper, white] = [light(), shell.material.color.getHex()];
+    placingLight(all, true);
+    placingLight(all, true);
+    expect(light()).toBeLessThan(0.4 * paper);
+    expect(sheen()).toBeGreaterThan(0);
+    expect(shell.material.color.getHex()).toBe(white);
+    placingLight(all, false);
+    expect([light(), sheen()]).toEqual([paper, 0]);
   });
 });

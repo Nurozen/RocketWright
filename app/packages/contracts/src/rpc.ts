@@ -29,6 +29,8 @@ import type {
   CfdImportOut,
   ComponentFacesIn,
   ComponentFacesOut,
+  ComponentOutlinesIn,
+  ComponentOutlinesOut,
   ComponentRemoveIn,
   EngineDesignOut,
   ExportFileIn,
@@ -322,18 +324,31 @@ export interface RpcMethods {
    */
   "component.faces": { params: P & ComponentFacesIn; result: ComponentFacesOut };
   /**
+   * The sidecar's `component_outlines`: every edge and flat face of a component
+   * that a sketch can project, as curves in the sketch's axes, by the names a
+   * `projected` entity takes. Which sketch, as in `part.sketch`; it need not be
+   * saved. `rocket` has where the mesh of `component.faces` goes round the
+   * part. No tool of an agent's.
+   */
+  "component.outlines": { params: P & ComponentOutlinesIn; result: ComponentOutlinesOut };
+  /**
    * The sidecar's `part_import_body`: a STEP file of another program into
    * `lib/bodies/`, for a boolean feature to name. Reads any path, as
    * `import.file` does; a file it cannot use is refused with `RW-E079`.
    */
   "part.importBody": { params: P & PartImportBodyIn; result: PartImportBodyOut };
   /**
-   * How a sketch solves, the saved one or as the window has it, at rest or with
-   * something of it dragged. Nothing is written. For a drag, send the whole
-   * request for every frame with another `drag.to`; when the answer's
-   * `solved.drag.more` is set, the same request again goes further. A frame
-   * that a newer one overtook fails with `conflict` and is to be dropped. No
-   * tool of an agent's: a tool on a sketch is `part.edit`'s op `sketch_tool`.
+   * How a sketch solves, the saved one or as the window has it, at rest, with
+   * something of it dragged, or after a tool changed it (`change.sketch` is
+   * what to draw on with; a tool that cannot fails as any call does). Nothing is
+   * written. A sketch the part does not have yet goes without `feature`, with
+   * the place it will have in `after` or `before`. `frame` has its axes when
+   * they are at hand: on a face, a plane through points or a mate frame they
+   * take a build, which `place: true` waits for and which is kept. For a drag,
+   * send the whole request for every frame with another `drag.to`; when the
+   * answer's `solved.drag.more` is set, the same request again goes further. A
+   * frame that a newer one overtook fails with `conflict` and is to be dropped.
+   * No tool of an agent's: it has `part.edit`'s op `sketch_tool`.
    */
   "part.sketch": { params: P & PartSketchIn; result: PartSketchOut };
   /** The sidecar's `part_help`: the kinds of feature, and the schema of one, which the Parts page draws its dialog from. */
@@ -459,6 +474,7 @@ export const RPC_METHODS = [
   "part.measure",
   "part.names",
   "component.faces",
+  "component.outlines",
   "part.importBody",
   "part.sketch",
   "part.help",

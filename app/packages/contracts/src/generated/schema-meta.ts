@@ -1795,6 +1795,9 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
       "clearance": {
         "unitDimension": "length"
       },
+      "tube_clearance": {
+        "unitDimension": "length"
+      },
       "beyond": {
         "unitDimension": "length"
       },

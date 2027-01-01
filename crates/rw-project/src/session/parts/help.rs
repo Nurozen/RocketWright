@@ -7,7 +7,7 @@ use rw_api::{
     ApiError, ApiErrorCode, PartHelpAnswer, PartHelpIn, PartHelpOut, PartHelpTopic, PartOpHelp,
 };
 use rw_part::document::sketch::{
-    ALONG, CONSTRAINTS, DIMENSIONS, ENTITIES, KindDef, On, RuleDef, SHAPES,
+    ALONG, CONSTRAINTS, DIMENSIONS, ENTITIES, KindDef, On, RuleDef, SHAPES, SHIPPED_FONT,
 };
 use rw_part::document::{
     FeatureDef, FeatureKind, FieldDef, FieldType, KINDS, Preset, QuantityKind, RefKind, example,
@@ -304,6 +304,7 @@ fn more(name: &str) -> (Vec<String>, Vec<String>, Value) {
                     format!("Values: {}, {}. Radii are plain numbers in mm as drawn; dimensions set them.", unit(QuantityKind::Length).1, unit(QuantityKind::Angle).1),
                     EXPRESSION.to_owned(),
                     "Of a projected one the points are <id>.start, <id>.end and <id>.center.".to_owned(),
+                    format!("`bold` of a text is refused unless its font has bold letters: a bold or a variable font file of the project. `{SHIPPED_FONT}` has none. `italic` works with every font."),
                 ],
                 json!({"op": "edit_sketch", "feature": "Sketch", "entities": [
                     {"id": "middle", "type": "point", "at": [0, 0]}, {"id": "from", "type": "point", "at": [10, 0]},
@@ -319,7 +320,8 @@ fn more(name: &str) -> (Vec<String>, Vec<String>, Value) {
             vec![
                 "Each is {\"type\", \"of\"}. `of` lists ids of entities, or origin (a point), x_axis and y_axis (lines), in the order shown.".to_owned(),
                 "pierce also has \"curve\": {\"sketch_curve\": \"<sketch>/<curve>\"}, or an edge or axis.".to_owned(),
-                "One too many is an error that names those in conflict.".to_owned(),
+                "One too many is an error that names those that cannot be met; each may stand against others it does not name.".to_owned(),
+                "Lines need not be drawn nearly square for perpendicular: of two along each other one is turned.".to_owned(),
             ],
             json!({"op": "edit_sketch", "feature": "Sketch", "constraints": [
                 {"type": "midpoint", "of": ["origin", "l5"]}, {"type": "equal", "of": ["l6", "l8"]},

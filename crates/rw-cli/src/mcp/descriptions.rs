@@ -65,7 +65,8 @@ fn when(name: &str) -> &'static str {
              checks that involve it. What is wrong elsewhere is counted, not listed. With custom \
              parts in the rocket it waits for the CAD worker, a minute or more the first time, and solids \
              in the report holds, in meters: meetings (what overlaps, with its volume in m^3, or touches), \
-             fits (clearance on each side of the tube around a part), walls (the thinnest one of each \
+             fits (clearance: the least room from a part to any wall around it, over its whole length; \
+             wall: what that is to, its tube or a coupler, shoulder, ring or other part in it), walls (the thinnest one of each \
              printed part, and its size) and openings (what lies within 5 mm of each end of a hole). \
              openings: holes of part to look at besides those marked keep_clear, each by the id of its \
              feature. The limits are the [cad] table of rocketwright.toml: clearance, interference, \
@@ -187,8 +188,8 @@ fn when(name: &str) -> &'static str {
         }
         "part_get" => {
             "Read one custom part: its parameters with the values they come to, its features in order \
-             with how each came out (and for one that failed, why and what would mend it), its bodies \
-             with volume and box, and its revision. Read it before editing it and pass revision to the \
+             with how each came out (for one that failed, why and what would mend it; for a sketch, \
+             frame has where its axes are on the part), its bodies with volume and box, and its revision. Read it before editing it and pass revision to the \
              part_edit tool as if_revision. feature limits it to one feature. outline: true is the short form: \
              instead of all that each feature holds, values lists the sizes that can be changed, by \
              the names the part_edit tool takes. Lengths are mm, angles degrees."
@@ -203,7 +204,7 @@ fn when(name: &str) -> &'static str {
         "part_edit" => {
             "Make or change a custom part with an ordered list of ops, all or none: create_part, \
              set_param, add_feature, change_feature, move_feature, suppress_feature, delete_feature, \
-             rename_feature, edit_sketch, sketch_tool (draws shapes, trims, rounds and repeats curves), \
+             rename_feature, edit_sketch, sketch_tool (draws shapes, brings in a DXF or SVG, trims, rounds and repeats curves), \
              set_appearance and others; the part_help tool has the fields \
              and an example of each op and each kind of feature. Put all the ops of one change in one \
              call: later ops can use what earlier ones made, by the names you gave. Name a feature by \

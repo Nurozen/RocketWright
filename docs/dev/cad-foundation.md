@@ -10,14 +10,15 @@ None is a gate.
 here when the pin moves.
 
 The Mac is an Apple M4 with 10 cores and 24 GB, macOS 26.2 (25C56). The Linux
-machine is GitHub's `ubuntu-24.04` runner on x86_64, 4 cores. The Mac was shared
+machine is GitHub's `ubuntu-24.04` runner on x86_64, 4 cores. GitHub's `macos-15`
+runner is a virtual M1 with 3. The Mac was shared
 with other builds: where the clock matters, the load is given.
 
 ## Building it
 
 | | macOS arm64 | Linux x86_64 |
 | --- | --- | --- |
-| Kernel and worker from nothing | 42 min 47 s on GitHub's `macos-15` | 14 min 33 s |
+| Kernel and worker from nothing | 43 to 57 min on GitHub's `macos-15` | 15 to 28 min |
 | Every kernel crate again, 5 jobs, a new pin | 35 min on the M4 at a load of 10 to 40 | not measured |
 | A patch to one kernel crate | 18 to 23 min on the M4 | not measured |
 | A change to `cad/` only | about 20 min on the M4 | 9 min 37 s |
@@ -36,11 +37,11 @@ Without symbols, in bytes.
 | --- | --- | --- |
 | CLI before custom parts (`e7ab7e1f`) | 45,038,392 | 50,845,704 |
 | CLI with them | 54,258,296 | 60,717,448 (`e2b87bb0`) |
-| The worker beside it | 172,612,024 | not measured |
+| The worker beside it | 172,612,024 | 206,186,408 at v0.77.0 |
 
 The kernel is not in the CLI. What it grew by is ours: the documents, the
 session, the tools and the help. The worker's file is 217,239,984 bytes on
-macOS with its symbols, and was 257,155,320 on Linux at v0.77.0.
+macOS with its symbols, and was 257,147,568 on Linux at v0.77.0.
 
 ## Memory
 
@@ -53,7 +54,10 @@ the largest being a million digests, about 50 MB. It levels off after some 500
 rebuilds, near 250 MB.
 
 A worker over its limit is replaced by a fresh one between two requests. The CLI
-with the project open has 28 MB, 68 MB after the 160 edits. Linux: not measured.
+with the project open has 28 MB, 68 MB after the 160 edits. On Linux, before the
+four-version rule, the worker had 149 MB after one rebuild and 295 MB after
+twenty, and the CLI 137 MB. The limit is 4 GB
+([environment.md](environment.md#the-cad-worker-cad)).
 
 ## The same bytes
 
@@ -70,12 +74,13 @@ they did at v0.77.0:
 | Sled | `962a282cf2fd52da` | `4805b8d51680d201` |
 | Light assembly | `bf465e7cb003266c` | |
 
-Whether Linux writes the same ones is not known yet. The numbers agree: the
-kernel's tests hold both systems to the same volumes, boxes and names.
+macOS on arm64 and Linux on x86_64 write the same nine. Nothing holds them to
+it: a kernel that rounds differently on one system would show only here. The
+kernel's tests hold both to the same volumes, boxes and names.
 
 The `cad` job runs `scripts/cad/bench.py --only size,memory,bytes` on both
-systems and puts the answers in its summary. The three Linux gaps above are
-filled from the first run that has the step.
+systems and puts the answers in its summary, which is where the Linux numbers on
+this page are from.
 
 ## STEP without OpenCascade
 
@@ -112,13 +117,18 @@ export of the rocket then needs the worker.
 ## The time budgets
 
 R11 of the specification. Measured with `make cad-bench` on the M4 with the
-release build at v0.77.0, at a load of 4 to 5. Times are the middle of the runs and the
-worst, in ms; the processor's time is the CLI's and the worker's.
+optimised build the app ships (`make bin-shipped`) at v0.77.0, at a load of 4 to
+5; the drags whole at a load of 11. Times are the middle of the runs and the worst,
+in ms; the processor's time is the CLI's and the worker's. The bench refuses to
+time the CLI built for testing: the session in it takes five to ten times as
+long.
 
 | Budget | Clock | Worst | Processor | Allowed |
 | --- | --- | --- | --- | --- |
-| R11.1 Dragging a corner, 220 entities and 140 constraints, 95th percentile | 4.1 | 8.0 | | 33 |
-| R11.1 Dragging what all of them share | 3.9 | 10.2 | | 33 |
+| R11.1 A frame of a dragged corner, 100 curves and 150 constraints, asked and answered | 8.1 | 11.6 | 0.8 + 6.2 | 33 |
+| R11.1 The same with 200 curves and 300 constraints | 12.9 | 19.6 | 1.0 + 11.3 | |
+| R11.1 The solver's part of it, 220 entities and 140 constraints | 4.1 | 8.0 | | 33 |
+| R11.1 The same where every plate shares what is dragged | 3.9 | 10.2 | | 33 |
 | R11.2 The gold sled after one parameter | 403 | 432 | 38 + 460 | 1,500 |
 | R11.5 Ten operations on the sled in one call | 598 | 752 | 47 + 676 | 5,000 |
 | R11.6 Opening a rocket without parts | 24 | 37 | 18 | |
@@ -126,9 +136,12 @@ worst, in ms; the processor's time is the CLI's and the worker's.
 | R11.6 With ten, a fresh clone | 2,037 | 2,607 | 198 + 2,954 | 3,024 |
 | R11.6 With ten, without their locks | 3,233 | 3,233 | 734 + 2,802 | |
 
-R11.1 is the solver in the worker, by the test `the_frame_rate_of_a_drag`: 600
-frames each, without the page's drawing. At a load of 15 to 28 it was 17.3 ms at
-most. R11.3 (hovering) and R11.4 (orbiting) are the page's and are not here. R11.2
+Each line of R11.1 is 600 frames, its worst the 95th of 100, without the page's
+drawing. The first two are from the question on the session's pipe to the answer
+on it, a frame as the page sends it (`part_sketch` with the name of the
+drawing); of that the session has 0.7 ms and, with 200 curves, 1.1. The solver's
+part is the worker's test `the_frame_rate_of_a_drag`; at a load of 15 to 28 it
+was 17.3 ms at most. R11.3 (hovering) and R11.4 (orbiting) are the page's and are not here. R11.2
 and R11.5 end when the mesh file is on the disk and read.
 
 A clone has the locks of its parts, so the rocket is right at once, and nothing

@@ -327,6 +327,7 @@ fn exit_for_tests(var: &str, tool: &str) {
 /// `tools/list`, and a call Lecturn proxied finds them unknown.
 const APP_COMMANDS: &[&str] = &[
     "component_faces",
+    "component_outlines",
     "part_draft",
     "part_sketch",
     "snapshot_list",

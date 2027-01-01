@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use rw_model::Diagnostic;
 
 use crate::scene::{PictureFrom, SectionCut};
-use crate::sketch::PartSketchChange;
+use crate::sketch::{PartSketchChange, PartSketchFrame};
 use crate::tools::MutationOut;
 
 // ---- shared ----------------------------------------------------------------
@@ -317,6 +317,10 @@ pub struct PartFeature {
     /// The screw thread it is, also when its turns are not in the shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<PartThread>,
+    /// Of a sketch: where its axes are in the part. Absent with `outline`, and
+    /// where only a build says it that is not at hand on this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<PartSketchFrame>,
 }
 
 /// A screw thread, for whoever cuts, taps or measures it.
@@ -579,8 +583,9 @@ pub enum PartOp {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         set: BTreeMap<String, Value>,
     },
-    /// Draws a shape in a sketch, or changes its curves: trim, split, extend,
-    /// fillet, chamfer, offset, mirror, linear_pattern, circular_pattern.
+    /// Draws a shape in a sketch, or the curves of a DXF or SVG file (import), or
+    /// changes its curves: trim, split, extend, fillet, chamfer, offset, mirror,
+    /// linear_pattern, circular_pattern.
     SketchTool {
         feature: String,
         /// `{"do": "trim", "of": "l3", "at": [10, 0]}`. `part_help` topic

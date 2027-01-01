@@ -44,7 +44,7 @@ export interface CheckOut {
   solids?: {
     state: string;
     meetings?: { a: Ref; b: Ref; how: string; volume?: number; why?: string }[];
-    fits?: { a: Ref; tube: string; clearance?: number; beyond: number[]; why?: string }[];
+    fits?: { a: Ref; tube: string; clearance?: number; wall?: Ref; beyond: number[]; why?: string }[];
   };
 }
 
@@ -142,7 +142,7 @@ export function interferenceProblems(model: RocketModel, check: CheckOut): strin
   return bad;
 }
 
-/** Whether every copy of a part is inside the bore of its tube, and the room it has there. `tubes` has the tube of each part document. */
+/** Whether every copy of a part is inside the bore of its tube and clear of what else is around it there, and the least room it has and to what. `tubes` has the tube of each part document. */
 export function boreFits(model: RocketModel, check: CheckOut, tubes: Readonly<Record<string, string>>): { bad: string[]; room: string[] } {
   const bad: string[] = [];
   const room: string[] = [];
@@ -154,9 +154,9 @@ export function boreFits(model: RocketModel, check: CheckOut, tubes: Readonly<Re
     if (!fit) bad.push(`no answer for ${name} in ${tube}`);
     else if (fit.tube !== tube) bad.push(`${name} is in ${fit.tube}, not in ${tube}`);
     else if (fit.clearance === undefined || fit.clearance === null) bad.push(`${name} in ${tube} not checked${fit.why ? `: ${fit.why}` : ""}`);
-    else if (fit.clearance < -1e-6) bad.push(`${name} reaches ${(-fit.clearance * 1000).toFixed(3)} mm into the wall of ${tube}`);
+    else if (fit.clearance < -1e-6) bad.push(`${name} reaches ${(-fit.clearance * 1000).toFixed(3)} mm into the wall of ${fit.wall ? nameOf(fit.wall) : tube}`);
     else if (fit.beyond.some((b) => b > 1e-6)) bad.push(`${name} reaches ${fit.beyond.map((b) => (b * 1000).toFixed(3)).join(" and ")} mm out of the ends of ${tube}`);
-    else room.push(`${name} ${(fit.clearance * 1000).toFixed(2)} mm`);
+    else room.push(`${name} ${(fit.clearance * 1000).toFixed(2)} mm to ${fit.wall ? nameOf(fit.wall) : tube}`);
   }
   if (!bad.length && !room.length) bad.push("no part is in a tube");
   return { bad, room };

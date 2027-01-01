@@ -10,6 +10,8 @@ import "./sectionBar.css";
 export const SECTION_BAR_HEIGHT = 62;
 /** At most this wide (px) without `children`. */
 export const SECTION_BAR_WIDTH = 540;
+/** What a `note` adds to that (px). */
+export const SECTION_NOTE_WIDTH = 190;
 
 export interface SectionBarProps {
   value: number;
@@ -23,11 +25,13 @@ export interface SectionBarProps {
   insetRight?: number | undefined;
   /** Puts the plane back in the middle. */
   onCentre: () => void;
+  /** What the plane does not cut, in words. */
+  note?: string | undefined;
   /** Before the slider: the plane's direction. */
   children?: ReactNode;
 }
 
-export function SectionBar({ value, min, max, step, text, onChange, insetRight = 0, onCentre, children }: SectionBarProps) {
+export function SectionBar({ value, min, max, step, text, onChange, insetRight = 0, onCentre, note, children }: SectionBarProps) {
   const id = useId();
   const pct = max > min ? ((value - min) / (max - min)) * 100 : 50;
   return (
@@ -55,6 +59,11 @@ export function SectionBar({ value, min, max, step, text, onChange, insetRight =
       <button type="button" className="rw-section-bar__button" data-testid="section-bar.centre" onClick={onCentre}>
         Centre
       </button>
+      {note !== undefined && (
+        <span className="rw-section-bar__note" data-testid="section-bar.note" title={note}>
+          {note}
+        </span>
+      )}
     </div>
   );
 }

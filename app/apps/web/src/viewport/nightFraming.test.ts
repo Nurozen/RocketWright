@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 /** What the camera does when Night goes on and off. No GPU: the camera and the model are all there is to it. */
-import * as THREE from "three/webgpu";
 import { describe, expect, it } from "vitest";
-import { litSurroundings, ViewportEngine, type EngineState } from "./engine.ts";
+import { ViewportEngine, type EngineState } from "./engine.ts";
 import { glow, plain, rocket } from "./nightFixture.ts";
 
 const base: EngineState = { view: "iso", explode: 0, section: false, showInternals: false, shadows: true, hidden: [], selected: [], look: "studio" };
@@ -14,34 +13,42 @@ function view(lit = true) {
   let state = base;
   const set = (s: Partial<EngineState>) => engine.setState((state = { ...state, ...s }));
   set({});
-  const spot = (x: number) => engine.project(new THREE.Vector3(x, 0, 0));
   return {
     engine,
     set,
-    /** How long the clear tube is on screen (px), and its middle. */
-    tube: () => Math.hypot(spot(0.5).x - spot(0.2).x, spot(0.5).y - spot(0.2).y),
-    middle: () => spot(0.35),
+    /** How far the drawn rocket stays from each edge of the view (px). */
+    room: () => {
+      const all = engine.partFootprints();
+      const { w, h } = engine.viewSize();
+      return Math.min(...all.flatMap((r) => [r.x, r.y, w - r.x - r.w, h - r.y - r.h]));
+    },
     pose: () => [...engine.camera.position.toArray(), ...engine.camera.projectionMatrix.toArray(), ...engine.camera.quaternion.toArray()],
   };
 }
 
 describe("the view when Night goes on", () => {
-  it("is on the lit parts and what they shine through, and the studio's comes back to the digit", () => {
+  it.each([[893, 691], [798, 592], [637, 492]])("is the studio's, with all of the rocket in it, at %i by %i", (w, h) => {
     const v = view();
-    expect(litSurroundings(v.engine.model!).sort()).toEqual(["strip", "tube"]);
+    v.engine.resize(w, h);
     const studio = v.pose();
-    const before = v.tube();
+    expect(v.room()).toBeGreaterThan(8);
     v.set({ look: "night" });
-    expect(v.tube()).toBeGreaterThan(1.1 * before);
-    expect(Math.abs(v.middle().x - 450)).toBeLessThan(150);
-    expect(Math.abs(v.middle().y - 345)).toBeLessThan(120);
-    const night = v.pose();
-    // Neither the brightness, a selection nor a hidden light is a reason to move.
     v.set({ brightness: 0.2, selected: ["tube"] });
     v.set({ hidden: ["strip"] });
-    expect(v.pose()).toEqual(night);
+    expect(v.pose()).toEqual(studio);
     v.set({ look: "studio", hidden: [], selected: [] });
     expect(v.pose()).toEqual(studio);
+  });
+
+  it("holds all of the rocket from any side, and at a size it takes at Night", () => {
+    const v = view();
+    v.set({ look: "night" });
+    for (const of of ["side", "top", "iso"] as const) {
+      v.set({ view: of });
+      expect(v.room(), of).toBeGreaterThan(8);
+    }
+    v.engine.resize(637, 492);
+    expect(v.room()).toBeGreaterThan(8);
   });
 
   it("stays the person's own where they had moved it, on the way there and back", () => {
@@ -64,19 +71,8 @@ describe("the view when Night goes on", () => {
     expect(v.pose()).not.toEqual(next);
   });
 
-  it("does not go further off for a short rocket that is mostly lit", () => {
+  it("does not chase what comes and goes over it", () => {
     const v = view();
-    v.set({ hidden: ["bay"], view: "side" });
-    const before = v.tube();
-    v.set({ look: "night" });
-    expect(v.tube()).toBeGreaterThan(0.95 * before);
-  });
-
-  it("is the studio's own again, whatever has grown over the view meanwhile", () => {
-    const v = view();
-    v.engine.setOccluders([{ x: 0, y: 0, w: 200, h: 80 }]);
-    v.set({ view: "side" });
-    v.set({ view: "iso" });
     const studio = v.pose();
     v.engine.setOccluders([]);
     v.set({ look: "night" });
@@ -85,7 +81,6 @@ describe("the view when Night goes on", () => {
     expect(v.pose()).toEqual(studio);
     // Another view is framed clear of it as it is now.
     v.set({ view: "side" });
-    v.engine.setOccluders([{ x: 0, y: 0, w: 300, h: 260 }]);
     v.set({ view: "iso" });
     expect(v.pose()).not.toEqual(studio);
   });

@@ -610,7 +610,7 @@
         "command",
         "input"
       ],
-      "description": "How a sketch of a custom part solves, also while something in it is dragged; the app's, for no agent."
+      "description": "How a sketch of a custom part solves, saved or not, also while something in it is dragged, and what a tool makes of it; the app's, for no agent."
     },
     {
       "type": "object",
@@ -628,6 +628,23 @@
         "input"
       ],
       "description": "The faces of one of the rocket's own components and a mesh to pick them on; the app's, for no agent."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "component_outlines"
+        },
+        "input": {
+          "$ref": "#/$defs/ComponentOutlinesIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "The edges and flat faces of one of the rocket's own components as a sketch of a custom part would project them; the app's, for no agent."
     },
     {
       "type": "object",
@@ -5735,7 +5752,7 @@
             "feature",
             "tool"
           ],
-          "description": "Draws a shape in a sketch, or changes its curves: trim, split, extend,\nfillet, chamfer, offset, mirror, linear_pattern, circular_pattern."
+          "description": "Draws a shape in a sketch, or the curves of a DXF or SVG file (import), or\nchanges its curves: trim, split, extend, fillet, chamfer, offset, mirror,\nlinear_pattern, circular_pattern."
         },
         {
           "type": "object",
@@ -5906,8 +5923,11 @@
           "type": "string"
         },
         "feature": {
-          "type": "string",
-          "description": "The sketch, by its id or name."
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The sketch, by its id or name. Left out: `sketch` is a new one, which the\npart does not have."
         },
         "sketch": {
           "type": [
@@ -5915,7 +5935,35 @@
             "null"
           ],
           "additionalProperties": true,
-          "description": "All of the sketch's fields as the window has them, in the form\n`change_feature` takes. Left out: as the part has them."
+          "description": "All of the sketch's fields as the window has them, in the form\n`change_feature` takes; of a new one also `on`, as `part_get` names\nthings. Left out: as the part has them."
+        },
+        "drawing": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only with `drag`, and in place of all else but `part`: the name an\nearlier answer gave its sketch. The session keeps the last few; of one it\ndoes not have it answers `not_found`, and the frame is to be sent whole.\nThe answer to such a frame leaves out `free`, `rules` and `frame`, which\nno drag changes."
+        },
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where a new sketch goes in the feature list, as in `add_feature`: after\nthis feature. The last place when neither is given."
+        },
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tool": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "description": "A tool to use on it, as in `sketch_tool`. `change` of the answer then has\nthe sketch it makes, and `solved` is of that one. Not with `drag`."
         },
         "drag": {
           "anyOf": [
@@ -5926,13 +5974,16 @@
               "type": "null"
             }
           ]
+        },
+        "place": {
+          "type": "boolean",
+          "description": "Have `frame` worked out also where the part before the sketch must be\nbuilt for it, which takes as long as an edit does, once. What keeps it\nfrom being worked out is then an error. Solving never waits for it\notherwise."
         }
       },
       "required": [
-        "part",
-        "feature"
+        "part"
       ],
-      "description": "Asks how a sketch solves. Nothing is written.\n\nEvery request is whole. For a drag, send the same one over and over with\nanother `drag.to`: only the first is solved from nothing."
+      "description": "Asks how a sketch solves, or what a tool makes of it. Nothing is written.\n\nA request is whole, and its answer names what it was about in `drawing`. The\nframes of a drag then send that name and `drag` and nothing of the sketch:\nonly the first is solved from nothing. The same whole request over and over\nwith another `drag.to` comes to the same, at a higher cost.\n\nTwo lines of `sketch` that are to be perpendicular and are drawn along each\nother are solved from a start where one is turned by a right angle."
     },
     "PartSketchDrag": {
       "type": "object",
@@ -5985,6 +6036,51 @@
       "required": [
         "component"
       ]
+    },
+    "ComponentOutlinesIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "component": {
+          "type": "string",
+          "description": "The component's id. Not one that is a custom part.",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "part": {
+          "type": "string"
+        },
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "These four say which sketch, and where it lies, as in `part_sketch`. What\nis drawn in `sketch` is not looked at."
+        },
+        "sketch": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "component",
+        "part"
+      ],
+      "description": "Asks what of a component can be projected into a sketch. Nothing is written."
     },
     "PartRenderIn": {
       "type": "object",

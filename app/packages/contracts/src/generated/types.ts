@@ -372,7 +372,7 @@ export interface CadKernel {
  */
 export interface CadSettings {
   /**
-   * The least room between a custom part and the wall of the tube it is in
+   * The least room between a custom part and any wall around it in its tube
    * (`RW-W154`). Absent or 0: any.
    */
   clearance?: (string | 0) | null;
@@ -816,6 +816,10 @@ export type Command =
       input: ComponentFacesIn;
     }
   | {
+      command: "component_outlines";
+      input: ComponentOutlinesIn;
+    }
+  | {
       command: "part_render";
       input: PartRenderIn;
     }
@@ -1137,6 +1141,83 @@ export interface ComponentMoveIn {
   dry_run?: boolean;
 }
 
+/**
+ * An edge or a face, seen square to a sketch.
+ */
+export interface ComponentOutline {
+  /**
+   * `edge` or `face`. With the name and the component this is the `from` of a
+   * `projected` entity: `{"edge": "bore|fore", "component": "airframe"}`.
+   */
+  kind: string;
+  name: string;
+  label: string;
+  /**
+   * A point on it, in the part's axes.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  at_mm?: [number, number, number] | null;
+  /**
+   * In mm in the sketch's axes: what the sketch would have of it.
+   */
+  curves: PartSketchCurve[];
+}
+
+/**
+ * Asks what of a component can be projected into a sketch. Nothing is written.
+ */
+export interface ComponentOutlinesIn {
+  /**
+   * The component's id. Not one that is a custom part.
+   */
+  component: string;
+  part: string;
+  /**
+   * These four say which sketch, and where it lies, as in `part_sketch`. What
+   * is drawn in `sketch` is not looked at.
+   */
+  feature?: string | null;
+  sketch?: {
+    [k: string]: unknown | undefined;
+  } | null;
+  after?: string | null;
+  before?: string | null;
+}
+
+/**
+ * What of a component can be projected into a sketch, as it would be there.
+ */
+export interface ComponentOutlinesOut {
+  component: string;
+  part: string;
+  /**
+   * The sketch's id. Of a new one: the id it would have if it were added now.
+   */
+  feature: string;
+  /**
+   * Where the sketch lies on the part. It is worked out, as with `place` in
+   * `part_sketch`.
+   */
+  frame: PartSketchFrame;
+  /**
+   * The rocket's axes in the part's: with them the mesh and the faces of
+   * `component_faces` are drawn where an outline is taken from. It is where a
+   * part is to meet the rocket, not where a component has placed it.
+   */
+  rocket: PartFrameOut;
+  /**
+   * Edges first, then flat faces, each by its name.
+   */
+  outlines: ComponentOutline[];
+  /**
+   * The edges and flat faces that have a name to refer to and cannot be seen on
+   * this plane.
+   */
+  left?: ComponentUnseen[];
+}
+
 export interface ComponentRemoveIn {
   id: string;
   /**
@@ -1174,6 +1255,16 @@ export type ComponentType =
   | "mass_component"
   | "tank"
   | "part";
+
+export interface ComponentUnseen {
+  kind: string;
+  name: string;
+  label: string;
+  /**
+   * For people.
+   */
+  why: string;
+}
 
 /**
  * Launch and environment conditions. Shared verbatim by `EvalSim`,
@@ -4614,6 +4705,11 @@ export interface PartFeature {
    * The screw thread it is, also when its turns are not in the shape.
    */
   thread?: PartThread | null;
+  /**
+   * Of a sketch: where its axes are in the part. Absent with `outline`, and
+   * where only a build says it that is not at hand on this machine.
+   */
+  frame?: PartSketchFrame | null;
 }
 
 export interface PartFeatureChange {
@@ -5725,7 +5821,7 @@ export interface PartSits {
 }
 
 /**
- * What one `sketch_tool` of a `part_edit` did.
+ * What a sketch tool did.
  */
 export interface PartSketchChange {
   /**
@@ -5898,25 +5994,90 @@ export interface PartSketchFault {
 }
 
 /**
- * Asks how a sketch solves. Nothing is written.
+ * The axes of a sketch in the part's: a place [x, y] of the sketch is
+ * `origin_mm + x * X + y * Y`. They are of length one and square to each other.
+ */
+export interface PartSketchFrame {
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  origin_mm: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  x: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  y: [number, number, number];
+  /**
+   * The way an extrusion of it goes: out of the face it lies on, unless it is
+   * flipped.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  normal: [number, number, number];
+}
+
+/**
+ * Asks how a sketch solves, or what a tool makes of it. Nothing is written.
  *
- * Every request is whole. For a drag, send the same one over and over with
- * another `drag.to`: only the first is solved from nothing.
+ * A request is whole, and its answer names what it was about in `drawing`. The
+ * frames of a drag then send that name and `drag` and nothing of the sketch:
+ * only the first is solved from nothing. The same whole request over and over
+ * with another `drag.to` comes to the same, at a higher cost.
+ *
+ * Two lines of `sketch` that are to be perpendicular and are drawn along each
+ * other are solved from a start where one is turned by a right angle.
  */
 export interface PartSketchIn {
   part: string;
   /**
-   * The sketch, by its id or name.
+   * The sketch, by its id or name. Left out: `sketch` is a new one, which the
+   * part does not have.
    */
-  feature: string;
+  feature?: string | null;
   /**
    * All of the sketch's fields as the window has them, in the form
-   * `change_feature` takes. Left out: as the part has them.
+   * `change_feature` takes; of a new one also `on`, as `part_get` names
+   * things. Left out: as the part has them.
    */
   sketch?: {
     [k: string]: unknown | undefined;
   } | null;
+  /**
+   * Only with `drag`, and in place of all else but `part`: the name an
+   * earlier answer gave its sketch. The session keeps the last few; of one it
+   * does not have it answers `not_found`, and the frame is to be sent whole.
+   * The answer to such a frame leaves out `free`, `rules` and `frame`, which
+   * no drag changes.
+   */
+  drawing?: string | null;
+  /**
+   * Where a new sketch goes in the feature list, as in `add_feature`: after
+   * this feature. The last place when neither is given.
+   */
+  after?: string | null;
+  before?: string | null;
+  /**
+   * A tool to use on it, as in `sketch_tool`. `change` of the answer then has
+   * the sketch it makes, and `solved` is of that one. Not with `drag`.
+   */
+  tool?: {
+    [k: string]: unknown | undefined;
+  } | null;
   drag?: PartSketchDrag | null;
+  /**
+   * Have `frame` worked out also where the part before the sketch must be
+   * built for it, which takes as long as an edit does, once. What keeps it
+   * from being worked out is then an error. Solving never waits for it
+   * otherwise.
+   */
+  place?: boolean;
 }
 
 export interface PartSketchLoop {
@@ -5926,10 +6087,25 @@ export interface PartSketchLoop {
 export interface PartSketchOut {
   part: string;
   /**
-   * The sketch's id.
+   * The sketch's id. Of a new one: the id it would have if it were added now.
    */
   feature: string;
+  /**
+   * What to call the sketch that was asked about in the frames of a drag
+   * (`PartSketchIn.drawing`). Absent from the answer to a `tool`, and to a
+   * frame that gives it.
+   */
+  drawing?: string | null;
   solved: PartSketchSolved;
+  /**
+   * Where it lies on the part. Absent when that is not known without a
+   * build: see `place`.
+   */
+  frame?: PartSketchFrame | null;
+  /**
+   * In answer to a `tool`, with `sketch`; `solved` is beside it and not in it.
+   */
+  change?: PartSketchChange | null;
 }
 
 export interface PartSketchRegion {
@@ -6020,8 +6196,8 @@ export interface PartSketchSolved {
   };
   /**
    * Every constraint, and every dimension that sets something, by its id.
-   * A conflicting one does not hold together with the others that are; a
-   * redundant one says what the others already do.
+   * The conflicting ones cannot all hold, and all that take part are marked;
+   * a redundant one says what the others already do.
    */
   rules?: {
     [k: string]: PartSketchRule | undefined;
@@ -6041,7 +6217,8 @@ export interface PartSketchSolved {
   regions?: PartSketchRegions | null;
   /**
    * In answer to a `drag`. `freedom`, `free` and `rules` are then those from
-   * before it: a drag changes none of them.
+   * before it: a drag changes none of them, and a frame that names its
+   * `drawing` is answered without the last two.
    */
   drag?: PartSketchDragged | null;
 }
@@ -6808,6 +6985,10 @@ export type Response =
       output: ComponentFacesOut;
     }
   | {
+      command: "component_outlines";
+      output: ComponentOutlinesOut;
+    }
+  | {
       command: "part_render";
       output: PartRenderOut;
     }
@@ -7348,10 +7529,23 @@ export interface SolidFit {
    */
   tube: string;
   /**
-   * What is left between the part and the wall; below zero, by how much too
-   * far out the part reaches. Absent when it was not checked.
+   * The least that is left between the part and any wall around it, over its
+   * whole length: the bore of `tube`, and every coupler, shoulder, ring and
+   * other custom part around the part there. `wall` says which. Below zero
+   * the part does not fit: by how much too far out it reaches, or how deep it
+   * is in something that has no bore around it. A wall that tapers, as
+   * inside a nose cone, is not counted. Absent when it was not checked.
    */
   clearance?: number | null;
+  /**
+   * What `clearance` is to: `tube`, or what is nearer to the part than that.
+   */
+  wall?: SolidRef | null;
+  /**
+   * What is left between the part and the bore of `tube` alone, as if it were
+   * bare.
+   */
+  tube_clearance?: number | null;
   /**
    * How far it reaches out of the front and the rear end of the tube.
    *
@@ -7368,7 +7562,7 @@ export interface SolidFit {
    */
   open?: [boolean, boolean];
   /**
-   * Where it is closest to the wall, or farthest out.
+   * Where it is closest to `wall`, or farthest out.
    *
    * @minItems 3
    * @maxItems 3
