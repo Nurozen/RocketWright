@@ -7,6 +7,7 @@
 //! goes on without it.
 
 mod size;
+mod variable;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -321,6 +322,7 @@ impl Builder<'_> {
                 self.threads.insert(f.id.clone(), report);
                 Ok(())
             }
+            Kind::VariableFillet if let Some(e) = self.halfway(&fields) => Err(e),
             _ => match solids::plan(&fields, &self.scene())? {
                 Some(plan) => self.solid(&fields, plan),
                 None => Ok(()),

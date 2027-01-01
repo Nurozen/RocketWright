@@ -52,7 +52,8 @@ it is on, so each one is held against the part as it was (`blend.rs`,
 One that fails, by these or by the kernel, is tried again in smaller sizes, and
 the hint names the largest that came out, to two figures, and `roll_past` where
 that alone would do. That costs the feature
-up to a dozen times more and stops after six seconds.
+up to a dozen times more and stops after six seconds. A variable fillet says
+which of its two sizes is too large, and where.
 
 A cosmetic thread is in no body and in no file of the part, so it travels as words:
 `FeatureReport.thread` of the build, `thread` of the feature in `part_get`, and

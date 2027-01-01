@@ -62,8 +62,7 @@ impl Builder<'_> {
         let field = match f.feature.kind {
             Kind::Fillet => "radius",
             Kind::Chamfer => "distance",
-            // The kernel says nothing of which of its two sizes it is.
-            _ => return e,
+            _ => return self.variable_fillet(f, e),
         };
         let two = f.choice("size") == "two_distances";
         let asked = f.number(field);

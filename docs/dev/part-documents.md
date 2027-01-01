@@ -268,10 +268,9 @@ caller is told is made from the definitions here and never written twice:
   Schema, which the app server asks for because the dialogs are made from it.
 - Names and labels come from the worker. A command compares them and returns
   them; it never takes one apart.
-- Why a feature fails is the worker's to say. `session/parts/why.rs` goes over
-  it once, as the build comes in and before it is kept: it takes out zeros that
-  say nothing, and where the kernel names no size (a variable fillet) it has the
-  part built with others, to say which end and edge is at fault and what builds.
+- Why a feature fails is the worker's to say, with the size that builds, and the
+  Session passes it on as it is. The app reads the field and the size out of the
+  hint (`featureText.ts`): keep its words when you change them in the worker.
 - An id is assigned by the session (`id_prefix` and a number), so an op names
   what an earlier op of its call made by the name it gave.
 

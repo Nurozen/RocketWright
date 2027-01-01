@@ -22,7 +22,7 @@ use crate::sketch::P2;
 use crate::solids::{
     self, Fields, Plan, body_names, deg, direction, mm, operation, plain, plane_ref, profiles,
 };
-use crate::vector::{V3, add, cross, dist, dot, from_vec3, len, neg, scale, sub, unit, vec3};
+use crate::vector::{V3, add, cross, dot, from_vec3, len, neg, scale, sub, unit, vec3};
 
 /// The kernel gives an area to this, in mm.
 const MEASURE: f64 = 1e-3;
@@ -115,18 +115,6 @@ pub fn variable_fillet(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault>
     let spots = solids::edges(f, scene)?;
     let edges = solids::picked(&spots, scene)?;
     let start = scene.point(f.reference("start")?)?;
-    for (b, e) in &spots {
-        let body = &scene.at(*b).body;
-        let ends = body.topology().edge_vertices(*e).unwrap_or([0, 0]);
-        let far = |v: u32| {
-            let p = body.vertex_point(v as usize).map(from_vec3);
-            p.map_or(0.0, |p| dist(p, start))
-        };
-        if (far(ends[0]) - far(ends[1])).abs() < 1e-6 {
-            let what = "the start is as near to one end of an edge as to the other";
-            return Err(Fault::input(what));
-        }
-    }
     let mut plan = Plan::new(FeatureKind::Fillet {
         faces: Vec::new(),
         edges: edges.iter().map(|e| Position(vec3(e.at))).collect(),

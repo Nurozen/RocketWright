@@ -21,7 +21,7 @@ mod typed;
 
 use rw_cad::result::Listed;
 use rw_cad::{Built, Status, build, build_with, values};
-use rw_part::document::{PartDoc, RefKind, Reference};
+use rw_part::document::{FieldValue, PartDoc, RefKind, Reference};
 
 /// Runs `f` on a thread as deep as the kernel needs.
 fn deep(f: impl FnOnce() + Send) {

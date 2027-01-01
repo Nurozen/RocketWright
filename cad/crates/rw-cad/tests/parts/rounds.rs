@@ -221,3 +221,99 @@ fn a_chamfer_is_as_long_as_was_asked() {
         }
     });
 }
+
+/// The two sizes of a round that changes along its edge are told apart.
+#[test]
+fn a_variable_fillet_says_which_end_is_too_large() {
+    deep(|| {
+        let corner = |before: &[String], at: [f64; 3]| {
+            let b = sound(&doc(before));
+            let named = b.named().unwrap();
+            let hit = named.iter().find(|n| {
+                let away = |p: [f64; 3]| (0..3).map(|i| (p[i] - at[i]).abs()).sum::<f64>();
+                n.kind == RefKind::Vertex && n.at.is_some_and(|p| away(p) < 1e-6)
+            });
+            hit.unwrap().name.clone()
+        };
+        let of = |before: &[String], from: [f64; 3], r: [f64; 2], sides: &[&str]| {
+            let start = corner(before, from);
+            let fields = format!(
+                "radius = \"{} mm\"\nend_radius = \"{} mm\"\nstart = {{ vertex = \"{start}\" }}",
+                r[0], r[1]
+            );
+            let f = blend("f9", "variable_fillet", sides, &fields);
+            with(before.to_vec(), [f])
+        };
+        let why = |d: &PartDoc| {
+            let built = make(d);
+            let e = failure(&built, "f9");
+            println!("{} ({:?})", e.message, e.hint);
+            e.clone()
+        };
+        let mut rounded = wall();
+        rounded.push(blend("f3", "fillet", &["l1"], "radius = \"1 mm\""));
+        for before in [wall(), rounded] {
+            let (left, right) = ([0.0, 2.0, 20.0], [60.0, 2.0, 20.0]);
+            let e = why(&of(&before, left, [0.5, 9.0], &["l3"]));
+            let at = "the end radius of 9 mm, at (60, 2, 20), is too large";
+            assert!(e.message.starts_with(at), "{}", e.message);
+            let fits = size(e.hint.as_deref(), "an end_radius");
+            let b = sound(&of(&before, left, [0.5, fits], &["l3"]));
+            near(height(&b), 20.0);
+            let e = why(&of(&before, right, [9.0, 0.5], &["l3"]));
+            let at = "the radius of 9 mm, at (60, 2, 20), is too large";
+            assert!(e.message.starts_with(at), "{}", e.message);
+            assert!((size(e.hint.as_deref(), "a radius") - fits).abs() < 1e-9);
+            let e = why(&of(&before, left, [8.0, 9.0], &["l3"]));
+            assert!(e.message.contains("are both too large"), "{}", e.message);
+            let hint = e.hint.unwrap();
+            assert!(hint.starts_with("it builds when they are "), "{hint}");
+        }
+        // Past the far edge of a side 10 mm high, which is allowed only if asked.
+        let past = |d: &PartDoc| {
+            let mut d = d.clone();
+            let f = d.features.last_mut().unwrap();
+            (f.fields).insert("overflow", FieldValue::Choice("roll_past"));
+            d
+        };
+        let d = of(&block(), [0.0, 0.0, 10.0], [6.0, 15.0], &["l1"]);
+        let e = why(&d);
+        assert_eq!(size(e.hint.as_deref(), "an end_radius"), 10.0);
+        let hint = e.hint.unwrap();
+        let other = ", or with `overflow` set to `roll_past`";
+        assert!(hint.ends_with(other), "{hint}");
+        sound(&past(&d));
+        // From both sides of a top 40 mm wide.
+        let d = of(&block(), [0.0, 0.0, 10.0], [6.0, 25.0], &["l1", "l3"]);
+        let e = why(&past(&d));
+        let each = "each edge alone takes it, but the rounds run into each other";
+        assert!(e.message.contains(each), "{}", e.message);
+        assert_eq!(size(e.hint.as_deref(), "an end_radius"), 20.0);
+        // A start that is no end of the edge.
+        let sketch = format!(
+            r#"
+[[features]]
+id = "f1"
+name = "Roof"
+kind = "sketch"
+on = {XY}
+entities = [
+  {{ id = "p1", type = "point", at = [0, 0] }},
+  {{ id = "p2", type = "point", at = [60, 0] }},
+  {{ id = "p3", type = "point", at = [30, 40] }},
+  {{ id = "l1", type = "line", start = "p1", end = "p2" }},
+  {{ id = "l2", type = "line", start = "p2", end = "p3" }},
+  {{ id = "l3", type = "line", start = "p3", end = "p1" }},
+]
+"#
+        );
+        let roof = vec![sketch, extrude("f2", "f1", "new_body", 10.0)];
+        let e = why(&of(&roof, [30.0, 40.0, 10.0], [1.0, 2.0], &["l1"]));
+        assert_eq!(e.code, Code::Input);
+        assert!(
+            e.message.contains("as near to one end of the edge"),
+            "{}",
+            e.message
+        );
+    });
+}
