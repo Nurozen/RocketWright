@@ -146,3 +146,17 @@ fn a_file_that_is_not_the_project_is_not_written() {
     *cad.changing.lock().unwrap() = None;
     export(&mut s, asked).unwrap();
 }
+
+/// The scene is the one the page draws its parts into, so its file has to say
+/// that they are not in it.
+#[test]
+fn a_glb_says_that_the_custom_parts_are_not_in_it() {
+    let (_d, _, mut s) = with_two("as-glb");
+    let o = export(&mut s, json!({ "format": "glb", "path": "a.glb" })).unwrap();
+    assert_eq!(o.skipped, ["rail"]);
+    let [why] = &o.skipped_reasons[..] else {
+        panic!("{:?}", o.skipped_reasons)
+    };
+    assert_eq!(why.id, "rail");
+    assert!(why.reason.contains("--assembly"), "{}", why.reason);
+}

@@ -7640,7 +7640,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Ids of components the format could not represent and the file leaves\nout (`.ork` has no tank or feed parts)."
+          "description": "Ids of components the format could not represent and the file leaves\nout (`.ork` has no tank or feed parts, `.glb` no custom parts)."
         },
         "approximated": {
           "type": "array",
@@ -7686,7 +7686,7 @@
           "items": {
             "$ref": "#/$defs/ExportSkipped"
           },
-          "description": "Why each part in `skipped` was left out of a part export."
+          "description": "Why each part in `skipped` was left out of a part export or a `.glb`."
         },
         "options": {
           "anyOf": [

@@ -2603,7 +2603,7 @@ export interface ExportOut {
   sha256: string;
   /**
    * Ids of components the format could not represent and the file leaves
-   * out (`.ork` has no tank or feed parts).
+   * out (`.ork` has no tank or feed parts, `.glb` no custom parts).
    */
   skipped?: string[];
   /**
@@ -2639,7 +2639,7 @@ export interface ExportOut {
    */
   diagnostics?: Diagnostic[];
   /**
-   * Why each part in `skipped` was left out of a part export.
+   * Why each part in `skipped` was left out of a part export or a `.glb`.
    */
   skipped_reasons?: ExportSkipped[];
   /**

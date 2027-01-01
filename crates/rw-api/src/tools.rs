@@ -1082,7 +1082,7 @@ pub struct ExportOut {
     #[schemars(extend("pattern" = "^[0-9a-f]{64}$"))]
     pub sha256: String,
     /// Ids of components the format could not represent and the file leaves
-    /// out (`.ork` has no tank or feed parts).
+    /// out (`.ork` has no tank or feed parts, `.glb` no custom parts).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<String>,
     /// What the format could not hold exactly and the file carries as the
@@ -1111,7 +1111,7 @@ pub struct ExportOut {
     /// export.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diagnostics: Vec<Diagnostic>,
-    /// Why each part in `skipped` was left out of a part export.
+    /// Why each part in `skipped` was left out of a part export or a `.glb`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_reasons: Vec<ExportSkipped>,
     /// Part exports: the options used, defaults filled in.
