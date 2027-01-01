@@ -254,11 +254,12 @@ fn part_changes(args: &Value, out: &Value) -> String {
         if kind == "rebuilt" && !said.is_empty() {
             break;
         }
-        let names: Vec<&str> = (features.iter())
+        let names: Vec<_> = (features.iter())
             .filter(|f| f["change"] == kind)
             .filter_map(|f| f["name"].as_str())
+            .map(rw_api::listed)
             .collect();
-        match names[..] {
+        match &names[..] {
             [] => {}
             [a] => said.push(format!("{word} {a}")),
             [a, b] => said.push(format!("{word} {a} and {b}")),
@@ -735,6 +736,21 @@ mod tests {
                     ],
                 ),
                 "Changed Wall, deleted 4 features",
+            ),
+            (
+                "part_edit",
+                json!({"ops": [{}, {}, {}]}),
+                part_out(
+                    Some("step:4"),
+                    false,
+                    &[
+                        ("added", "Strap slots"),
+                        ("added", "Wall tops, inside"),
+                        ("added", "Fillet edges"),
+                        ("changed", "Nuts and bolts"),
+                    ],
+                ),
+                "Added Strap slots, “Wall tops, inside” and Fillet edges, changed “Nuts and bolts”",
             ),
             (
                 "part_edit",

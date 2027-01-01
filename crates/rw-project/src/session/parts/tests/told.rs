@@ -87,6 +87,23 @@ fn a_problem_that_is_left_is_in_the_step() {
     assert_eq!(changed(&step.parts[0]), [("Up", Kind::Changed)]);
 }
 
+/// A name with a comma in it does not read as two.
+#[test]
+fn an_edit_names_its_features_one_by_one() {
+    let (_d, _, mut s) = project("told-names", &[("a", plain("10 mm"))]);
+    let plane = json!({ "kind": "plane", "base": { "plane": "xz" }, "offset": "5 mm" });
+    let out = done(
+        &mut s,
+        "a",
+        json!([
+            { "op": "add_feature", "name": "Wall tops, inside", "feature": plane },
+            { "op": "add_feature", "name": "Side", "feature": plane }
+        ]),
+    );
+    let said = "Added “Wall tops, inside” and Side.";
+    assert!(out.summary.contains(said), "{}", out.summary);
+}
+
 /// A step no `part_edit` made says what the documents tell.
 #[test]
 fn every_step_that_changes_a_part_says_so() {

@@ -9,6 +9,7 @@
 //! What a feature holds is not in these schemas: `part_help` serves it for one
 //! kind at a time, so that the tool list stays small.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
@@ -981,6 +982,16 @@ pub struct PartOpHelp {
     pub summary: String,
     pub schema: Value,
     pub example: Value,
+}
+
+/// A feature's name as one of several in a sentence: in quotes when it would
+/// read as more than one, as `Wall tops, inside` and `Nuts and bolts` do.
+#[must_use]
+pub fn listed(name: &str) -> Cow<'_, str> {
+    match name.contains(',') || name.contains(" and ") {
+        true => format!("“{name}”").into(),
+        false => name.into(),
+    }
 }
 
 /// Every op, from its type, with an example each.

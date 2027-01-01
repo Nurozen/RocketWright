@@ -760,11 +760,11 @@ fn summary(out: &PartEditOut, was: Option<&State<'_>>, now: &State<'_>) -> Strin
         (Kind::Deleted, "deleted"),
         (Kind::Rebuilt, "rebuilt"),
     ] {
-        let names: Vec<&str> = (out.features.iter())
+        let names: Vec<_> = (out.features.iter())
             .filter(|f| f.change == kind)
-            .map(|f| f.name.as_str())
+            .map(|f| rw_api::listed(&f.name))
             .collect();
-        match names[..] {
+        match &names[..] {
             [] => {}
             [a] => parts.push(format!("{word} {a}")),
             [a, b] => parts.push(format!("{word} {a} and {b}")),
