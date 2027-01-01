@@ -12,6 +12,7 @@ mod names;
 mod outside;
 mod placed;
 mod refusals;
+mod repeats;
 mod rounds;
 mod rules;
 mod shaping;
