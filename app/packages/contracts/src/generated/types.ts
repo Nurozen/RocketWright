@@ -5730,8 +5730,7 @@ export interface PartSits {
 }
 
 /**
- * What a sketch tool did: one `sketch_tool` of a `part_edit`, or the `tool` of a
- * `part_sketch`.
+ * What a sketch tool did.
  */
 export interface PartSketchChange {
   /**
@@ -5775,8 +5774,7 @@ export interface PartSketchChange {
     [k: string]: unknown | undefined;
   } | null;
   /**
-   * The same solved, for the app's window. Not in an answer of `part_sketch`,
-   * which has it beside this.
+   * The same solved, for the app's window.
    */
   solved?: PartSketchSolved | null;
 }
@@ -5998,7 +5996,7 @@ export interface PartSketchOut {
    */
   frame?: PartSketchFrame | null;
   /**
-   * In answer to a `tool`.
+   * In answer to a `tool`, with `sketch`; `solved` is beside it and not in it.
    */
   change?: PartSketchChange | null;
 }

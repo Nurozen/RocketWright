@@ -77,7 +77,7 @@ pub struct PartSketchOut {
     /// build: see `place`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<PartSketchFrame>,
-    /// In answer to a `tool`.
+    /// In answer to a `tool`, with `sketch`; `solved` is beside it and not in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<PartSketchChange>,
 }
@@ -252,8 +252,7 @@ pub enum PartSketchCurve {
 
 // ---- the op sketch_tool ----------------------------------------------------
 
-/// What a sketch tool did: one `sketch_tool` of a `part_edit`, or the `tool` of a
-/// `part_sketch`.
+/// What a sketch tool did.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PartSketchChange {
     /// The sketch's id.
@@ -285,8 +284,7 @@ pub struct PartSketchChange {
     /// with `part_get`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sketch: Option<Map<String, Value>>,
-    /// The same solved, for the app's window. Not in an answer of `part_sketch`,
-    /// which has it beside this.
+    /// The same solved, for the app's window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solved: Option<Box<PartSketchSolved>>,
 }

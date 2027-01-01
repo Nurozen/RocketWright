@@ -467,7 +467,7 @@
               "type": "null"
             }
           ],
-          "description": "The same solved, for the app's window. Not in an answer of `part_sketch`,\nwhich has it beside this."
+          "description": "The same solved, for the app's window."
         }
       },
       "required": [
@@ -475,7 +475,7 @@
         "status",
         "freedom"
       ],
-      "description": "What a sketch tool did: one `sketch_tool` of a `part_edit`, or the `tool` of a\n`part_sketch`."
+      "description": "What a sketch tool did."
     },
     "PartSketchStatus": {
       "type": "string",
