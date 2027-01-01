@@ -155,3 +155,69 @@ fn rounds_that_meet_get_a_size() {
         assert!(a > 0.4 && a <= 2.0 && (b - 2.0 * a).abs() < 0.11, "{a} {b}");
     });
 }
+
+/// A plate with one corner rounded to 2 mm, 45 degrees of it: the edge at
+/// `(40, 0)` has the straight side `l1` one way and the short round `a1` the
+/// other.
+fn rounded_corner() -> Vec<String> {
+    let (s, x) = (2f64.sqrt(), 38.585_786_437_626_9);
+    let (x1, y1) = (x + 2.0, s);
+    let sketch = format!(
+        r#"
+[[features]]
+id = "f1"
+name = "Plate"
+kind = "sketch"
+on = {XY}
+entities = [
+  {{ id = "p1", type = "point", at = [0, 0] }},
+  {{ id = "p2", type = "point", at = [40, 0] }},
+  {{ id = "p3", type = "point", at = [{x1:?}, {y1:?}] }},
+  {{ id = "p4", type = "point", at = [{x1:?}, 30] }},
+  {{ id = "p5", type = "point", at = [0, 30] }},
+  {{ id = "p6", type = "point", at = [{x:?}, {y1:?}] }},
+  {{ id = "l1", type = "line", start = "p1", end = "p2" }},
+  {{ id = "a1", type = "arc", center = "p6", start = "p2", end = "p3" }},
+  {{ id = "l2", type = "line", start = "p3", end = "p4" }},
+  {{ id = "l3", type = "line", start = "p4", end = "p5" }},
+  {{ id = "l4", type = "line", start = "p5", end = "p1" }},
+]
+"#
+    );
+    vec![sketch, extrude("f2", "f1", "new_body", 10.0)]
+}
+
+/// A chamfer that is longer than the round beside it went on past the end of
+/// the round: 4 mm came out as 11.2.
+#[test]
+fn a_chamfer_is_as_long_as_was_asked() {
+    deep(|| {
+        for overflow in ["keep_edges", "roll_past"] {
+            let of = |d: f64| {
+                feature(
+                    "f9",
+                    "chamfer",
+                    &format!(
+                        "edges = [{{ edge = \"f2:side:a1|f2:side:l1\" }}]\ndistance = \"{d} mm\"\noverflow = \"{overflow}\""
+                    ),
+                )
+            };
+            // From the edge straight to where it ends on the round.
+            let b = sound(&with(rounded_corner(), [of(1.0)]));
+            let far = (b.named().unwrap().iter())
+                .filter(|n| n.kind == RefKind::Vertex && n.name.contains("f9"))
+                .filter_map(|n| n.at)
+                .map(|p| (p[0] - 40.0).hypot(p[1]))
+                .collect::<Vec<_>>();
+            assert_eq!(far.len(), 4, "{:?}", b.named().unwrap());
+            far.iter().for_each(|d| near(*d, 1.0));
+            names_one(
+                &rounded_corner(),
+                &of,
+                &[3.0, 4.0, 5.0],
+                "a distance",
+                1.4..=1.8,
+            );
+        }
+    });
+}

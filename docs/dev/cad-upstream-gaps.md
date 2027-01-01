@@ -9,7 +9,7 @@ are closed.
 | --- | --- | --- |
 | [A pointed nose is not read](#a-pointed-nose-in-a-step-file-is-not-read) | nothing: patched here | a new issue |
 | [A second round that ends on the first](#a-round-that-would-end-on-another-round-is-refused) | a refusal with a smaller radius that works | a comment on their #20515 |
-| [A chamfer longer than the round beside it](#a-chamfer-longer-than-the-round-beside-it-has-unequal-sides) | a chamfer that is too long on one side | a new issue, not yet tried with their program |
+| [A chamfer longer than the round beside it](#a-chamfer-longer-than-the-round-beside-it-has-unequal-sides) | a refusal with a smaller distance that works | a new issue, not yet tried with their program |
 | [Thickening leaves the surface](#thickening-leaves-the-surface-behind) | nothing | a new issue |
 | [A film too thin for the boolean](#what-two-solids-share-has-no-volume-when-it-is-thinner-than-1e-5-mm) | nothing: it is contact | a new issue, not yet tried with their program |
 | [A null read in an unoptimised program](#a-fillet-reads-through-a-null-pointer-when-the-link-is-not-optimised) | nothing: the worker is optimised | not ready, see there |
@@ -129,8 +129,9 @@ comment and not an issue of its own.
 
 New in v0.79.0 in this shape. Before, both sides came out far too long.
 
-*Here:* nothing. The wall's side has the size that was asked for. What a user meets
-is a chamfer that runs too far up the other side, without a word.
+*Here:* `cad/crates/rw-cad/src/blend.rs`, `cuts_as_asked`. Each side is measured and
+a chamfer that is off by more than a hundredth is refused, with the largest
+distance found that is right (test `a_chamfer_is_as_long_as_was_asked`).
 
 > **Chamfer: past a short arc the second side is longer than the distance**
 >

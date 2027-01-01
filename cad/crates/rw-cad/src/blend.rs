@@ -10,16 +10,19 @@
 //! - With `keep_edges`, the far edge of each face beside a rounded edge is where
 //!   it was. The new face may end on it and not pass it.
 //! - The new face touches one of the two faces at least.
+//! - A chamfer ends as far from its edge as was asked. Past a round that is
+//!   shorter than that the kernel has cut three times as far.
 //!
 //! An edge only counts as far where the face ends with it: the rim of a hole
 //! that a round cuts into is no end of the face.
 
+use solidcraft_doc::persistent_name::{Base, FaceName};
 use solidcraft_doc::{ModelBody, ModelState, naming};
 use solidcraft_kernel::query::Query;
 use solidcraft_kernel::{self as kernel, Members};
 
 use crate::fault::{Code, Fault};
-use crate::label::place;
+use crate::label::{place, tidy};
 use crate::trust::suspect;
 use crate::vector::{V3, add, dist, dot, from_vec3, scale, sub, unit, vec3};
 
@@ -36,6 +39,14 @@ const ALONG: [f64; 5] = [0.1, 0.3, 0.5, 0.7, 0.9];
 const BEHIND: usize = 24;
 /// The sag of the chords that stand for an edge, in mm.
 const SAG: f64 = 0.05;
+/// The same where a distance is measured to one.
+const FINE: f64 = 0.001;
+/// How far off a chamfer may be: this much of what was asked, and never less
+/// than [`LEAST_OFF`] mm.
+const OFF: f64 = 0.01;
+const LEAST_OFF: f64 = 0.01;
+/// Where along its edge a chamfer is measured.
+const SECTIONS: [f64; 3] = [0.25, 0.5, 0.75];
 
 /// What was asked for.
 #[derive(Clone, Debug)]
@@ -50,6 +61,9 @@ pub struct Blend {
     pub size: f64,
     /// `fillet` or `chamfer`.
     pub what: &'static str,
+    /// How far from its edge a chamfer ends, one way and the other. `None` where
+    /// the document does not say.
+    pub cuts: Option<[Option<f64>; 2]>,
 }
 
 /// An edge of the body as it was.
@@ -130,6 +144,9 @@ pub fn holds(asked: &Blend, before: &ModelState, after: &ModelState) -> Result<(
         };
         look.far_edges_stay()?;
         look.other_faces_stay(new)?;
+        if let Some(cuts) = asked.cuts {
+            look.cuts_as_asked(new, cuts)?;
+        }
     }
     Ok(())
 }
@@ -280,6 +297,74 @@ impl Look<'_> {
         })
     }
 
+    /// A chamfer is measured in planes square to its edge, from the edge straight
+    /// to where the new face ends: what the kernel takes its distance for.
+    fn cuts_as_asked(&self, new: &ModelBody, asked: [Option<f64>; 2]) -> Result<(), Fault> {
+        let names = naming::face_names(self.old);
+        let cut: Vec<(usize, Vec<Points>)> = (naming::face_names(new).iter().enumerate())
+            .filter(|(_, name)| !names.contains(name))
+            .filter(|(_, name)| {
+                let parsed = FaceName::parse(name).ok();
+                parsed.is_some_and(|n| matches!(n.base, Base::Blend { .. }))
+            })
+            .map(|(f, _)| {
+                let around = kernel::face_edge_indices(&new.body, f).into_iter();
+                let points = around.filter_map(|e| self.now.edge_points(e, FINE));
+                let own = points.map(|all| all.into_iter().map(|(_, p)| from_vec3(p)).collect());
+                (f, own.collect())
+            })
+            .collect();
+        for e in &self.rounded {
+            let Some([a, b]) = self.was.edge_interval(e.at) else {
+                continue;
+            };
+            let (mut wrong, mut right) = (None, false);
+            for k in SECTIONS {
+                let Some((p, way)) = self.was.edge_at(e.at, a + k * (b - a)) else {
+                    continue;
+                };
+                let (p, way) = (from_vec3(p), from_vec3(way));
+                let Some(ends) = (cut.iter())
+                    .filter_map(|(f, around)| ends(&self.now, *f, around, p, way))
+                    .min_by(nearer)
+                else {
+                    continue;
+                };
+                let crowded = (self.rounded.iter())
+                    .any(|o| o.at != e.at && o.near(p) < 3.0 * self.asked.size);
+                match self.off(ends, asked, crowded) {
+                    None => right = true,
+                    off => wrong = wrong.or(off),
+                }
+            }
+            if let (Some([got, want]), false) = (wrong, right) {
+                let why = format!(
+                    "it would end {} mm from the edge where {} mm was asked",
+                    tidy(got),
+                    tidy(want)
+                );
+                return Err(self.too_large(e, &why));
+            }
+        }
+        Ok(())
+    }
+
+    /// The end that is not where it was asked to be, and where that is. Which of
+    /// the two sides is which was looked at before ([`crate::solids::lies_wrong`]).
+    fn off(&self, ends: [f64; 2], asked: [Option<f64>; 2], crowded: bool) -> Option<[f64; 2]> {
+        let off = |got: f64, want: Option<f64>| {
+            let want = want?;
+            let most = (OFF * want).max(LEAST_OFF);
+            // Two chamfers that meet end where they meet, and one that may run
+            // over the next edge ends past it.
+            let short = self.asked.keep && !crowded && got < want - most;
+            (got > want + most || short).then_some([got, want])
+        };
+        let way = |[a, b]: [f64; 2]| off(a, asked[0]).or_else(|| off(b, asked[1]));
+        let first = way(ends)?;
+        way([ends[1], ends[0]]).map(|_| first)
+    }
+
     fn other_faces_stay(&self, new: &ModelBody) -> Result<(), Fault> {
         let body = &self.old.body;
         let names = naming::face_names(self.old);
@@ -328,4 +413,35 @@ impl Look<'_> {
 fn normal(q: &Query<'_>, face: usize, p: V3) -> Option<V3> {
     let uv = q.face_uv(face, vec3(p), 10.0 * ON)?;
     unit(from_vec3(q.face_normal(face, uv)?))
+}
+
+/// An edge of a face, by its points.
+type Points = Vec<V3>;
+
+/// How far from `p` the piece of a chamfer `f` nearest to it ends both ways, in
+/// the plane through `p` square to `way`: a straight line there. `around` has the
+/// points of each of its edges. Nothing where it ends in a tip.
+fn ends(q: &Query<'_>, f: usize, around: &[Points], p: V3, way: V3) -> Option<[f64; 2]> {
+    let mut all: Vec<(f64, V3)> = Vec::new();
+    for w in around.iter().flat_map(|e| e.windows(2)) {
+        let (a, b) = (dot(sub(w[0], p), way), dot(sub(w[1], p), way));
+        if (a <= 0.0) != (b <= 0.0) {
+            let x = add(w[0], scale(sub(w[1], w[0]), a / (a - b)));
+            all.push((dist(x, p), x));
+        }
+    }
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (near, a) = *all.first()?;
+    // The same plane cuts a ring on its other side too.
+    let on = |b: V3| {
+        let at = [0.25, 0.5, 0.75].map(|k| add(a, scale(sub(b, a), k)));
+        at.into_iter().all(|x| q.face_contains(f, vec3(x), ON))
+    };
+    let far = all[1..].iter().filter(|(_, b)| dist(a, *b) > ON && on(*b));
+    let far = far.max_by(|x, y| dist(a, x.1).total_cmp(&dist(a, y.1)))?;
+    Some([near, far.0])
+}
+
+fn nearer(a: &[f64; 2], b: &[f64; 2]) -> std::cmp::Ordering {
+    a[0].min(a[1]).total_cmp(&b[0].min(b[1]))
 }

@@ -757,6 +757,7 @@ pub fn blend(f: &Fields<'_>, spots: Vec<(usize, usize)>, size: f64, what: &'stat
         keep: f.choice("overflow") != "roll_past",
         size,
         what,
+        cuts: None,
     }
 }
 
@@ -800,8 +801,16 @@ fn chamfer(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         });
     }
     plan.edges = edges;
-    let size = f.number("distance").max(f.number("second_distance"));
-    plan.blend = Some(blend(f, spots, size, "chamfer"));
+    let sides = f.number("distance").max(f.number("second_distance"));
+    let second = match size {
+        "two_distances" => Some(f.number("second_distance")),
+        "distance_angle" => None,
+        _ => Some(f.number("distance")),
+    };
+    plan.blend = Some(Blend {
+        cuts: Some([Some(f.number("distance")), second]),
+        ..blend(f, spots, sides, "chamfer")
+    });
     Ok(plan)
 }
 

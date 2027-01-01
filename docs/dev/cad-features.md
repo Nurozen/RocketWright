@@ -46,6 +46,8 @@ it is on, so each one is held against the part as it was (`blend.rs`,
 - A face that does not touch a rounded edge is still there.
 - The new face touches one of the two faces beside its edge. With `keep_edges`
   (`overflow`) it also leaves the far edge of each of them where it is.
+- A chamfer ends as far from its edge as was asked, to a hundredth, in planes
+  square to the edge. With `roll_past` it may end nearer, past the end of its face.
 
 One that fails, by these or by the kernel, is tried again in smaller sizes, and
 the hint names the largest that came out, to two figures, and `roll_past` where
