@@ -238,6 +238,43 @@ fn a_part_outside_its_tube_does_not_fit_it() {
     assert_eq!(r.solids.unwrap().fits, []);
 }
 
+/// The outer wall of a tube in the rocket is not the outside of the rocket. A
+/// part put there is held to the tube around both, however far out it is.
+#[test]
+fn a_part_on_the_wall_of_a_tube_inside_does_not_go_through_the_body() {
+    let (_d, _, mut s) = project("so-through", &[("a", cube("10 mm", ""))]);
+    let on = |mount: Value| {
+        let mut one = add("one", "a", "0 mm");
+        one["value"]["attach"] = json!({ "to": "mount.fore", "at": "fore", "offset": "20 mm" });
+        one["value"]["mount"] = mount;
+        one
+    };
+    let held = |s: &mut Session, what: &str| {
+        let r = usual(s);
+        let codes = || r.diagnostics.iter().map(|d| d.code.as_str());
+        assert!(codes().any(|c| c == "RW-E159"), "{what}: {:?}", found(&r));
+        let fits = &r.solids.as_ref().unwrap().fits;
+        let [fit] = &fits[..] else {
+            panic!("{what}: {fits:?}")
+        };
+        assert_eq!(fit.tube, "body", "{what}");
+        assert!(fit.clearance.unwrap() < 0.0, "{what}: {fit:?}");
+    };
+    let out = |z: &str| json!({ "on": "mount.outer", "offset": { "z": z } });
+    // Its middle is in the bore of the body, then no longer.
+    patch(&mut s, json!([material(), on(out("8 mm"))])).unwrap();
+    held(&mut s, "8 mm");
+    for z in ["12 mm", "30 mm"] {
+        let to = json!([{ "op": "replace", "path": "/c/one/mount", "value": out(z) }]);
+        patch(&mut s, to).unwrap();
+        held(&mut s, z);
+    }
+    // The same on the body is where it was meant to be.
+    let to = json!([{ "op": "replace", "path": "/c/one/mount/on", "value": "body.outer" }]);
+    patch(&mut s, to).unwrap();
+    assert_eq!(usual(&mut s).solids.unwrap().fits, []);
+}
+
 /// What hangs on a motor tube and is beside it is in the tube around both.
 #[test]
 fn a_part_beside_an_inner_tube_is_held_to_the_one_around_it() {

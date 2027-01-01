@@ -438,8 +438,9 @@ The findings are ordinary diagnostics, and the numbers behind them are
     solids, which the worker does not have.
   - The tube is the nearest one above the part that has the part's middle in its
     bore: what hangs on a motor tube may be beside it. A part that is in none is
-    measured against the last, unless it, or what it is fixed to, was put on an
-    outer wall (`meant_outside`). `RW-W152` is the static check's and goes by
+    measured against the last, unless it, or what it is fixed to, was put on the
+    outside of the airframe (`meant_outside`): the outer wall of a tube inside is
+    not that. `RW-W152` is the static check's and goes by
     where the part is, not by `attach`.
   - `RW-E159` goes by `tube_clearance`. What is in the tube and in the way is
     `RW-E158`, once.

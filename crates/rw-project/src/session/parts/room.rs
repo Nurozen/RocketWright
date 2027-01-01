@@ -75,8 +75,8 @@ pub(super) fn in_bore(a: &Body<'_>, tube: &EvalComponent, g: &ComponentGeometry)
 }
 
 /// Whether somebody put `c` on the outside of the rocket: it, or what it is
-/// fixed to, is on the outer side of a component. Any other part that is outside
-/// its tube has got there by mistake.
+/// fixed to, is on the outer side of the airframe. Any other part that is outside
+/// its tube has got there by mistake, also one on the outer wall of a tube inside.
 fn meant_outside(model: &EvaluatedModel, c: &EvalComponent) -> bool {
     let mut open = vec![c.id.as_str()];
     let mut seen: Vec<&str> = Vec::new();
@@ -94,8 +94,10 @@ fn meant_outside(model: &EvaluatedModel, c: &EvalComponent) -> bool {
         if let EvalShape::Part(p) = &c.shape {
             if let Some(m) = &p.mount {
                 let on = model.components.iter().find(|c| c.id == m.on);
-                let is_part = on.is_some_and(|c| matches!(c.shape, EvalShape::Part(_)));
-                if !is_part && (m.face || m.at == OUTER) {
+                let airframe = on.is_some_and(|c| {
+                    c.containment == AnchorKind::Axial && !matches!(c.shape, EvalShape::Part(_))
+                });
+                if airframe && (m.face || m.at == OUTER) {
                     return true;
                 }
                 open.push(&m.on);
