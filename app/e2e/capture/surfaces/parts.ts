@@ -384,7 +384,7 @@ export function readAgentWork(): AgentWork {
 }
 
 /** A step's card in the conversation (runs in each frame of the pane); null in a frame that is none. */
-export function readChatCard(): { title: string; rows: Record<string, string>; whole: boolean; picture: StepPicture | null } | null {
+export function readChatCard(): { title: string; step: number; rows: Record<string, string>; whole: boolean; picture: StepPicture | null } | null {
   const root = document.querySelector('[data-tool="part_edit"]');
   if (root === null) return null;
   const text = (sel: string) => root.querySelector(sel)?.textContent?.trim() ?? "";
@@ -404,7 +404,7 @@ export function readChatCard(): { title: string; rows: Record<string, string>; w
     }
   };
   const picture = img === null || img.naturalWidth === 0 ? null : { w: img.naturalWidth, h: img.naturalHeight, ground: ground(img) };
-  return { whole, picture, title: text('[data-testid="rw.step-card.title"]'), rows: Object.fromEntries(list.flatMap((name, i) => (i % 2 === 0 ? [[name.toLowerCase(), list[i + 1] ?? ""]] : []))) };
+  return { whole, picture, title: text('[data-testid="rw.step-card.title"]'), step: Number(/Step (\d+)/.exec(root.textContent ?? "")?.[1] ?? 0), rows: Object.fromEntries(list.flatMap((name, i) => (i % 2 === 0 ? [[name.toLowerCase(), list[i + 1] ?? ""]] : []))) };
 }
 
 /** What the conversation cuts of its tool rows, each by its text (runs in the pane's guest). The app has the rows wrap (`apps/desktop/src/paneStyle.ts`). */
@@ -447,7 +447,8 @@ export async function openTold(ctx: DriveContext, page: "s-parts-studio" | "s-pa
   const deadline = Date.now() + 30_000;
   const whole = Date.now() + 10_000;
   for (;;) {
-    const cards = ((await ctx.guest?.()?.evaluateFrames(readChatCard, null)) ?? []).filter((c) => c !== null);
+    // A pane lists its frames in the order they came up, which is not always the conversation's.
+    const cards = ((await ctx.guest?.()?.evaluateFrames(readChatCard, null)) ?? []).filter((c) => c !== null).toSorted((a, b) => a.step - b.step);
     const missing = told.filter((t) => !cards.some((c) => c.title === t.title && (c.rows["expected"] ?? "") !== "" && (c.rows["measured"] ?? "") !== ""));
     // Now and then the conversation misses what height a card asked for last, and keeps it cut: the capture's record says so.
     const cut = cards.filter((c) => !c.whole).map((c) => c.title);

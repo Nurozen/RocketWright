@@ -544,6 +544,9 @@ export async function moveWireHoles(hand: Hand): Promise<void> {
       await hand.row("Wire hole position").dblclick();
       await expect(size.filter({ hasText: /^15$/ })).toHaveCount(1, SLOW);
       await hand.solved();
+      // The part behind it is the one without the holes this sketch makes.
+      await expect(page.getByTestId("parts.view")).toHaveAttribute("data-showing", "before", SLOW);
+      await expect(page.getByTestId("parts.view")).toHaveAttribute("data-state", "ready", SLOW);
     });
     await hand.step("change the size 15 to 20", async () => {
       await size.filter({ hasText: /^15$/ }).dblclick();
