@@ -659,6 +659,7 @@ impl Session {
     fn check(&self, model: &EvaluatedModel, known: &BTreeMap<String, String>) -> CheckReport {
         let resolve = self.motor_resolver(model);
         let mut extra = self.external_diags();
+        extra.append(&mut self.wrong_cad_settings(known));
         let solids = self.solids(model, known, &AskedOpenings::default());
         let solids = solids.map(|mut l| {
             extra.append(&mut l.diagnostics);
@@ -951,7 +952,10 @@ impl Session {
                 Some(SourceKind::Body) => rw_part::bodies::named(path).err().unwrap_or_default(),
                 Some(SourceKind::Rocket(..)) | None => {
                     match parse_source_with_warnings(path, text) {
-                        Ok((_, warnings)) => warnings,
+                        Ok((doc, mut found)) => {
+                            found.extend(parts::wrong_settings(path, &doc));
+                            found
+                        }
                         Err(ds) => ds,
                     }
                 }

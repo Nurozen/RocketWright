@@ -2,7 +2,7 @@
 //! takes every solid for the box round it (`double: solids`), so the numbers
 //! here are those of cubes.
 
-use rw_api::DesignCheckIn;
+use rw_api::{DesignCheckIn, ProjectValidateIn};
 use rw_check::{CheckReport, SolidMeets, SolidsState};
 use rw_model::PatchOp;
 use rw_part::worker::SolidAsk;
@@ -770,4 +770,41 @@ fn an_answer_that_is_lost_ends_the_command_and_the_filler() {
     let r = s.report.clone();
     let why = found(&r);
     assert!(why.iter().any(|(c, _)| *c == "RW-W158"), "{why:?}");
+}
+
+/// A limit nobody can wait for is said to be wrong, by a check and by the check
+/// of the files, in a project with or without a custom part. It stops nothing.
+#[test]
+fn a_time_limit_past_a_day_is_wrong() {
+    for with_part in [true, false] {
+        let parts = [("a", cube("10 mm", ""))];
+        let (_d, _, mut s) = project("so-timeout", &parts[..usize::from(with_part)]);
+        for (limit, bad) in [
+            ("1e30 s", true),
+            ("1e19 s", true),
+            ("86401 s", true),
+            ("86400 s", false),
+        ] {
+            patch(&mut s, setting("timeout", json!(limit))).unwrap();
+            let r = usual(&mut s);
+            let told = |ds: &[rw_model::diag::Diagnostic]| {
+                let mut of_it = ds
+                    .iter()
+                    .filter(|d| d.path.as_deref() == Some("/project/cad/timeout"));
+                let one = of_it.next().map(|d| d.message.clone());
+                assert!(of_it.next().is_none());
+                assert_eq!(
+                    one.is_some_and(|m| m.contains("longer than a day")),
+                    bad,
+                    "{limit}"
+                );
+            };
+            told(&r.diagnostics);
+            let valid = Command::ProjectValidate(ProjectValidateIn { files: Vec::new() });
+            match s.execute(&valid, &ctx()).unwrap() {
+                Response::ProjectValidate(v) => told(&v.diagnostics),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
 }

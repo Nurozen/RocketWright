@@ -17,6 +17,8 @@ use super::{CadConfig, CadRole, PASSED_ENV, memory, unavailable};
 
 /// How often a running request's memory is looked at.
 const POLL: Duration = Duration::from_millis(50);
+/// What stands in for a limit no clock can count to.
+const FOREVER: Duration = Duration::from_secs(365 * 24 * 3600);
 /// How long an ending worker gets before it is killed.
 const GRACE: Duration = Duration::from_secs(2);
 /// How much of the end of the worker's stderr an error carries.
@@ -149,7 +151,9 @@ impl Worker {
         limit: Duration,
         memory_limit: u64,
     ) -> Result<(Box<RawValue>, Vec<u8>), CadError> {
-        let deadline = Instant::now() + limit;
+        let now = Instant::now();
+        // A limit beyond what the clock counts is as good as none.
+        let deadline = now.checked_add(limit).unwrap_or(now + FOREVER);
         if self.pipe.as_ref().is_none_or(|p| p.send(message).is_err()) {
             return Err(self.died(what));
         }

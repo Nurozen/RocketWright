@@ -584,7 +584,7 @@ refuses to limit a process:
 
 | Limit | Value | Then |
 | --- | --- | --- |
-| One request | 120 s, or `timeout` of `[cad]` in `rocketwright.toml` | The worker is killed, the caller gets `cad_deadline`, the next request starts another |
+| One request | 120 s, or `timeout` of `[cad]` in `rocketwright.toml`, a day at most (a longer one is a finding of the check, and not used) | The worker is killed, the caller gets `cad_deadline`, the next request starts another |
 | Memory | 4 GB, or `memory_mb` of `[cad]` (256 at least) | The same, with `cad_memory`; polled every 50 ms, so it can be passed for a moment |
 | From start to greeting | 30 s | `cad_deadline` |
 | Nothing to do | 300 s | The worker ends |

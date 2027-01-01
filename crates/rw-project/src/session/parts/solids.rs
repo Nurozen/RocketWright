@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use rw_api::{ApiError, ApiErrorCode, Origin};
 use rw_check::{
@@ -22,6 +23,7 @@ use rw_geom::{ComponentGeometry, Geometry};
 use rw_model::anchors::inner_radius;
 use rw_model::diag::Diagnostic;
 use rw_model::parts::{PartUse, Rocket};
+use rw_model::source::parse_source_with_warnings;
 use rw_model::{
     CadSettings, EvalComponent, EvalShape, EvaluatedModel, MountStatus, PartStatus, PlacedPart,
     SourceDoc, SourceSet,
@@ -40,6 +42,7 @@ use super::shapes::{self, Taken};
 use super::{BuildTicket, Missing, Session, Task, err, room, with_hint};
 use crate::cad::{CadError, CadRole};
 use crate::export_parts::six;
+use crate::layout::MANIFEST;
 use crate::store::TomlStore;
 
 /// How far from the mouth of an opening something covers it, in mm (R9.1).
@@ -106,27 +109,43 @@ pub(in crate::session) struct Looked {
     pub unknown: Vec<String>,
 }
 
+/// The longest `timeout` there is: a day.
+const LONGEST: Duration = Duration::from_secs(24 * 3600);
+
 /// The settings of the project's manifest, and what cannot be read in them.
 struct Settings {
     limits: SolidLimits,
-    timeout: Option<f64>,
+    timeout: Option<Duration>,
     memory_mb: Option<u32>,
     wrong: Vec<Diagnostic>,
 }
 
+/// What cannot be read in the `[cad]` table of `doc`, if that is the manifest.
+pub(in crate::session) fn wrong_settings(path: &str, doc: &SourceDoc) -> Vec<Diagnostic> {
+    match doc {
+        SourceDoc::Project(m) => (m.cad.as_ref())
+            .map(|cad| settings_in(path, cad).wrong)
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
 fn settings(sources: &SourceSet) -> Settings {
+    let manifest = sources.docs.iter().find_map(|(path, d)| match d {
+        SourceDoc::Project(m) => Some((path, m.cad.as_ref()?)),
+        _ => None,
+    });
+    let none = CadSettings::default();
+    let (path, cad) = manifest.map_or(("", &none), |(path, cad)| (path.as_str(), cad));
+    settings_in(path, cad)
+}
+
+fn settings_in(path: &str, cad: &CadSettings) -> Settings {
     let mut out = Settings {
         limits: SolidLimits::default(),
         timeout: None,
         memory_mb: None,
         wrong: Vec::new(),
-    };
-    let manifest = sources.docs.iter().find_map(|(path, d)| match d {
-        SourceDoc::Project(m) => Some((path, m.cad.as_ref()?)),
-        _ => None,
-    });
-    let Some((path, cad)) = manifest else {
-        return out;
     };
     let CadSettings {
         clearance,
@@ -147,7 +166,7 @@ fn settings(sources: &SourceSet) -> Settings {
                 format!("`{name}` of [cad]: {message}"),
             )
             .with_hint("write a quantity with its unit, like \"0.2 mm\"");
-            d.file = Some(path.clone());
+            d.file = Some(path.to_owned());
             wrong.push(d);
         }
     };
@@ -162,8 +181,17 @@ fn settings(sources: &SourceSet) -> Settings {
         set("bed", si(&Some(side.clone())), &mut out.limits.bed[i]);
     }
     let mut seconds = 0.0;
-    set("timeout", si(timeout), &mut seconds);
-    out.timeout = (seconds > 0.0).then_some(seconds);
+    let time = match si(timeout) {
+        Ok(Some(s)) if s > LONGEST.as_secs_f64() => Err((
+            rw_model::diag::E_UNIT_SYNTAX,
+            "it is longer than a day, which is the most a build may take".to_owned(),
+        )),
+        time => time,
+    };
+    set("timeout", time, &mut seconds);
+    out.timeout = (seconds > 0.0)
+        .then(|| Duration::try_from_secs_f64(seconds).ok())
+        .flatten();
     out.memory_mb = *memory_mb;
     out.wrong = wrong;
     out
@@ -812,9 +840,25 @@ impl Session {
         let s = settings(store.sources());
         let rocket = Rocket::new(self.library.eval_sources(store.sources()), model);
         let mut looked = look(store, &rocket, model, &self.at_hand(), &s.limits, openings);
-        looked.diagnostics.extend(s.wrong);
         (self.parts.cache).keep_for_report(std::mem::take(&mut looked.asked));
         Some(looked)
+    }
+
+    /// What cannot be read in the `[cad]` table of the files `known`. Said of any
+    /// project: a worker is limited by it before there is a part.
+    pub(in crate::session) fn wrong_cad_settings(
+        &self,
+        known: &BTreeMap<String, String>,
+    ) -> Vec<Diagnostic> {
+        if *known == *self.known {
+            return settings(self.store.sources()).wrong;
+        }
+        let Some(text) = known.get(MANIFEST) else {
+            return Vec::new();
+        };
+        parse_source_with_warnings(MANIFEST, text)
+            .map(|(doc, _)| wrong_settings(MANIFEST, &doc))
+            .unwrap_or_default()
     }
 
     /// The printer's bed as the manifest has it, in mm.
@@ -825,10 +869,8 @@ impl Session {
     /// Gives the CAD worker what the manifest says it may take.
     pub(in crate::session) fn limit_worker(&self) {
         let s = settings(self.store.sources());
-        self.cad.limit(
-            s.timeout.map(std::time::Duration::from_secs_f64),
-            s.memory_mb.map(|mb| u64::from(mb) << 20),
-        );
+        self.cad
+            .limit(s.timeout, s.memory_mb.map(|mb| u64::from(mb) << 20));
     }
 
     /// Fails and leaves a ticket when a command that may wait does without an
