@@ -508,7 +508,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
                 ? "ready"
                 : "loading";
   const count = doc === null ? null : other === null ? bodiesOf(doc) : other.bodies;
-  const at0 = bar === null ? null : bar === "" ? "the start" : (features?.find((f) => f.id === bar)?.name ?? "");
+  const at0 = bar === null ? null : bar === "" ? "the start" : `“${features?.find((f) => f.id === bar)?.name ?? ""}”`;
   const range = drawn === null ? null : sectionRange(drawn.box, section.axis);
   const cutAt = drawn === null ? 0 : sectionAt(drawn.box, section);
   const step = range === null ? 1 : sliderStep(range.max - range.min);
