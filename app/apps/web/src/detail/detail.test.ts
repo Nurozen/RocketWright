@@ -4,20 +4,20 @@
  * (provenance, base proxy, picking, undo, model untouched), exploded
  * spacing rules, and the page-01 framing preset with its leader labels.
  */
-import { readFileSync, type Pose } from "node:fs";
-import type { EvaluatedModel, type Pose } from "@rw/contracts";
-import { GLTFLoader, type Pose } from "three/addons/loaders/GLTFLoader.js";
+import { readFileSync } from "node:fs";
+import type { EvaluatedModel } from "@rw/contracts";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as THREE from "three/webgpu";
-import { describe, expect, it, type Pose } from "vitest";
-import { glbModelHash, type Pose } from "../viewport/glb-source.ts";
-import { explodeOffsets, type Pose } from "../viewport/explode.ts";
-import { labelsDisjoint, layoutLabels, type Pose } from "../viewport/labels.ts";
-import { AssemblyModel, pickPart, type Pose } from "../viewport/scene.ts";
-import { chamferedPrism, filletPolyline, gridSurface, revolve, tubeProfile, type Pose } from "./bevel.ts";
-import { bayHardware, threadedRod, type Pose } from "./hardware.ts";
-import { lookFor, type Pose } from "../viewport/materials.ts";
-import { DetailMaterials, type Pose } from "./looks.ts";
-import { bundleGeometry, bundleRadius, parachuteDetail, type BundleOptions, type Pose } from "./parachute.ts";
+import { describe, expect, it } from "vitest";
+import { glbModelHash } from "../viewport/glb-source.ts";
+import { explodeOffsets } from "../viewport/explode.ts";
+import { labelsDisjoint, layoutLabels } from "../viewport/labels.ts";
+import { AssemblyModel, pickPart } from "../viewport/scene.ts";
+import { chamferedPrism, filletPolyline, gridSurface, revolve, tubeProfile } from "./bevel.ts";
+import { bayHardware, threadedRod } from "./hardware.ts";
+import { lookFor } from "../viewport/materials.ts";
+import { DetailMaterials } from "./looks.ts";
+import { bundleGeometry, bundleRadius, parachuteDetail, type BundleOptions } from "./parachute.ts";
 import {
   applyDetail,
   defaultDetailRegistry,
@@ -30,6 +30,7 @@ import {
   projectFraction,
   type Vec3,
 } from "./registry.ts";
+import type { Pose } from "./framing.ts";
 
 const repo = new URL("../../../../../", import.meta.url);
 const glbBytes = readFileSync(new URL("app/apps/web/public/fixtures/contract-vehicle.glb", repo));
