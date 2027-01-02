@@ -14,9 +14,12 @@
   model diff when it has one). part_edit is the whole proof of the step: a row
   for what the call expected and one for what the part measures, the picture of
   the part cut open where the step changed it with a key to its teal, and the new issues, in the words and
-  the numbers of the app's Parts page; when it was refused, the reasons. With its
-  picture it stays at about 300 px, and less for a part that is lower than wide, so that a step and what is said of it are seen
-  together. The title
+  the numbers of the app's Parts page; when it was refused, the reasons. The picture,
+  cropped to the part, stands beside the numbers, so that such a card is at most about
+  200 px high in the pane (352 px wide) and the request, the step and what is said of
+  it are seen together. What may be long (threads, sketches, issues that are there)
+  has the card's whole width under them, and the numbers of the rocket that changed are
+  a line that opens. The title
   wraps: a step is known by its title, so it is never cut. With nothing to list under the head (no
   changed metric, no diagnostic), the card is one row (data-form="compact"):
   the title over the subtitle with the status, and Compare at the row's
@@ -50,7 +53,7 @@
   .title { font-weight: 600; font-size: 14.5px; overflow-wrap: anywhere; }
   .subtitle { color: var(--rw-muted); font-size: 12.5px; overflow-wrap: anywhere; }
   /* part_edit: Compare and the check are on the subtitle's line, so that the proof of a step fits a turn. */
-  .card[data-tool="part_edit"][data-form="full"] { padding: 12px 14px; }
+  .card[data-tool="part_edit"][data-form="full"] { padding: 10px 14px; }
   .line { display: flex; align-items: center; gap: 8px; min-height: 28px; }
   .line .subtitle { flex: 1; min-width: 0; }
   .line .compare { padding: 2px 10px; }
@@ -74,10 +77,33 @@
   .facts dt { color: var(--rw-muted); padding-right: 12px; }
   .facts dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .facts dd[data-issues="some"] { color: var(--rw-warning); }
-  .picture { display: block; width: 100%; max-height: 112px; margin: 2px 0 8px; object-fit: contain; border: 1px solid var(--rw-border); border-radius: calc(var(--rw-radius) - 2px); background: #171c20; /* the ground it is drawn on (draw3d.rs) */ }
-  .picture:has(+ .key-of) { margin-bottom: 4px; }
-  .key-of { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--rw-muted); font-size: 11.5px; line-height: 1.3; }
+  /* Whether the part measures what was expected of it: a mark that is read out as the words after the slash. */
+  .facts dd[data-verdict="met"]::after { content: " ✓"; content: " ✓" / ", as expected"; color: var(--rw-ring); font-weight: 600; }
+  .facts dd[data-verdict="missed"]::after { content: " ✕"; content: " ✕" / ", not as expected"; color: var(--rw-danger); font-weight: 600; }
+  .shown { margin: 2px 0 8px; }
+  .picture { display: block; width: 100%; height: 112px; object-fit: contain; object-view-box: var(--rw-part, none); border: 1px solid var(--rw-border); border-radius: calc(var(--rw-radius) - 2px); background: #171c20; /* the ground it is drawn on (draw3d.rs) */ }
+  /* The picture of a part beside its numbers, at every width. */
+  .card:has(> .numbers + .shown) { display: grid; grid-template-columns: minmax(0, 1fr) clamp(104px, 42%, 220px); grid-template-rows: auto auto auto 1fr; column-gap: 12px; }
+  .card:has(> .numbers + .shown) > * { grid-column: 1 / -1; }
+  .card:has(> .numbers + .shown) > .numbers { grid-column: 1; }
+  .card:has(> .numbers + .shown) > .shown { grid-column: 2; grid-row: 2 / span 3; margin: 6px 0 0; }
+  .numbers:has(+ .shown) { display: block; line-height: 1.3; }
+  .card[data-tool="part_edit"] .numbers:has(+ .shown) dt { padding: 0; font-size: 12px; }
+  .card[data-tool="part_edit"] .numbers:has(+ .shown) dd { padding: 0 0 5px; border-top: 0; }
+  .numbers + .shown > .picture { height: 88px; }
+  /* That there is no issue is a word, and has room under the numbers. */
+  .card:has(> .numbers + .shown) > .issues:has(> [data-issues="none"]) { grid-column: 1; grid-row: 3; grid-template-columns: max-content minmax(0, 1fr); align-content: start; }
+  .shown ~ .issues:has(> [data-issues="none"]) > * { border-top: 0; }
+  .card[data-tool="part_edit"] .shown ~ .issues:has(> [data-issues="none"]) > * { padding: 0 10px 0 0; }
+  .card:has(> .numbers + .shown) > .made, .card:has(> .numbers + .shown) > .issues:has(> [data-issues="some"]) { margin-top: 6px; }
+  .key-of { display: flex; align-items: baseline; gap: 6px; margin: 4px 0 0; color: var(--rw-muted); font-size: 11.5px; line-height: 1.3; }
   .key-of::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 2px; background: #4fd8cc; /* what the step made or changed (step_picture.rs) */ }
+  .rocket { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--rw-border); }
+  .rocket > summary { width: fit-content; cursor: pointer; color: var(--rw-muted); font-size: 12.5px; }
+  .rocket > summary:hover, .rocket > summary:focus-visible { color: var(--rw-ring); }
+  .rocket > .changes { margin-top: 6px; }
+  /* Closed, it has room there too. */
+  .card:has(> .numbers + .shown) > .issues:has(> [data-issues="none"]) ~ .rocket:not([open]) { grid-column: 1; grid-row: 4; margin-top: 2px; padding: 0; border: 0; }
   .more, .empty { color: var(--rw-muted); font-size: 12.5px; margin-top: 8px; }
   .diag { margin-top: 8px; font-size: 12.5px; color: var(--rw-warning); }
   .actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
@@ -108,7 +134,7 @@
   const notify = (method, params) => post({ jsonrpc: "2.0", method, params });
 
   const BASES = ["component_add", "part_place", "part_edit", "part_import_body", "component_remove", "model_patch", "import_file", "history_restore", "history_show"];
-  const st = { ctx: {}, args: {}, result: undefined, picture: undefined };
+  const st = { ctx: {}, args: {}, result: undefined, picture: undefined, open: false };
   const MAX_ROWS = 6;
 
   function baseTool() {
@@ -283,8 +309,19 @@
     const e = st.args.expect && typeof st.args.expect === "object" ? st.args.expect : {};
     const rows = [["Expected", expected(e)]];
     if (sc.numbers) rows.push(["Measured", measured(sc.numbers, e)]);
-    if (!sc.refused) rows.push(["Thread", threads(sc.features)], ["Sketch", sketches(sc)]);
     return rows.filter((r) => r[1] !== "");
+  }
+  function madeRows(tool, sc) {
+    if (tool !== "part_edit" || sc.refused) return [];
+    return [["Thread", threads(sc.features)], ["Sketch", sketches(sc)]].filter((r) => r[1] !== "");
+  }
+  // The engine compares the two, and writes no edit whose part is not what the
+  // call expected. An edit that was refused for another reason has no verdict, nor
+  // one that may have been for the state of a feature, which is not in these rows.
+  function verdict(sc, rows) {
+    if (rows.length < 2) return undefined;
+    if (!sc.refused) return "met";
+    return sc.refused.reason === "expect" && Object.keys(st.args.expect.features || {}).length === 0 ? "missed" : undefined;
   }
 
   // What the edit brought that was not there before: problems of the part, then
@@ -333,6 +370,42 @@
     }
   }
 
+  // The session draws for a card's whole width. In less it is the part that is to
+  // be seen and not the ground beside it: what differs from the picture's corner,
+  // and a little round it. A browser without object-view-box shows all of it.
+  const ROUND = 6;
+  function cropToPart(img) {
+    const [w, h] = [img.naturalWidth, img.naturalHeight];
+    const canvas = el("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const to = w > 0 && h > 0 ? canvas.getContext("2d", { willReadFrequently: true }) : null;
+    if (!to) return;
+    to.drawImage(img, 0, 0);
+    const px = to.getImageData(0, 0, w, h).data;
+    let [left, top, right, bottom] = [w, h, 0, 0];
+    for (let y = 0, i = 0; y < h; y++) {
+      for (let x = 0; x < w; x++, i += 4) {
+        if (Math.abs(px[i] - px[0]) + Math.abs(px[i + 1] - px[1]) + Math.abs(px[i + 2] - px[2]) < 24) continue;
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x + 1);
+        bottom = Math.max(bottom, y + 1);
+      }
+    }
+    if (right === 0) return;
+    const off = (n) => `${Math.max(0, n - ROUND)}px`;
+    img.style.setProperty("--rw-part", `inset(${off(top)} ${off(w - right)} ${off(h - bottom)} ${off(left)})`);
+  }
+
+  // The picture in words, for who does not see it: what it shows, and what the step did to it by name.
+  function pictureText(sc) {
+    const did = (Array.isArray(sc.features) ? sc.features : []).filter((f) => f && f.name && (f.change === "added" || f.change === "changed")).map((f) => `${f.name} (${f.change})`);
+    const more = did.length - MAX_ROWS;
+    const named = did.slice(0, MAX_ROWS).join(", ") + (more > 0 ? ` and ${more} more` : "");
+    return `${typeof sc.part === "string" ? sc.part : "The part"} after this step, cut open${named && `. Made or changed: ${named}`}`;
+  }
+
   const SVG = "http://www.w3.org/2000/svg";
   function svg(tag, attrs) {
     const e = document.createElementNS(SVG, tag);
@@ -348,9 +421,9 @@
     return icon;
   }
 
-  function facts(testid, rows) {
-    const list = el("dl", "facts");
-    list.setAttribute("data-testid", testid);
+  function facts(name, rows) {
+    const list = el("dl", `facts ${name}`);
+    list.setAttribute("data-testid", `rw.step-card.${name}`);
     for (const [name, value] of rows) list.append(el("dt", "", name), el("dd", "", value));
     return list;
   }
@@ -377,10 +450,11 @@
     const imported = Array.isArray(sc.imported) && sc.imported.length > 0;
     // Nothing to list under the head: one compact row.
     const numbers = r && !r.isError ? numberRows(tool, sc) : [];
+    const made = r && !r.isError ? madeRows(tool, sc) : [];
     const refused = tool === "part_edit" && sc.refused ? sc.refused : null;
     const picture = r && !refused ? imageOf(r) || st.picture : undefined;
     const issues = r && !r.isError ? newIssues(tool, sc) : null;
-    const bare = changed.length === 0 && nd === 0 && !imported && numbers.length === 0 && !refused && !picture && !(issues && issues.length > 0);
+    const bare = changed.length === 0 && nd === 0 && !imported && numbers.length === 0 && made.length === 0 && !refused && !picture && !(issues && issues.length > 0);
     const compact = !!r && !r.isError && (shown !== null || bare);
     root.setAttribute("data-form", compact ? "compact" : "full");
 
@@ -420,22 +494,32 @@
         root.appendChild(x);
       }
     } else if (r && !compact) {
-      if (numbers.length > 0) root.appendChild(facts("rw.step-card.numbers", numbers));
+      if (numbers.length > 0) {
+        const list = facts("numbers", numbers);
+        const found = verdict(sc, numbers);
+        if (found) list.lastElementChild.setAttribute("data-verdict", found);
+        root.appendChild(list);
+      }
       if (picture) {
+        // Not with a picture that says it has nothing in that colour.
+        const teal = !sc.visual || sc.visual.marked !== false;
+        const shown = el("figure", "shown");
         const img = el("img", "picture");
         img.setAttribute("data-testid", "rw.step-card.picture");
-        img.alt = `${typeof sc.part === "string" ? sc.part : "The part"} after this step`;
+        img.alt = pictureText(sc);
+        img.addEventListener("load", () => cropToPart(img));
         img.src = picture;
-        root.appendChild(img);
-        // Not under a picture that says it has nothing in that colour.
-        if (!sc.visual || sc.visual.marked !== false) {
-          const key = el("div", "key-of", "Teal: made or changed by this step");
+        shown.appendChild(img);
+        if (teal) {
+          const key = el("figcaption", "key-of", "Teal: made or changed by this step");
           key.setAttribute("data-testid", "rw.step-card.key");
-          root.appendChild(key);
+          shown.appendChild(key);
         }
+        root.appendChild(shown);
       }
+      if (made.length > 0) root.appendChild(facts("made", made));
       if (issues) {
-        const list = facts("rw.step-card.issues", [["New issues", issuesText(issues)]]);
+        const list = facts("issues", [["New issues", issuesText(issues)]]);
         list.lastElementChild.setAttribute("data-issues", issues.length > 0 ? "some" : "none");
         root.appendChild(list);
       }
@@ -446,7 +530,8 @@
       } else if (changed.length > 0) {
         const list = el("ul", "changes");
         list.setAttribute("data-testid", "rw.step-card.changes");
-        for (const [key, pair] of changed.slice(0, MAX_ROWS)) {
+        const rows = picture && numbers.length > 0 ? changed.length : MAX_ROWS;
+        for (const [key, pair] of changed.slice(0, rows)) {
           const li = el("li");
           li.setAttribute("data-key", key);
           li.appendChild(el("span", "key", key));
@@ -455,9 +540,18 @@
           li.appendChild(d);
           list.appendChild(li);
         }
-        root.appendChild(list);
-        if (changed.length > MAX_ROWS) root.appendChild(el("div", "more", `+${changed.length - MAX_ROWS} more`));
-      } else if (numbers.length === 0 && !issues && !picture) {
+        // Beside a picture what the step did to the rocket is one line that opens: a part that is
+        // placed changes a score of its numbers, and the list is as high as the rest of the card.
+        if (picture && numbers.length > 0) {
+          const more = el("details", "rocket");
+          more.setAttribute("data-testid", "rw.step-card.rocket");
+          more.open = st.open;
+          more.addEventListener("toggle", () => (st.open = more.open));
+          more.append(el("summary", "", `Rocket: ${changed.length} ${changed.length === 1 ? "change" : "changes"}`), list);
+          root.appendChild(more);
+        } else root.appendChild(list);
+        if (changed.length > rows) root.appendChild(el("div", "more", `+${changed.length - rows} more`));
+      } else if (numbers.length === 0 && made.length === 0 && !issues && !picture) {
         root.appendChild(el("div", "empty", "No metric changed."));
       }
       if (nd > 0 && !issues && !refused) root.appendChild(el("div", "diag", `${nd} new diagnostic${nd === 1 ? "" : "s"}`));
@@ -543,6 +637,7 @@
     } else if (m.method === "ui/notifications/tool-result") {
       st.result = p;
       st.picture = undefined;
+      st.open = false;
       render();
       void readPicture();
     } else if (m.method === "ui/notifications/host-context-changed") {

@@ -774,20 +774,26 @@ the STEP kernel's statics under the worker thread.
   own edits, which it draws itself): the part cut through a face the step made
   or changed, in `renders/steps/`. `session/parts/step_picture.rs` chooses the
   plane (the one through the middle that shows the most, when most of the part
-  is new) and the frame: 640 px wide and 112 to 224 high, twice what the step
-  card shows, as high as the part needs. A part that would stand in a narrow
-  column lies down, and one too thin to see, or what changed in it, is taken
-  from nearer by. It is drawn on the app's dark ground (`ScenePaper::Dark`): the
-  cut in the grey of the viewport's cut rocket with a light outline, what is
-  behind it faint, and what the step made or changed in the accent, lighter. The
-  card shows it on the same ground, `#171c20`, which both files name, with a key
-  to the accent under it, `#4fd8cc`, which both name too. `visual.marked` is
-  false when the picture has nothing in the accent (most of the part is new, or
-  the build did not say what made a face), and then there is no key. It is
-  drawn after the commit, outside the session's lock, from the meshes the build
-  left; it builds nothing and its failure fails nothing. It costs 70 to 100 ms
-  of processor time on the electronics sled (release speed, a loaded M-series
-  laptop), most of it in the rasterizer.
+  is new) and the frame: 640 px wide and 112 to 224 high, as high as the part
+  needs. A part that would stand in a narrow column lies down, and one too thin
+  to see, or what changed in it, is taken from nearer by. It is drawn on the
+  app's dark ground (`ScenePaper::Dark`): the cut in the grey of the viewport's
+  cut rocket with a light outline, what is behind it faint, and what the step
+  made or changed in the accent, lighter. The step card shows it on the same
+  ground, `#171c20`, which both files name, with a key to the accent under it,
+  `#4fd8cc`, which both name too. It stands beside the numbers, 88 px high,
+  cropped by the card to what differs from the picture's corner, so that the
+  whole card is about 200 px at the pane's 352 px and the request stays in view
+  above it. What can be long (threads, sketches, issues that are there) is
+  under both, and the numbers of the rocket that changed are one line that
+  opens. The tick after the measured numbers is the engine's answer to
+  `expect`, not the card's comparison. `visual.marked` is false when the
+  picture has nothing in the accent (most of the part is new, or the build did
+  not say what made a face), and then there is no key. It is drawn after the
+  commit, outside the session's lock, from the meshes the build left; it builds
+  nothing and its failure fails nothing. It costs 70 to 100 ms of processor
+  time on the electronics sled (release speed, a loaded M-series laptop), most
+  of it in the rasterizer.
 - Pictures of the rocket with custom parts in it, or cut, or with something
   hidden or clear (`render`), go the same way (`session/parts/rocket.rs`). The
   other components are meshed by `rw-solid` one at a time, so that one that
