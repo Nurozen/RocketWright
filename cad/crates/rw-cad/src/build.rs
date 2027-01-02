@@ -108,8 +108,8 @@ struct Builder<'a> {
     starts: BTreeMap<u64, Vec<Starts>>,
     /// Milliseconds so far.
     clock: &'a dyn Fn() -> f64,
-    /// When trying other sizes of a feature that failed has to end.
-    patient_until: f64,
+    /// For other sizes of the features that failed.
+    search: size::Search,
 }
 
 /// Where a cut through everything, or any of its copies, may start.
@@ -197,7 +197,7 @@ pub fn build_with(
         through: BTreeMap::new(),
         starts: BTreeMap::new(),
         clock,
-        patient_until: 0.0,
+        search: size::Search::new(),
     };
     let mut outcomes = Vec::new();
     for (i, f) in doc.features.iter().enumerate() {
@@ -1178,7 +1178,7 @@ pub(crate) fn imported(id: &str, first: u64, all: Vec<Linked>) -> Result<Built, 
         through: BTreeMap::new(),
         starts: BTreeMap::new(),
         clock: &|| 0.0,
-        patient_until: 0.0,
+        search: size::Search::new(),
     };
     b.take_in("", id, (first..).zip(all).collect())?;
     b.measured = trust::measure(&b.state, &[])?;

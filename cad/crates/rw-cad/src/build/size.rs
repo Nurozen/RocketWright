@@ -17,9 +17,99 @@ const TRIES: usize = 12;
 /// How often the gap between a size that builds and one that does not is halved:
 /// enough for two figures.
 const HALVINGS: usize = 4;
-/// Nobody waits longer than this for a better message, in milliseconds. What is
-/// known by then is said.
-const PATIENCE: f64 = 6000.0;
+
+/// What is spent on a better message: on one feature, and on all of a build. A
+/// part with a hundred small failures has to come back with every one of them.
+#[derive(Clone, Copy)]
+struct Spent {
+    /// What the tries cost by the faces of the part ([`cost`]), so that the same
+    /// part has the same hint on every machine.
+    tries: f64,
+    /// In milliseconds of work, for a part whose few faces are slow to build.
+    time: f64,
+}
+
+const ON_ONE: Spent = Spent {
+    tries: 3000.0,
+    time: 10_000.0,
+};
+const ON_ALL: Spent = Spent {
+    tries: 6000.0,
+    time: 20_000.0,
+};
+
+/// What one try costs. To round an edge of a plate with 200 holes takes forty
+/// times as long as of one with eight.
+fn cost(faces: usize) -> f64 {
+    let n = faces as f64;
+    n * (1.0 + n / 150.0)
+}
+
+/// The search for a size that builds.
+pub(super) struct Search {
+    /// Left for the whole build, and for this feature.
+    all: Spent,
+    one: Spent,
+    /// When the last try started and how long the longest took.
+    at: f64,
+    longest: f64,
+    /// There was something left to try.
+    cut_short: bool,
+}
+
+impl Search {
+    pub(super) fn new() -> Search {
+        Search {
+            all: ON_ALL,
+            one: ON_ONE,
+            at: 0.0,
+            longest: 0.0,
+            cut_short: false,
+        }
+    }
+
+    fn begin(&mut self, now: f64) {
+        *self = Search {
+            all: self.all,
+            one: Spent {
+                tries: ON_ONE.tries.min(self.all.tries),
+                time: ON_ONE.time.min(self.all.time),
+            },
+            at: now,
+            longest: 0.0,
+            cut_short: false,
+        };
+    }
+
+    /// Whether there is enough left for one more try, which starts then.
+    fn may_try(&mut self, now: f64, cost: f64) -> bool {
+        self.took(now);
+        let fits = self.one.tries >= cost && self.one.time > self.longest;
+        if fits {
+            self.one.tries -= cost;
+            self.all.tries -= cost;
+        } else {
+            self.cut_short = true;
+        }
+        fits
+    }
+
+    fn took(&mut self, now: f64) {
+        let took = now - self.at;
+        self.at = now;
+        self.longest = self.longest.max(took);
+        self.one.time -= took;
+        self.all.time -= took;
+    }
+}
+
+/// What came of a try.
+pub(super) enum Tried {
+    Builds,
+    Fails(Fault),
+    /// There was nothing left to try it with, which says nothing of it.
+    Not,
+}
 
 /// Whether the feature `f` failed because of its size, as far as the kind of
 /// fault tells.
@@ -37,13 +127,24 @@ impl Builder<'_> {
         if !may_be_too_large(f, &e) {
             return e;
         }
-        self.patient_until = (self.clock)() + PATIENCE;
+        self.search.begin((self.clock)());
+        // First, as it is one try and a whole answer.
+        let rolls = self.would_roll_past(f);
         let mut e = self.sized(f, e);
-        if self.would_roll_past(f) {
+        if rolls {
             let past = "with `overflow` set to `roll_past`";
             e.hint = Some(match e.hint.filter(|h| h.starts_with("it builds ")) {
                 Some(size) => format!("{size}, or {past}"),
                 None => format!("it builds {past}"),
+            });
+        }
+        self.search.took((self.clock)());
+        if self.search.cut_short {
+            let cut =
+                "the search for a size that builds was cut short, as it takes long on this part";
+            e.hint = Some(match e.hint {
+                Some(h) => format!("{h} ({cut})"),
+                None => format!("{cut}: try a smaller one"),
             });
         }
         e
@@ -51,11 +152,10 @@ impl Builder<'_> {
 
     /// Whether the far edge is all that is in the way of `f`.
     fn would_roll_past(&mut self, f: &Fields<'_>) -> bool {
-        let keeps = f.choice("overflow") == "keep_edges";
-        keeps
-            && self
-                .tried_with(f, "overflow", FieldValue::Choice("roll_past"), &[])
-                .is_ok()
+        f.choice("overflow") == "keep_edges" && {
+            let past = FieldValue::Choice("roll_past");
+            matches!(self.tried_with(f, "overflow", past, &[]), Tried::Builds)
+        }
     }
 
     fn sized(&mut self, f: &Fields<'_>, mut e: Fault) -> Fault {
@@ -87,13 +187,10 @@ impl Builder<'_> {
     }
 
     /// Whether `f` builds with these numbers. Nothing of it stays.
-    pub(super) fn tried(
-        &mut self,
-        f: &Fields<'_>,
-        with: &[(&'static str, f64)],
-    ) -> Result<(), Fault> {
-        if (self.clock)() > self.patient_until {
-            return Err(Fault::input("there is no time to try it"));
+    pub(super) fn tried(&mut self, f: &Fields<'_>, with: &[(&'static str, f64)]) -> Tried {
+        let faces: usize = self.state.bodies.iter().map(|b| b.body.face_count()).sum();
+        if !self.search.may_try((self.clock)(), cost(faces)) {
+            return Tried::Not;
         }
         let mut numbers = f.numbers.clone();
         numbers.extend(with.iter().copied());
@@ -102,9 +199,12 @@ impl Builder<'_> {
             number: f.number,
             numbers,
         };
-        let plan = solids::plan(&fields, &self.scene())?;
-        let plan = plan.ok_or_else(|| Fault::input("there is nothing to build"))?;
-        self.tentative(&fields, plan)
+        let plan = solids::plan(&fields, &self.scene());
+        let plan = plan.and_then(|p| p.ok_or_else(|| Fault::input("there is nothing to build")));
+        match plan.and_then(|p| self.tentative(&fields, p)) {
+            Ok(()) => Tried::Builds,
+            Err(e) => Tried::Fails(e),
+        }
     }
 
     /// The same with another value of a field that is no number.
@@ -114,7 +214,7 @@ impl Builder<'_> {
         field: &'static str,
         value: FieldValue,
         with: &[(&'static str, f64)],
-    ) -> Result<(), Fault> {
+    ) -> Tried {
         let mut feature = f.feature.clone();
         feature.fields.insert(field, value);
         let other = Fields {
@@ -141,12 +241,11 @@ impl Builder<'_> {
             let told = named.take();
             let round = told.map(|n| nearest(n, n)).filter(between);
             let x = match (round, told.filter(between), good) {
-                (Some(r), Some(n), _) if r != n => {
-                    if self.tried(f, &with(r)).is_ok() {
-                        return Some(r);
-                    }
-                    n
-                }
+                (Some(r), Some(n), _) if r != n => match self.tried(f, &with(r)) {
+                    Tried::Builds => return Some(r),
+                    Tried::Fails(_) => n,
+                    Tried::Not => break,
+                },
                 (_, Some(n), _) => n,
                 (_, None, None) => typed(bad / 2.0, bad / 2.0),
                 (_, None, Some(g)) => {
@@ -162,13 +261,13 @@ impl Builder<'_> {
                 break;
             }
             match self.tried(f, &with(x)) {
-                Ok(()) if told.is_some() => return Some(x),
-                Ok(()) => good = Some(x),
-                Err(e) if may_be_too_large(f, &e) => {
+                Tried::Builds if told.is_some() => return Some(x),
+                Tried::Builds => good = Some(x),
+                Tried::Fails(e) if may_be_too_large(f, &e) => {
                     named = self::named(&e.message, x);
                     bad = x;
                 }
-                Err(_) => break,
+                Tried::Fails(_) | Tried::Not => break,
             }
         }
         good

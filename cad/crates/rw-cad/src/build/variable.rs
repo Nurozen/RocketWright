@@ -5,7 +5,7 @@
 use rw_part::document::{FieldValue, RefKind, Reference};
 
 use super::Builder;
-use super::size::{may_be_too_large, typed};
+use super::size::{Tried, may_be_too_large, typed};
 use crate::fault::Fault;
 use crate::label::{self, Says, place, tidy};
 use crate::solids::Fields;
@@ -16,6 +16,18 @@ use crate::vector::{V3, dist, from_vec3};
 const HALVINGS: usize = 4;
 /// More edges than this are not tried one by one.
 const MOST_EDGES: usize = 6;
+
+/// What came of sizes that were tried.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    Them,
+    /// They are too large.
+    Less,
+    /// It fails of something else.
+    None,
+    /// That was not tried any more.
+    Unknown,
+}
 
 /// At its start and at the other end.
 type Radii = [f64; 2];
@@ -30,8 +42,16 @@ impl Builder<'_> {
         let large = usize::from(radii[1] >= radii[0]);
         let small = radii[1 - large];
         let edges = f.feature.references("edges");
-        let works = |b: &mut Self, r: Radii| b.takes(f, r, None).unwrap_or(false);
-        let one = radii[0] != radii[1] && works(self, [small; 2]);
+        let first = match radii[0] != radii[1] {
+            true => self.takes(f, [small; 2], None),
+            false => Takes::Less,
+        };
+        if first == Takes::Unknown {
+            return e;
+        }
+        let one = first == Takes::Them;
+        // The least that was tried.
+        let mut least = radii[0].min(radii[1]);
 
         let fits = if one {
             let with = |x: f64| if large == 0 { [x, small] } else { [small, x] };
@@ -41,24 +61,46 @@ impl Builder<'_> {
                 if x <= good || x >= bad {
                     break;
                 }
-                match works(self, with(x)) {
-                    true => good = x,
-                    false => bad = x,
+                match self.takes(f, with(x), None) {
+                    Takes::Them => good = x,
+                    Takes::Less | Takes::None => bad = x,
+                    Takes::Unknown => break,
                 }
             }
             Some(with(good))
         } else {
-            let less = [2.0, 4.0, 16.0].map(|by| radii.map(|r| typed(r / by, r / by)));
-            less.into_iter().find(|r| works(self, *r))
+            let mut fits = None;
+            for by in [2.0, 4.0, 16.0] {
+                let r = radii.map(|r| typed(r / by, r / by));
+                match self.takes(f, r, None) {
+                    Takes::Them => fits = Some(r),
+                    Takes::Less | Takes::None => {
+                        least = radii[0].min(radii[1]) / by;
+                        continue;
+                    }
+                    Takes::Unknown => {}
+                }
+                break;
+            }
+            fits
         };
 
         // Those that do not take the sizes by themselves, if that can be told.
-        let alone: Option<Vec<&Reference>> = (2..=MOST_EDGES).contains(&edges.len()).then(|| {
-            let not = edges
-                .iter()
-                .filter(|e| self.takes(f, radii, Some(e)) == Some(false));
-            not.collect()
-        });
+        let alone: Option<Vec<&Reference>> = if (2..=MOST_EDGES).contains(&edges.len()) {
+            let takes: Vec<Takes> = (edges.iter())
+                .map(|e| self.takes(f, radii, Some(e)))
+                .collect();
+            let not = edges.iter().zip(&takes).filter(|(_, t)| **t == Takes::Less);
+            let not: Vec<&Reference> = not.map(|(e, _)| e).collect();
+            // That each takes them is said only when each was seen to.
+            let known = match not.is_empty() {
+                true => takes.iter().all(|t| *t == Takes::Them),
+                false => !takes.contains(&Takes::Unknown),
+            };
+            known.then_some(not)
+        } else {
+            None
+        };
         let at_fault = match &alone {
             Some(a) if !a.is_empty() => a.clone(),
             _ => edges.iter().collect(),
@@ -92,7 +134,7 @@ impl Builder<'_> {
             ),
             false => format!(
                 "these edges{whose} take no radius that was tried, down to {} mm",
-                tidy(radii[0].min(radii[1]) / 16.0)
+                tidy(least)
             ),
         };
         if alone.is_some_and(|a| a.is_empty()) {
@@ -125,8 +167,7 @@ impl Builder<'_> {
     }
 
     /// Whether `f` builds with these sizes, on `edge` alone if one is given.
-    /// `None` when it fails of something else.
-    fn takes(&mut self, f: &Fields<'_>, radii: Radii, edge: Option<&Reference>) -> Option<bool> {
+    fn takes(&mut self, f: &Fields<'_>, radii: Radii, edge: Option<&Reference>) -> Takes {
         let with = [(RADII[0], radii[0]), (RADII[1], radii[1])];
         let tried = match edge {
             None => self.tried(f, &with),
@@ -136,8 +177,10 @@ impl Builder<'_> {
             }
         };
         match tried {
-            Ok(()) => Some(true),
-            Err(e) => may_be_too_large(f, &e).then_some(false),
+            Tried::Builds => Takes::Them,
+            Tried::Fails(e) if may_be_too_large(f, &e) => Takes::Less,
+            Tried::Fails(_) => Takes::None,
+            Tried::Not => Takes::Unknown,
         }
     }
 

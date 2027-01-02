@@ -377,3 +377,93 @@ fn a_sharp_rim_is_rounded() {
         }
     });
 }
+
+/// A plate 200 by 200 by 20 with `n` by `n` round holes through it.
+fn perforated(n: u32) -> Vec<String> {
+    let at = |i: u32| 200.0 * (f64::from(i) + 0.5) / f64::from(n);
+    let holes: Vec<[f64; 3]> = (0..n * n).map(|i| [at(i % n), at(i / n), 2.0]).collect();
+    vec![
+        rect("f1", XY, [0.0, 0.0, 200.0, 200.0]),
+        extrude("f2", "f1", "new_body", 20.0),
+        circles("f3", XY, &holes),
+        feature(
+            "f4",
+            "extrude",
+            "profiles = { sketch = \"f3\", pick = \"every_region\" }\noperation = \"remove\"\nextent = \"through_all\"",
+        ),
+    ]
+}
+
+/// What is said of a round that is too large is the same on a slow machine, and
+/// where the search for a size has to stop it says so and still knows the other
+/// way out.
+#[test]
+fn the_hint_of_a_round_does_not_hang_on_the_machine() {
+    deep(|| {
+        // Every look at the clock finds it `slow` ms later.
+        let hint = |d: &PartDoc, slow: f64| {
+            let now = std::cell::Cell::new(0.0);
+            let clock = || {
+                now.set(now.get() + slow);
+                now.get()
+            };
+            let b = build(d, &values::resolve(d, &[]).unwrap(), &clock);
+            failure(&b, "f9").hint.clone().unwrap()
+        };
+        let too_large = blend("f9", "fillet", &["l1"], "radius = \"40 mm\"");
+        let past = "or with `overflow` set to `roll_past`";
+        let d = with(perforated(3), [too_large.clone()]);
+        let quick = hint(&d, 0.0);
+        println!("{quick}");
+        assert!(quick.starts_with("it builds with a radius of ") && quick.ends_with(past));
+        assert_eq!(hint(&d, 600.0), quick);
+        let cut = hint(&d, 4000.0);
+        println!("{cut}");
+        assert!(
+            cut.contains("`roll_past`") && cut.contains("cut short"),
+            "{cut}"
+        );
+
+        // Many faces make each try dear, whatever the clock says.
+        let d = with(perforated(15), [too_large]);
+        let many = hint(&d, 0.0);
+        println!("{many}");
+        assert!(many.starts_with("it builds with a radius of 20 mm, or with"));
+        assert!(many.contains("cut short"), "{many}");
+    });
+}
+
+/// A part with one size that is too large in many places comes back, with every
+/// one of them named, before it has cost much more than the part.
+#[test]
+fn the_search_for_sizes_is_one_for_the_whole_part() {
+    deep(|| {
+        let mut all = perforated(2);
+        let edges = ["l1", "l3"];
+        for i in 0..24 {
+            let side = [edges[i % 2]];
+            let id = format!("f{}", 9 + i);
+            all.push(blend(&id, "fillet", &side, "radius = \"40 mm\""));
+        }
+        let d = doc(&all);
+        // A second for every look at it.
+        let now = std::cell::Cell::new(0.0);
+        let clock = || {
+            now.set(now.get() + 1000.0);
+            now.get()
+        };
+        let b = build(&d, &values::resolve(&d, &[]).unwrap(), &clock);
+        println!("{} s", now.get() / 1e3);
+        // Six looks for each feature, and a search of 20 s: on its own each of them
+        // takes ten.
+        assert!(now.get() < 180e3, "{}", now.get());
+        for i in 0..24 {
+            let e = failure(&b, &format!("f{}", 9 + i));
+            let hint = e.hint.as_deref().unwrap();
+            assert!(
+                hint.contains("it builds with") || hint.contains("cut short"),
+                "{hint}"
+            );
+        }
+    });
+}
