@@ -532,6 +532,18 @@ fn solid(b: &BodyReport, file: &[u8], looks: &[PartLook]) -> Result<(MeshSolid, 
     Ok((solid, colors))
 }
 
+/// What to do about a mesh that no file takes. One that is closed all over and
+/// has an edge with more than two sides is right for a part that has a web of no
+/// thickness there, which is no solid to a printer.
+fn unwritten(why: &str) -> &'static str {
+    if why.contains(": 0 edge(s) have no opposite edge") {
+        "two features of the part touch along a line and leave a wall of no thickness there. Move \
+         them apart, or let them overlap so that there is an opening"
+    } else {
+        "export it as step, and tell us: this is a fault of the CAD worker"
+    }
+}
+
 /// The files of the export and what is in them. `names`: the project's and the
 /// part's.
 fn files(
@@ -630,9 +642,7 @@ fn files(
             let failed = |e: rw_solid::SolidError| {
                 let mut e = export_parts::api_error(&e);
                 e.message = format!("the mesh of `{id}` cannot be written: {}", e.message);
-                e.hint = Some(
-                    "export it as step, and tell us: this is a fault of the CAD worker".into(),
-                );
+                e.hint = Some(unwritten(&e.message).into());
                 e
             };
             if i.format == ExportFormat::Stl {
@@ -689,5 +699,53 @@ fn told(name: String, volume: f64, min: [f64; 3], max: [f64; 3]) -> ExportedSoli
         tab_slots: 0,
         faces: None,
         faces_by_surface: BTreeMap::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two boxes that share an edge, and one of them with a side gone.
+    #[test]
+    fn a_web_of_no_thickness_is_the_parts_fault_and_an_open_mesh_ours() {
+        let corner = |i: u32| [0, 1, 2].map(|k| f64::from(i >> k & 1));
+        let sides = [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ];
+        // The second is off by one in x and y and has two corners of the first.
+        let other = |i: u32| match i {
+            0 => 3,
+            4 => 7,
+            i => i + 8,
+        };
+        let mut positions: Vec<[f64; 3]> = (0..8).map(corner).collect();
+        positions.extend((0..8).map(|i| {
+            let [x, y, z] = corner(i);
+            [x + 1.0, y + 1.0, z]
+        }));
+        let cut = |[a, b, c, d]: [u32; 4]| [[a, b, c], [a, c, d]];
+        let mut triangles: Vec<[u32; 3]> = sides.into_iter().flat_map(cut).collect();
+        triangles.extend(sides.map(|s| s.map(other)).into_iter().flat_map(cut));
+        let mut m = MeshSolid {
+            positions,
+            triangles,
+            volume: 2.0,
+            area: 12.0,
+            bbox: Bbox {
+                min: [0.0; 3],
+                max: [2.0, 2.0, 1.0],
+            },
+            parts: 1,
+        };
+        let hint = |m: &MeshSolid| unwritten(&rw_solid::write::stl(m, "it").unwrap_err().message);
+        assert!(hint(&m).contains("no thickness"), "{}", hint(&m));
+        m.triangles.pop();
+        assert!(hint(&m).contains("fault of the CAD worker"));
     }
 }

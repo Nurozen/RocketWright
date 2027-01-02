@@ -501,8 +501,11 @@ caller has to know beyond the types.
     part that only touches the rim covers nothing, and a hole that is only half
     covered counts as covered. A blind hole is covered by its own solid. A hole
     that is not round is not found.
-  - `thinnest_wall`: measured on the solid, with the solid's box. A sharp edge is
-    no wall.
+  - `thinnest_wall`: measured on the solid, with the solid's box: from the faces
+    straight in, and from the bottoms of grooves and pits, where no face looks the
+    way the wall is thin, to the nearest other face. Not seen: a shaft that a sharp
+    groove goes all round, across from groove to groove. A sharp edge is no wall,
+    and neither is a tip, across itself; a web of no thickness is one of 0 mm.
   - "Not checked" comes with a reason in each of these and is never a pass: a
     feature of the part fails, the component is not available, the kernel gives
     no answer or two that differ, or there is no round hole to look at.

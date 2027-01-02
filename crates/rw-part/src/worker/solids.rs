@@ -218,7 +218,8 @@ pub struct Cover {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThinWall {
     /// In mm: exact between two faces of one wall, and to about 0.02 mm where a
-    /// curved face is a wall by itself. A sharp edge is no wall.
+    /// curved face is a wall by itself. A sharp edge or tip is no wall, and a web
+    /// where two cuts touch is one of 0 mm.
     pub thickness: f64,
     /// The two points it is measured between, and the faces they are on.
     pub between: [[f64; 3]; 2],

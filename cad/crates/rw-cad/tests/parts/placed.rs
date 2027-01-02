@@ -559,6 +559,9 @@ fn the_thinnest_wall_is_found_and_measured() {
                 start.elapsed().as_secs_f64()
             );
             assert!((w.thickness - want).abs() < 1e-6, "{name}: {w:?}");
+            if name == "pocket" {
+                assert_eq!(w.faces, ["f2:top", "f4:top"]);
+            }
             let [a, b] = w.between;
             let apart = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt();
             assert!((apart - w.thickness).abs() < 0.05, "{w:?}");
@@ -625,5 +628,186 @@ fn what_cannot_be_told_is_said() {
         let mut mirrored = STAY;
         mirrored[2][2] = -1.0;
         assert!(Placed::new("bt", &tube, &mirrored).is_err());
+    });
+}
+
+/// An outline through `at` in order, on a plane of the part.
+fn outline(id: &str, plane: &str, at: &[[f64; 2]]) -> String {
+    let n = at.len();
+    let mut out = format!(
+        "\n[[features]]\nid = \"{id}\"\nname = \"Sketch {id}\"\nkind = \"sketch\"\non = {{ plane = \"{plane}\" }}\nentities = [\n"
+    );
+    for (i, [x, y]) in (1..).zip(at) {
+        out += &format!("  {{ id = \"p{i}\", type = \"point\", at = [{x:?}, {y:?}] }},\n");
+        let next = i % n + 1;
+        out += &format!(
+            "  {{ id = \"l{i}\", type = \"line\", start = \"p{i}\", end = \"p{next}\" }},\n"
+        );
+    }
+    out + "]\n"
+}
+
+fn cut_through(id: &str, sketch: &str) -> String {
+    feature(
+        id,
+        "extrude",
+        &format!(
+            "profiles = {{ sketch = \"{sketch}\" }}\noperation = \"remove\"\nextent = \"through_all\"\nboth_sides = true"
+        ),
+    )
+}
+
+/// A solid of revolution about x.
+fn turned(at: &[[f64; 2]]) -> Source {
+    let all = doc(&[
+        outline("f1", "xy", at),
+        feature(
+            "f2",
+            "revolve",
+            "profiles = { sketch = \"f1\" }\naxis = { axis = \"x\" }",
+        ),
+    ]);
+    Source::part("turned", &sound(&all), None).unwrap()
+}
+
+/// A wall can be thinnest where its faces lean far from it: at the bottom of a
+/// groove, the corner of a hole, the end of a drill's tip.
+#[test]
+fn a_wall_is_thin_where_a_groove_or_a_tip_ends() {
+    deep(|| {
+        let tell = |name: &str, s: Source, want: f64| {
+            let w = thinnest(&s);
+            println!("{name}: {:.7} between {:?}", w.thickness, w.faces);
+            ((w.thickness - want).abs() > 1e-6).then(|| format!("{name}: {w:?} not {want}"))
+        };
+        let plate = |deep: f64| {
+            rect("f1", "{ plane = \"xy\" }", [0.0, 0.0, 40.0, 40.0])
+                + &feature(
+                    "f2",
+                    "extrude",
+                    &format!("profiles = {{ sketch = \"f1\" }}\ndistance = \"{deep} mm\""),
+                )
+        };
+        let of = |text: String| part("plate", &format!("format = 1\nname = \"Plate\"\n{text}"));
+        let mut wrong = Vec::new();
+        // A lightening hole of three sides, one corner 0.1 from the edge.
+        let far = 0.1 + 12.0 * (3.0f64).sqrt() / 2.0;
+        let hole = outline("f3", "xy", &[[0.1, 20.0], [far, 14.0], [far, 26.0]]);
+        wrong.extend(tell(
+            "triangle",
+            of(plate(5.0) + &hole + &cut_through("f4", "f3")),
+            0.1,
+        ));
+        // Grooves from below that leave 0.1 of 10, and two that leave it between
+        // them.
+        let groove = |degrees: f64, from: f64, to: f64, id: &str| {
+            let wide = (to - from).abs() * libm::tan(degrees.to_radians() / 2.0);
+            outline(
+                id,
+                "yz",
+                &[[20.0 - wide, from], [20.0 + wide, from], [20.0, to]],
+            )
+        };
+        for degrees in [60.0, 80.0, 89.0, 91.0] {
+            let one = groove(degrees, 0.0, 9.9, "f3") + &cut_through("f4", "f3");
+            wrong.extend(tell(
+                &format!("groove {degrees}"),
+                of(plate(10.0) + &one),
+                0.1,
+            ));
+        }
+        let two = groove(60.0, 0.0, 4.95, "f3")
+            + &cut_through("f4", "f3")
+            + &groove(60.0, 10.0, 5.05, "f5")
+            + &cut_through("f6", "f5");
+        wrong.extend(tell("two grooves", of(plate(10.0) + &two), 0.1));
+        // A drill's tip.
+        for (degrees, left) in [(60.0f64, 0.1), (90.0, 0.1), (118.0, 0.65)] {
+            let tip = 3.0 / libm::tan(degrees.to_radians() / 2.0);
+            let hole = feature(
+                "f3",
+                "plane",
+                "base = { plane = \"xy\" }\noffset = \"10 mm\"",
+            ) + &circles("f4", "{ plane = \"f3\" }", &[[20.0, 20.0, 0.0]])
+                + &feature(
+                    "f5",
+                    "hole",
+                    &format!(
+                        "points = [{{ sketch_point = \"f4/p1\" }}]\ndiameter = \"6 mm\"\nextent = \"blind\"\ndepth = \"{} mm\"\ntip_angle = \"{degrees} deg\"",
+                        10.0 - left - tip
+                    ),
+                );
+            wrong.extend(tell(
+                &format!("drill {degrees}"),
+                of(plate(10.0) + &hole),
+                left,
+            ));
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    });
+}
+
+/// Across its own tip a cone is as thin as one likes, which says nothing of it.
+#[test]
+fn a_pointed_tip_is_no_wall() {
+    deep(|| {
+        let solid = turned(&[[0.0, 0.0], [60.0, 0.0], [60.0, 10.0]]);
+        let w = thinnest(&solid);
+        println!("solid: {w:?}");
+        assert!(w.thickness > 5.0, "{w:?}");
+        // Parallel walls, 2 mm along the radius.
+        let slope = 1.0f64 / 6.0;
+        let hollow = turned(&[[0.0, 0.0], [12.0, 0.0], [60.0, 8.0], [60.0, 10.0]]);
+        let w = thinnest(&hollow);
+        println!("hollow: {w:?}");
+        let want = 2.0 / (1.0 + slope * slope).sqrt();
+        assert!((w.thickness - want).abs() < 1e-6, "{w:?} not {want}");
+        // What is as wide as it is all the same: a ball, and a cone with its tip
+        // cut off where that is thinnest.
+        let blunt = turned(&[[0.0, 0.0], [0.0, 1.0], [20.0, 4.0], [20.0, 0.0]]);
+        let w = thinnest(&blunt);
+        println!("blunt: {w:?}");
+        assert!((1.9..2.2).contains(&w.thickness), "{w:?}");
+    });
+}
+
+/// Two bores that touch leave a web of nothing, and two pockets one that is less
+/// than the step a line is started at.
+#[test]
+fn a_web_of_no_thickness_is_a_wall_of_none() {
+    deep(|| {
+        let block = |holes: &str| part("block", &format!("{BLOCK}{holes}"));
+        let bores = |apart: f64| {
+            drill(1, "xy", [12.0, 15.0, 5.0], "extent = \"through_all\"")
+                + &drill(
+                    2,
+                    "xy",
+                    [12.0 + apart, 15.0, 5.0],
+                    "extent = \"through_all\"",
+                )
+        };
+        let pockets = |web: f64| {
+            rect("f3", "{ plane = \"xy\" }", [5.0, 5.0, 15.0, 25.0])
+                + &cut_through("f4", "f3")
+                + &rect("f5", "{ plane = \"xy\" }", [15.0 + web, 5.0, 25.0, 25.0])
+                + &cut_through("f6", "f5")
+        };
+        let mut wrong = Vec::new();
+        for (name, holes, want) in [
+            ("touching", bores(10.0), 0.0),
+            ("nearly", bores(10.00001), 0.00001),
+            ("a little apart", bores(10.0001), 0.0001),
+            ("web", pockets(0.00005), 0.00005),
+            ("thicker web", pockets(0.0002), 0.0002),
+        ] {
+            let w = thinnest(&block(&holes));
+            println!("{name}: {:e} between {:?}", w.thickness, w.faces);
+            // The kernel takes what is 1e-5 apart for one.
+            let off = if name == "nearly" { 1.1e-5 } else { 2e-7 };
+            if (w.thickness - want).abs() > off {
+                wrong.push(format!("{name}: {w:?} not {want}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     });
 }
