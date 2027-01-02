@@ -442,7 +442,8 @@ written, and the reply says what the volume is instead:
   `"pick": "every_region"` in `profiles`.
 - A cut or an added piece says so: `"operation": "remove"` or `"add"`. Left
   out, an extrude and a revolve make a new body, and `bodies` in the reply goes
-  up by one.
+  up by one. Where two bodies are in one place the material counts twice in the
+  volume and the mass, and a warning says which two.
 - `through_all` goes one way from the sketch. For a sketch in the middle of the
   part, give an extrude `"both_sides": true`. A through hole starts at the
   surface of the wall its sketch lies in and goes through that wall whole. From

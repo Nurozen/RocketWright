@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use rw_cad::fonts;
 use rw_cad::outside::{FromFile, Solids, of_file, of_part};
-use rw_cad::placed::{Placed, Scene, Source};
+use rw_cad::placed::{Placed, Scene, Source, counted_twice};
 use rw_cad::sketch::Outside;
 use rw_cad::{Built, Fault, Given, Status, build_with, result, typed};
 use rw_part::document::{PartDoc, RefKind, Reference, parse, path_of};
@@ -207,10 +207,11 @@ impl Parts {
             features: built.outcomes.iter().map(|o| report(o, built)).collect(),
             records: new_records(doc, built),
             meshes,
-            warnings: (built.warnings.iter())
+            warnings: (built.warnings.iter().cloned())
+                .chain(counted_twice(built))
                 .map(|w| PartWarning {
-                    feature: w.feature.clone(),
-                    message: w.message.clone(),
+                    feature: w.feature,
+                    message: w.message,
                 })
                 .collect(),
             bodies: built.bodies_sent().map_err(unusable)?,

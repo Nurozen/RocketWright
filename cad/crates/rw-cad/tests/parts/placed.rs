@@ -2,7 +2,7 @@
 //! are. The rocket's lit section stands for all of it: a clear tube, the carrier
 //! in it and four strips on the carrier.
 
-use rw_cad::placed::{Placed, Scene, Source};
+use rw_cad::placed::{Placed, Scene, Source, counted_twice};
 use rw_cad::typed;
 use rw_part::worker::{
     Bore, BoreFit, Meets, Motion, Opening, STAY, SolidAnswer, SolidAsk, ThinWall,
@@ -809,5 +809,60 @@ fn a_web_of_no_thickness_is_a_wall_of_none() {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    });
+}
+
+/// A second feature that is not told to join the first makes a body of its own
+/// in the same place.
+#[test]
+fn what_two_bodies_of_a_part_share_is_counted_once() {
+    deep(|| {
+        let second = rect("f3", "{ plane = \"xy\" }", [10.0, 5.0, 30.0, 25.0])
+            + &feature(
+                "f4",
+                "extrude",
+                "profiles = { sketch = \"f3\" }\ndistance = \"20 mm\"",
+            );
+        let third = rect("f5", "{ plane = \"xy\" }", [15.0, 10.0, 45.0, 20.0])
+            + &feature(
+                "f6",
+                "extrude",
+                "profiles = { sketch = \"f5\" }\ndistance = \"20 mm\"",
+            );
+        let rod = round("rod", 60.0, 0.0, 2.5);
+        for (more, along) in [(second.clone(), 40.0), (format!("{second}{third}"), 45.0)] {
+            let block = part("block", &format!("{BLOCK}{more}"));
+            for all in [STAY, askew()] {
+                let m = pair(&block, &rod, &at(-5.0, 15.0, 10.0), &all);
+                let want = std::f64::consts::PI * 6.25 * along;
+                let v = volume_of(&m);
+                assert!((v - want).abs() < 1e-6 * want, "{v} not {want}");
+                let Meets::Overlap { at, .. } = m else {
+                    panic!()
+                };
+                let p = typed::moved(&typed::inverse(&all), at);
+                let middle = [along / 2.0, 15.0, 10.0];
+                assert!((0..3).all(|i| (p[i] - middle[i]).abs() < 1e-5), "{p:?}");
+            }
+        }
+        // And it is said of the part, whose volume is that of its bodies.
+        let told = |more: &str| counted_twice(&sound(&parse(&format!("{BLOCK}{more}"))));
+        let said = told(&second);
+        let [w] = said.as_slice() else {
+            panic!("{said:?}")
+        };
+        assert_eq!(w.feature.as_deref(), Some("f4"));
+        for word in ["`f2`", "`f4`", "8000 mm³", "`add`"] {
+            assert!(w.message.contains(word), "{word}: {}", w.message);
+        }
+        assert_eq!(told(&format!("{second}{third}")).len(), 3);
+        // Two that touch share nothing.
+        let on_top = rect("f3", "{ plane = \"xy\" }", [40.0, 5.0, 60.0, 25.0])
+            + &feature(
+                "f4",
+                "extrude",
+                "profiles = { sketch = \"f3\" }\ndistance = \"20 mm\"",
+            );
+        assert!(told(&on_top).is_empty());
     });
 }

@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use rw_part::worker::{BodyReport, Meeting, Meets, Motion, STAY, SolidAnswer, SolidAsk};
 use solidcraft_kernel::{self as kernel, Body};
 
-use crate::build::{Built, Status};
+use crate::build::{Built, Status, Warning};
 use crate::fault::Fault;
 use crate::result::step_text;
 use crate::typed::{Lowered, check, matrix};
@@ -121,6 +121,55 @@ impl Placed {
     fn pieces(&self) -> Result<&[Piece], String> {
         self.pieces.as_deref().map_err(Clone::clone)
     }
+}
+
+/// So many pairs of bodies are compared at most: each costs two booleans.
+const COMPARED: usize = 64;
+
+/// What the bodies of a part have in common, for each two that do. The volume of
+/// a part is that of its bodies, so this is in it twice. A body that is not
+/// known to share anything is not spoken of.
+pub fn counted_twice(built: &Built) -> Vec<Warning> {
+    let bodies: Vec<(Piece, &str)> = (built.state.bodies.iter().zip(&built.index.bodies))
+        .map(|(b, n)| (Piece::new(b.body.clone(), Vec::new()), n.name.as_str()))
+        .collect();
+    let all = bodies.iter().enumerate();
+    let pairs = all.flat_map(|(i, b)| bodies[..i].iter().map(move |a| (a, b)));
+    let mut out = Vec::new();
+    let mut left = COMPARED;
+    for ((a, earlier), (b, later)) in pairs.filter(|((a, _), (b, _))| meet::overlapping(a, b)) {
+        if left == 0 {
+            out.push(Warning {
+                feature: None,
+                message: format!(
+                    "the part has many bodies side by side and only {COMPARED} pairs of them were \
+                     compared: whether others share a volume was not looked at"
+                ),
+            });
+            break;
+        }
+        left -= 1;
+        let meet::Met::Overlap(volume, ..) = meet::bodies(a, b) else {
+            continue;
+        };
+        // A rounding is not worth a word.
+        if volume < 1e-3 {
+            continue;
+        }
+        let text = |name: &str| format!("{} (`{name}`)", built.body_label(name));
+        out.push(Warning {
+            feature: later.split('.').next().map(str::to_owned),
+            message: format!(
+                "the bodies {} and {} are partly in one place: the {} mm³ they share count twice \
+                 in the volume and the mass. Set `operation` to `add` to make them one body, or \
+                 join them with a boolean union",
+                text(earlier),
+                text(later),
+                (volume * 1e3).round() / 1e3,
+            ),
+        });
+    }
+    out
 }
 
 /// Solids with a name of their own each.

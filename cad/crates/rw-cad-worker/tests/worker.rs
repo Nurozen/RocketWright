@@ -897,6 +897,7 @@ operation = "new_body"
     let ask = SolveSketch {
         feature: "f1".to_owned(),
         sketch: sketch.as_object().unwrap().clone(),
+        record: None,
         values: [("entities/1/height", 10.0), ("entities/1/turn", 0.0)]
             .map(|(k, v)| (k.to_owned(), v))
             .into(),

@@ -506,6 +506,9 @@ caller has to know beyond the types.
     way the wall is thin, to the nearest other face. Not seen: a shaft that a sharp
     groove goes all round, across from groove to groove. A sharp edge is no wall,
     and neither is a tip, across itself; a web of no thickness is one of 0 mm.
+  - What several bodies of one solid have in common is counted once. In the part
+    itself it is not: its volume and mass are those of its bodies, and the build
+    warns of each two that are partly in one place.
   - "Not checked" comes with a reason in each of these and is never a pass: a
     feature of the part fails, the component is not available, the kernel gives
     no answer or two that differ, or there is no round hole to look at.

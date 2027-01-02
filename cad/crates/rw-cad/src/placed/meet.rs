@@ -50,6 +50,14 @@ pub fn apart(a: &Piece, b: &Piece) -> bool {
     (0..3).any(|i| p.0[i] - q.1[i] > TOUCH || q.0[i] - p.1[i] > TOUCH)
 }
 
+/// Whether the boxes of the two have a volume in common and not only a side.
+pub fn overlapping(a: &Piece, b: &Piece) -> bool {
+    let (Some(p), Some(q)) = (a.reach, b.reach) else {
+        return false;
+    };
+    (0..3).all(|i| p.0[i] - q.1[i] < -TOUCH && q.0[i] - p.1[i] < -TOUCH)
+}
+
 /// At least one point of every closed surface `a` has.
 fn some_points(a: &Body) -> Result<Vec<V3>, String> {
     let mut out: Vec<V3> = (0..)
@@ -214,10 +222,57 @@ fn only_a_film(a: &Body, b: &Body) -> bool {
     })
 }
 
+/// A volume that two bodies have in common.
+pub struct Shared {
+    volume: f64,
+    /// Its centre times its volume.
+    moment: V3,
+    piece: Piece,
+}
+
+impl Shared {
+    pub fn new(volume: f64, at: V3, body: Body) -> Shared {
+        Shared {
+            volume,
+            moment: scale(at, volume),
+            piece: Piece::new(body, Vec::new()),
+        }
+    }
+}
+
+/// The volume of all of them and its centre. Bodies of one solid may be in one
+/// place, and then so is what each of them shares: that is counted once.
+pub fn together(all: Vec<Shared>) -> (f64, V3) {
+    let mut apart: Vec<Shared> = Vec::new();
+    for mut new in all {
+        let mut i = 0;
+        while let Some(old) = apart.get(i) {
+            let Met::Overlap(v, at, _) = bodies(&old.piece, &new.piece) else {
+                i += 1;
+                continue;
+            };
+            let old = apart.swap_remove(i);
+            new.volume += old.volume - v;
+            new.moment = sub(add(new.moment, old.moment), scale(at, v));
+            match kernel::boolean(&old.piece.body, &new.piece.body, BoolOp::Union) {
+                Ok(Some(body)) => new.piece = Piece::new(body, Vec::new()),
+                // The sum is right all the same; a third one that is where only
+                // `old` was is then counted twice, as all of them were.
+                _ => {}
+            }
+            i = 0;
+        }
+        apart.push(new);
+    }
+    let volume: f64 = apart.iter().map(|s| s.volume).sum();
+    let moment = apart.iter().fold([0.0; 3], |m, s| add(m, s.moment));
+    (volume, scale(moment, 1.0 / volume.max(f64::MIN_POSITIVE)))
+}
+
 /// How any body of `a` meets any of `b`.
 pub fn solids(a: &[Piece], b: &[Piece]) -> Meets {
     let (mut touch, mut why) = (false, None);
-    let (mut volume, mut moment) = (0.0, [0.0; 3]);
+    let mut all = Vec::new();
     for p in a {
         for q in b {
             match bodies(p, q) {
@@ -228,20 +283,15 @@ pub fn solids(a: &[Piece], b: &[Piece]) -> Meets {
                     }
                     _ => touch = true,
                 },
-                Met::Overlap(v, at, _) => {
-                    volume += v;
-                    moment = add(moment, scale(at, v));
-                }
+                Met::Overlap(v, at, body) => all.push(Shared::new(v, at, *body)),
                 Met::Unsure(e) => why = Some(e),
             }
         }
     }
+    let (volume, at) = together(all);
     match (volume > 0.0, why, touch) {
         // Something more may be shared, but this is.
-        (true, _, _) => Meets::Overlap {
-            volume,
-            at: scale(moment, 1.0 / volume),
-        },
+        (true, _, _) => Meets::Overlap { volume, at },
         (false, Some(why), _) => Meets::NotChecked { why },
         (false, None, true) => Meets::Contact,
         (false, None, false) => Meets::Apart,
