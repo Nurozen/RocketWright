@@ -319,7 +319,7 @@ test("K30: a part is made, changed, looked at and measured with the keyboard alo
   await expect.poll(async () => (await names()).at(-1), SLOW).toBe("Soft edge");
   await tabTo(page, page.getByTestId("parts.rollback"));
   await press("ArrowUp");
-  await expect(page.getByTestId("parts.view.rolled")).toBeVisible(SLOW);
+  await expect(page.getByTestId("parts.view.rolled")).toHaveText(`· rolled back to “${(await names()).at(-2)}”`, SLOW);
   await press("End");
   await expect(page.getByTestId("parts.view.rolled")).toHaveCount(0, SLOW);
   await tabTo(page, rows.last(), "Shift+Tab");

@@ -257,7 +257,7 @@ it in the view and choose **Appearance** from the right-click menu.
 A face can also give off light, for a rocket that flies in the dark. Ask the
 agent: "make the windows of the light strip glow warm white". When a part of the
 rocket gives off light, **Look** on Assembly has **Night**, which darkens the
-view to what glows and what the light falls on. **Brightness** changes the
+view to what glows and what the light falls on. **Light brightness** changes the
 picture only and is not saved. It is a picture, not a brightness calculation: it
 does not tell you how far away the lights can be seen.
 
