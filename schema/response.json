@@ -7095,7 +7095,7 @@
           ],
           "format": "uint32",
           "minimum": 0,
-          "description": "Of a `snapshot_restore`: the step after which the copy it puts back was\ntaken. The files are as that step left them, but for those the restore\nwarns of. Absent when the copy does not say, or when that step is not\nin this history."
+          "description": "Of a step that puts back the copy from before an agent's turn: the step\nafter which the copy was taken. The files are as that step left them, but\nfor those the restore warned of. Absent when the copy does not say, or\nwhen that step is not in this history."
         },
         "model_hash": {
           "type": "string",

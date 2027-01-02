@@ -3199,10 +3199,10 @@ export interface HistoryStep {
    */
   parts?: PartStepRecord[];
   /**
-   * Of a `snapshot_restore`: the step after which the copy it puts back was
-   * taken. The files are as that step left them, but for those the restore
-   * warns of. Absent when the copy does not say, or when that step is not
-   * in this history.
+   * Of a step that puts back the copy from before an agent's turn: the step
+   * after which the copy was taken. The files are as that step left them, but
+   * for those the restore warned of. Absent when the copy does not say, or
+   * when that step is not in this history.
    */
   copied_after?: number | null;
   model_hash: string;
