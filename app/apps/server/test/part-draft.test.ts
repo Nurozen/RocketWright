@@ -55,7 +55,8 @@ describe("the drafts of a window", () => {
     await app.call("project.unsubscribe", { subscriptionId: first });
     expect(await told()).toBe(true);
     await app.call("project.unsubscribe", { subscriptionId: second });
-    await expect.poll(told).toBe(false);
+    // One question is an edit of the part, which alone takes over a second on a busy machine: more than poll allows by itself.
+    await expect.poll(told, { timeout: 20_000 }).toBe(false);
     // Back in it, with nothing of its own to say yet.
     await subscribe();
     expect(await told()).toBe(false);
