@@ -1,7 +1,7 @@
 //! Reads what this is built from: the name of it all (`cad/identity.rs`) and the
 //! versions in the fetched source's own manifests. Fails when the fetched source
-//! is not the pin's, which means `make cad-fetch` was not run after the pin
-//! moved.
+//! is not the pin's with our patches as they are, which means `make cad-fetch` was
+//! not run after one of them changed.
 #![allow(clippy::disallowed_methods)] // a build script reads files
 
 #[path = "../../identity.rs"]
@@ -9,7 +9,7 @@ mod identity;
 
 use std::path::{Path, PathBuf};
 
-use identity::{Identity, value};
+use identity::{Identity, PATCHED_WITH};
 
 fn main() {
     if let Err(error) = run() {
@@ -25,17 +25,14 @@ fn run() -> Result<(), String> {
     for path in &by.from {
         println!("cargo::rerun-if-changed={}", path.display());
     }
-    let stamp = read(&upstream.join("src/.stamp"))?;
+    let src = upstream.join("src");
+    for path in [".stamp", PATCHED_WITH] {
+        println!("cargo::rerun-if-changed={}", src.join(path).display());
+    }
+    by.check_source(&src)?;
     let solidcraft = read(&upstream.join("src/Cargo.toml"))?;
     let solidcore = read(&upstream.join("src/solidcore/crates/solidcore/Cargo.toml"))?;
 
-    let fetched = value(&stamp, "commit").unwrap_or("an unknown commit");
-    if fetched != by.commit {
-        return Err(format!(
-            "third_party/solidcraft/src holds {fetched}, the PIN says {}; run `make cad-fetch`",
-            by.commit
-        ));
-    }
     let name = by.name();
     let versions = [
         ("RW_CAD_PIN_TAG", by.tag.as_str()),

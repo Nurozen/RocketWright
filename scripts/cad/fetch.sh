@@ -14,7 +14,9 @@
 # leaves the old src/ as it was.
 #
 # Stamp: src/.stamp holds a key (the PIN's values and every patch). A run whose
-# key matches does nothing. src/ is never compared with the key's sources, so
+# key matches does nothing. src/.patches/ holds the patches that were applied:
+# cad/'s build script compares them with patches/ (cad/identity.rs), so that no
+# worker says it has a patch that its kernel was built without. src/ is never compared with the key's sources, so
 # edits made in it by hand are neither seen nor kept; see README.md there for
 # how to write a patch.
 #
@@ -247,8 +249,22 @@ sync_target() {
   printf '%s\n' "$KEY" >"$mark"
 }
 
+# The patches a source was made with, for cad/'s build script.
+keep_patches() {
+  local to="$1/.patches"
+  rm -rf "$to"
+  mkdir "$to"
+  [[ ${#PATCHES[@]} -eq 0 ]] || cp "${PATCHES[@]}" "$to/"
+  find "$to" -exec env TZ=UTC0 touch -h -t "$MTIME" {} +
+}
+
 if [[ -z "${FORCE:-}" && -f "$SRC/.stamp" && "$(sed -n 's/^key=//p' "$SRC/.stamp")" == "$KEY" ]]; then
   sync_target
+  # A source from before they were kept: the key says that these are the ones.
+  if [[ ! -d "$SRC/.patches" ]]; then
+    keep_patches "$SRC"
+    TZ=UTC0 touch -t "$MTIME" "$SRC"
+  fi
   say "$TAG is up to date in third_party/solidcraft/src (nothing to do)"
   exit 0
 fi
@@ -300,6 +316,7 @@ done
 
 # ---- install -----------------------------------------------------------------
 printf 'key=%s\ntag=%s\ncommit=%s\n' "$KEY" "$TAG" "$COMMIT" >"$STAGE/.stamp"
+keep_patches "$STAGE"
 find "$STAGE" -exec env TZ=UTC0 touch -h -t "$MTIME" {} +
 OLD=()
 if [[ -e "$SRC" ]]; then
@@ -308,7 +325,7 @@ if [[ -e "$SRC" ]]; then
   # crate's folder does: any crate may read that one.
   while IFS= read -r path; do
     case "$path" in
-      .stamp) ;;
+      .stamp | .patches/*) ;;
       crates/*/* | solidcore/crates/*/*)
         dir="${path%"${path#*crates/*/}"}"
         [[ -f "$STAGE/${dir}Cargo.toml" ]] || { OLD=(); break; }

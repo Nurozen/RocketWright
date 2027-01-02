@@ -127,6 +127,33 @@ mod tests {
     }
 
     #[test]
+    fn a_source_patched_otherwise_is_not_the_one_named() {
+        let c = Checkout::new("source");
+        let src = c.0.join("third_party/solidcraft/src");
+        let check = || Identity::read(&c.0).unwrap().check_source(&src);
+        assert!(check().unwrap_err().contains("make cad-fetch"));
+        fs::create_dir_all(src.join(".patches")).unwrap();
+        c.write("third_party/solidcraft/src/.stamp", "key=1\ncommit=abc\n");
+        for (name, text) in [("0001-a.patch", "one"), ("0002-b.patch", "two")] {
+            fs::write(src.join(".patches").join(name), text).unwrap();
+        }
+        check().unwrap();
+
+        // The same commit, and a patch that came with a pull.
+        c.patch("0002-b.patch", Some("two and a half"));
+        let e = check().unwrap_err();
+        assert!(e.contains("patched") && e.contains("make cad-fetch"), "{e}");
+        c.patch("0002-b.patch", Some("two"));
+        check().unwrap();
+        // One that was fetched before they were kept cannot tell.
+        fs::remove_dir_all(src.join(".patches")).unwrap();
+        check().unwrap_err();
+
+        c.write("third_party/solidcraft/src/.stamp", "key=1\ncommit=abd\n");
+        assert!(check().unwrap_err().contains("holds abd"));
+    }
+
+    #[test]
     fn this_checkout_has_a_name() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let by = Identity::read(&root).unwrap();

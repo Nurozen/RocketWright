@@ -15,7 +15,9 @@ that builds runs as a separate worker process.
 | `upstream/` | upstream's history between two releases, for moving the pin; ignored as well |
 
 `make cad-fetch` (`scripts/cad/fetch.sh`) fills `src/` and does nothing when
-`PIN` and `patches/` have not changed. `make cad-worker` then builds `cad/`;
+`PIN` and `patches/` have not changed. It keeps the patches it applied in
+`src/.patches/`, and `cad/` does not build when they are others than those in
+`patches/`: the worker's name says which it has. `make cad-worker` then builds `cad/`;
 the first build takes over an hour. To fetch from a mirror or a local clone,
 set `RW_SOLIDCRAFT_GIT`; the commit and tree are checked all the same.
 

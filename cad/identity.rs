@@ -16,6 +16,10 @@
 
 use std::path::{Path, PathBuf};
 
+/// Where the fetched source keeps the patches that were applied to it.
+#[allow(dead_code)]
+pub const PATCHED_WITH: &str = ".patches";
+
 pub struct Identity {
     pub tag: String,
     pub commit: String,
@@ -52,6 +56,29 @@ impl Identity {
             revision: number,
             from: vec![pin, patches, revision],
         })
+    }
+
+    /// Whether the kernel's source in `src`, as `scripts/cad/fetch.sh` left it, is
+    /// the one this names. What was built from another must not have this name.
+    #[allow(dead_code)] // for who builds the kernel
+    pub fn check_source(&self, src: &Path) -> Result<(), String> {
+        let stamp = src.join(".stamp");
+        let text = std::fs::read_to_string(&stamp)
+            .map_err(|e| format!("{}: {e} (run `make cad-fetch`)", stamp.display()))?;
+        let commit = value(&text, "commit").unwrap_or("an unknown commit");
+        if commit != self.commit {
+            return Err(format!(
+                "third_party/solidcraft/src holds {commit}, the PIN says {}; run `make cad-fetch`",
+                self.commit
+            ));
+        }
+        if digest(&src.join(PATCHED_WITH)).ok().as_ref() != Some(&self.patches) {
+            return Err(
+                "third_party/solidcraft/src was patched with other files than are in patches/; run `make cad-fetch`"
+                    .to_owned(),
+            );
+        }
+        Ok(())
     }
 
     /// The whole name.

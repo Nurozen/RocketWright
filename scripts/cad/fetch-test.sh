@@ -72,7 +72,7 @@ run
 check "a first run succeeds" ok
 check "the patch is applied" line_is TWO
 kept="$(cd "$SRC" && find . -type f | sort | tr '\n' ' ')"
-check "only the kept files are there" test "$kept" = "./.stamp ./NOTICE ./crates/a/Cargo.toml ./crates/a/src/lib.rs "
+check "only the kept files and our patches are there" test "$kept" = "./.patches/0001-two.patch ./.stamp ./NOTICE ./crates/a/Cargo.toml ./crates/a/src/lib.rs "
 new="$(find "$SRC" -newermt '2020-01-02' | head -1)"
 check "every file and folder has the fixed date" test -z "$new"
 check "no staging folder is left" clean
@@ -80,6 +80,11 @@ check "no staging folder is left" clean
 # ---- the second run, and what makes a third fetch ----------------------------
 run
 check "a second run does nothing" idle
+rm -r "$SRC/.patches"
+run
+check "a source from before the patches were kept gets them without a fetch" idle
+check "and they are ours" diff -r "$DIR/patches" "$SRC/.patches"
+check "and have the fixed date" test -z "$(find "$SRC" -newermt '2020-01-02' | head -1)"
 printf '# another comment\n' >>"$DIR/PIN"
 run
 check "a comment in the PIN changes nothing" idle
@@ -95,6 +100,7 @@ check "an unchanged source keeps cargo's fingerprints" test -d "$prints/solidcra
 write_patch 0001-two.patch two Zwei
 run
 check "a changed patch fetches again" line_is Zwei
+check "and is the one that is kept" diff -r "$DIR/patches" "$SRC/.patches"
 check "and clears the fingerprints of the crate it changed" test ! -d "$prints/solidcore-a-0123456789abcdef" -a ! -d "$units/solidcore-a"
 check "and of no other" test -d "$prints/solidcore-a-more-0123456789abcdef" -a -d "$prints/solidcore-2" -a -d "$units/solidcraft-kernel"
 run FORCE=1
