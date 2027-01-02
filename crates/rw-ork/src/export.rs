@@ -9,7 +9,8 @@ use std::f64::consts::PI;
 
 use rw_model::{
     AnchorKind, Component, ComponentType, DeployEvent, EvalComponent, EvalShape, EvaluatedModel,
-    Geodetic, IgnitionEvent, InstancePattern, IntegratorKind, MassRole, SeparationEvent,
+    Geodetic, IgnitionEvent, InstancePattern, IntegratorKind, MassRole, PlacedPart,
+    SeparationEvent,
 };
 use rw_motor::ThrustCurve;
 
@@ -57,7 +58,9 @@ fn tag(t: ComponentType) -> Option<&'static str> {
         T::Parachute => "parachute",
         T::Streamer => "streamer",
         T::ShockCord => "shockcord",
-        T::MassComponent => "masscomponent",
+        // The format has no part of any shape: its mass is written, where it
+        // is.
+        T::MassComponent | T::Part => "masscomponent",
         T::Tank => return None,
     })
 }
@@ -96,6 +99,12 @@ fn finish_name(roughness: f64) -> &'static str {
         .map_or("normal", |x| x.0)
 }
 
+/// A mass and where it is, in the body frame.
+struct Lump {
+    mass: f64,
+    cg: [f64; 3],
+}
+
 struct Ctx<'a> {
     model: &'a EvaluatedModel,
     source: &'a BTreeMap<String, Component>,
@@ -120,6 +129,105 @@ impl Ctx<'_> {
         };
         let Some(d) = density else { return };
         w.leaf(el, &[("type", kind.into()), ("density", fmt_num(d))], key);
+    }
+
+    fn parent(&self, c: &EvalComponent) -> Option<&EvalComponent> {
+        c.parent.as_deref().and_then(|p| self.comp(p))
+    }
+
+    /// How many copies of `c` there are in each copy of its parent, and whether
+    /// it is copied with the parent at all.
+    fn own_copies(&self, c: &EvalComponent) -> (usize, bool) {
+        let of = self.parent(c).map_or(1, |p| p.instances.len());
+        let with = c.containment == AnchorKind::Inner && of > 1;
+        (c.instances.len().max(1) / if with { of } else { 1 }, with)
+    }
+
+    /// Whether `c` is written as a cluster, which repeats all that is in it.
+    fn is_cluster(&self, c: &EvalComponent) -> bool {
+        matches!(c.shape, EvalShape::InnerTube { .. })
+            && self.own_copies(c).0 > 1
+            && c.instances[0].pattern == Some(InstancePattern::Cluster)
+    }
+
+    /// How often what is written inside `c` is repeated, and which copies of `c`
+    /// are left when of each cluster only the first tube is taken.
+    fn repeats(&self, c: &EvalComponent) -> (usize, Vec<usize>) {
+        let (times, first) = match self.parent(c) {
+            Some(p) => self.repeats(p),
+            None => (1, vec![0]),
+        };
+        let (own, with) = self.own_copies(c);
+        let first = if with { first } else { vec![0] };
+        if self.is_cluster(c) {
+            return (times * own, first.iter().map(|i| i * own).collect());
+        }
+        let each = first
+            .iter()
+            .flat_map(|i| (0..own).map(move |n| i * own + n));
+        (times, each.collect())
+    }
+
+    /// What the copies of a custom part weigh together, and where. The format
+    /// has nothing of such a shape: a mass object stands in for it, and the
+    /// export says so. Inside a cluster it is that of one tube, in the axes of
+    /// that tube: the format repeats it in the others.
+    fn part_lump(&mut self, c: &EvalComponent, p: &PlacedPart) -> Lump {
+        let density = (c.material.as_deref())
+            .and_then(|m| self.model.materials.get(m))
+            .and_then(|m| m.density);
+        let one = p.copy_mass(density).unwrap_or(0.0);
+        let center = p.solid.as_ref().map_or([0.0; 3], |s| s.center);
+        let at = p.pose(c.x_fore).apply(center);
+        let all = c.instances.len().max(1);
+        let parent = self.parent(c);
+        let (times, first) = parent.map_or((1, vec![0]), |p| self.repeats(p));
+        let (own, with) = self.own_copies(c);
+        // Each copy that is written, with the copy of the tube it is in.
+        let written: Vec<(usize, Option<usize>)> = match parent {
+            Some(_) if with && times > 1 => (first.iter())
+                .flat_map(|t| (0..own).map(move |n| (t * own + n, Some(*t))))
+                .collect(),
+            _ => (0..all).map(|n| (n, None)).collect(),
+        };
+        let mut cg = [0.0; 3];
+        for (n, tube) in &written {
+            let (roll, offset) =
+                (c.instances.get(*n)).map_or((0.0, [0.0; 3]), |i| (i.roll, i.offset));
+            let (s, k) = (c.roll + roll).sin_cos();
+            let (y, z) = (at[1] + c.radial, at[2]);
+            let mut p = [at[0], k * y - s * z, s * y + k * z];
+            for n in 0..3 {
+                p[n] += offset[n];
+            }
+            if let (Some(t), Some(parent)) = (tube, parent) {
+                let tube = &parent.instances[*t];
+                let (s, k) = (parent.roll + tube.roll).sin_cos();
+                let (y, z) = (
+                    p[1] - tube.offset[1] - k * parent.radial,
+                    p[2] - tube.offset[2] - s * parent.radial,
+                );
+                // What is in a tube turns with it.
+                let (s, k) = tube.roll.sin_cos();
+                p = [p[0] - tube.offset[0], k * y + s * z, k * z - s * y];
+            }
+            for n in 0..3 {
+                cg[n] += p[n] / written.len() as f64;
+            }
+        }
+        self.out.approximated.push(if p.solid.is_some() {
+            format!("{}: custom part written as a mass object", c.id)
+        } else {
+            format!(
+                "{}: custom part written as a mass object without its size, because it is \
+                 not built yet",
+                c.id
+            )
+        });
+        Lump {
+            mass: one * all as f64 / times as f64,
+            cg,
+        }
     }
 
     fn deploy_for(&self, w: &mut Writer, c: &EvalComponent) {
@@ -256,31 +364,48 @@ impl Ctx<'_> {
         if let Some(r) = c.roughness {
             w.leaf("finish", &[], finish_name(r));
         }
-        if let Some(o) = &c.overrides {
-            if let Some(m) = o.mass {
+        let part = match &c.shape {
+            EvalShape::Part(p) => Some(self.part_lump(c, p)),
+            _ => None,
+        };
+        // A mass object weighs at the middle of its length; a part does not.
+        let own_cg = part.as_ref().map(|l| l.cg[0]);
+        let given = c.overrides.as_ref();
+        if given.is_some() || own_cg.is_some() {
+            if let Some(m) = given.and_then(|o| o.mass) {
                 w.num("overridemass", m);
             }
-            if let Some(cg) = o.cg {
+            if let Some(cg) = given.and_then(|o| o.cg).or(own_cg) {
                 w.num("overridecg", cg - c.x_fore);
             }
-            if let Some(cd) = o.cd {
+            if let Some(cd) = given.and_then(|o| o.cd) {
                 w.num("overridecd", cd);
             }
             w.leaf(
                 "overridesubcomponents",
                 &[],
-                if o.subtree { "true" } else { "false" },
+                if given.is_some_and(|o| o.subtree) {
+                    "true"
+                } else {
+                    "false"
+                },
             );
         }
         let surface = c.containment == AnchorKind::Surface;
-        if surface && c.roll != 0.0 {
+        if surface && c.roll != 0.0 && part.is_none() {
             w.leaf(
                 "angleoffset",
                 &[("method", "relative".into())],
                 &fmt_num(c.roll * 180.0 / PI),
             );
         }
-        if c.containment == AnchorKind::Inner {
+        if let Some([_, y, z]) = part.as_ref().map(|l| l.cg) {
+            let r = y.hypot(z);
+            if r > 1e-9 {
+                w.num("radialposition", r);
+                w.num("radialdirection", z.atan2(y) * 180.0 / PI);
+            }
+        } else if c.containment == AnchorKind::Inner {
             if c.radial != 0.0 {
                 w.num("radialposition", c.radial);
             }
@@ -567,6 +692,12 @@ impl Ctx<'_> {
                 };
                 w.leaf("masscomponenttype", &[], r);
             }
+            EvalShape::Part(p) => {
+                w.num("packedlength", p.length());
+                w.num("packedradius", p.reach());
+                w.num("mass", part.map_or(0.0, |l| l.mass));
+                w.leaf("masscomponenttype", &[], "masscomponent");
+            }
             EvalShape::Tank { .. } => {}
         }
         // A ring, bulkhead or engine block holds nothing in this format, so
@@ -605,10 +736,13 @@ impl Ctx<'_> {
     }
 
     fn cluster(&self, w: &mut Writer, c: &EvalComponent, od: f64) {
-        let n = c.instances.len();
-        if n < 2 || c.instances[0].pattern != Some(InstancePattern::Cluster) {
+        if !self.is_cluster(c) {
             return;
         }
+        // In a tube that is in a cluster itself, those of one tube.
+        let (n, with) = self.own_copies(c);
+        let of = self.parent(c).filter(|_| with);
+        let turned = of.map_or(0.0, |p| p.instances[0].roll);
         let preset = self
             .source
             .get(&c.id)
@@ -623,7 +757,10 @@ impl Ctx<'_> {
         let d = ((a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
         w.leaf("clusterconfiguration", &[], &name);
         w.num("clusterscale", if od > 0.0 { d / od } else { 1.0 });
-        w.num("clusterrotation", c.instances[0].roll * 180.0 / PI);
+        w.num(
+            "clusterrotation",
+            (c.instances[0].roll - turned) * 180.0 / PI,
+        );
     }
 }
 

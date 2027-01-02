@@ -46,6 +46,10 @@ RW_DEBUG_BIN = $(RW_TARGET)/debug/rocketwright
 RW_PLAIN_BIN = $(RW_TARGET)/rw-plain/rocketwright
 RW_DOUBLES_BIN = $(RW_TARGET)/rw-doubles/rocketwright
 RW_STEP_BIN = $(RW_TARGET)/rw-step/rocketwright
+#   RW_SHIPPED_BIN  the optimised build the desktop app ships. Judge time with
+#                   this one only: the others add several times as much to
+#                   every call.
+RW_SHIPPED_BIN = $(RW_TARGET)/release/rocketwright
 # $(call install_bin,<dest>,<want doubles: yes|no>[,<feature it must name>]):
 # copies the fresh target/debug build to <dest> atomically, after checking its
 # --version names (or does not name) `doubles`, and names the third argument
@@ -72,11 +76,11 @@ endef
 
 .PHONY: help env-check check check-fast check-rust check-ts check-cea schema schema-check merge-gate audit docs-check test-gpu \
 	e2e wasm dev bombadil bombadil-replay bombadil-campaign parity cea-tables cea-data seed-fixture \
-	bar bar-visual bar-parity bar-agent bar-live bar-b2-live kit package bin-plain bin-doubles bin-step vendor-lecturn
+	bar bar-visual bar-parity bar-agent bar-cad bar-cad-live bar-cad-check cad-pin-evidence cad-sync-gate bar-live bar-b2-live kit package bin-plain bin-doubles bin-step bin-shipped vendor-lecturn
 
 help:
-	@echo "targets: env-check check check-fast check-cea schema schema-check merge-gate audit docs-check e2e wasm test-gpu dev bombadil parity"
-	@echo "         cea-tables cea-data seed-fixture bar bar-visual bar-parity bar-agent bar-live bar-b2-live kit package vendor-lecturn"
+	@echo "targets: env-check check check-fast check-cea schema schema-check merge-gate audit docs-check e2e wasm test-gpu dev bombadil parity cad-worker cad-test cad-e2e cad-bench"
+	@echo "         cea-tables cea-data seed-fixture bar bar-visual bar-parity bar-agent bar-cad bar-cad-live bar-cad-check cad-pin-evidence cad-sync-gate bar-live bar-b2-live kit package vendor-lecturn"
 
 env-check:
 	@scripts/env-check.sh
@@ -116,10 +120,13 @@ bin-step:
 	$(call install_bin,$(RW_STEP_BIN),no,step)
 
 # The `doubles` CLI at RW_DOUBLES_BIN, which every TS suite and e2e spec
-# shares through RW_SIDECAR_BIN (their own cargo fallbacks only run outside make).
+# shares through RW_SIDECAR_BIN (their own cargo fallbacks only run outside make),
+# and beside it the stand-in CAD worker for the specs with custom parts, which
+# name it in RW_CAD_WORKER: the CLI never picks it up by itself.
 bin-doubles:
-	$(CARGO) build -q -p rw-cli --features doubles --bin rocketwright
+	$(CARGO) build -q -p rw-cli --features doubles --bin rocketwright --bin rw-cad-worker-stand-in
 	$(call install_bin,$(RW_DOUBLES_BIN),yes)
+	@to="$(dir $(RW_DOUBLES_BIN))rw-cad-worker-stand-in"; cp "$(dir $(RW_DEBUG_BIN))rw-cad-worker-stand-in" "$$to.tmp.$$$$" && mv -f "$$to.tmp.$$$$" "$$to"
 
 # TS halves get the prebuilt sidecar; an explicit RW_SIDECAR_BIN wins. app/
 # installs the vendored Lecturn tarballs, so vendor-lecturn comes first.
@@ -187,11 +194,57 @@ OCCT_KINDS ?= static shared
 occt:
 	RW_OCCT_ROOT="$(RW_OCCT_ROOT)" $(if $(FORCE),FORCE=1) scripts/build-occt.sh $(OCCT_KINDS)
 
+# The CAD worker (cad/, a cargo workspace of its own on its own compiler):
+# scripts/cad/fetch.sh puts the SolidCraft source pinned in
+# third_party/solidcraft/PIN, patched, in third_party/solidcraft/src, and does
+# nothing when it is there already. The first cad-worker build compiles the
+# whole kernel and takes over an hour. cargo runs inside cad/ because rustup
+# picks the compiler by the current folder.
+#   cad-worker  the release build, copied beside every CLI build above and the
+#               debug one: the CLI starts the worker in its own folder, and
+#               refuses one made from another pin (`rocketwright cad doctor`)
+#   cad-test    cad/'s format check and tests, in the release profile so that
+#               the kernel cad-worker built is used and not compiled again
+#               (scripts/cad/test.sh)
+#   cad-e2e     the part commands of the plain CLI on the real worker
+#   cad-bench   the time budgets of custom parts on this machine, as a table; never a
+#               gate. Builds the CLI as it ships (bin-shipped). ONLY=open RUNS=5
+#               RW_CAD_WORKER=<file> takes that worker and builds none
+#   FORCE=1                     fetch again
+#   RW_SOLIDCRAFT_GIT=<url>     fetch from a mirror or a local clone
+RW_CAD_TARGET = $(abspath $(or $(CARGO_TARGET_DIR),cad/target))
+RW_CAD_WORKER_BIN = $(RW_CAD_TARGET)/release/rw-cad-worker
+.PHONY: cad-fetch cad-worker cad-test cad-e2e cad-bench
+cad-fetch:
+	$(if $(FORCE),FORCE=1) scripts/cad/fetch.sh
+
+cad-worker: cad-fetch
+	cd cad && CARGO_TARGET_DIR="$(RW_CAD_TARGET)" $(CARGO) build --release --locked
+	@for bin in "$(RW_PLAIN_BIN)" "$(RW_STEP_BIN)" "$(RW_DOUBLES_BIN)" "$(RW_DEBUG_BIN)"; do \
+	  to="$$(dirname "$$bin")/rw-cad-worker"; \
+	  mkdir -p "$$(dirname "$$bin")" && cp "$(RW_CAD_WORKER_BIN)" "$$to.tmp.$$$$" && \
+	    mv -f "$$to.tmp.$$$$" "$$to" && echo "make: $$to" || exit 1; \
+	done
+
+cad-test: cad-fetch
+	cd cad && $(CARGO) fmt --check
+	cd cad && CARGO_TARGET_DIR="$(RW_CAD_TARGET)" CARGO="$(CARGO)" ../scripts/cad/test.sh
+
+cad-e2e: bin-plain cad-worker
+	RW_BIN="$(RW_PLAIN_BIN)" scripts/cad/real-worker.py
+	RW_CAD_WORKER="$(RW_CAD_WORKER_BIN)" $(CARGO) test -p rw-project --lib -- session::parts::tests::real session::parts::tests::reference
+
+cad-bench: $(if $(RW_CAD_WORKER),,cad-worker) bin-shipped
+	RW_BIN="$(RW_SHIPPED_BIN)" RW_CAD_WORKER="$(or $(RW_CAD_WORKER),$(RW_CAD_WORKER_BIN))" \
+	  scripts/cad/bench.py $(if $(ONLY),--only "$(ONLY)",) $(if $(RUNS),--runs "$(RUNS)",)
+
 # Shell tests of the scripts that act on folders outside target/: build-occt.sh
-# never replaces a folder it did not make, and an install path with spaces works.
+# never replaces a folder it did not make, and an install path with spaces works;
+# cad/fetch.sh refuses a wrong commit and a patch that does not apply.
 check-scripts:
 	scripts/step/build-occt-test.sh
 	scripts/build-occt-recipe-test.sh
+	scripts/cad/fetch-test.sh
 
 # Prerequisites run left to right (no -j): Rust, schema drift, wasm, then TS
 # (schema-check and check-ts vendor Lecturn first when its stamp is stale).
@@ -273,17 +326,22 @@ step-kernel-cases:
 merge-gate: check-fast e2e
 
 # Clean-room and purity gate (M1.3, docs/dev/clean-room.md).
-audit:
+audit: cad-fetch
 	$(CARGO) xtask audit
 	$(CARGO) xtask audit --self-test
 
 # Agent briefing (M1.56): generated tables current (`cargo xtask diag-docs`
 # rewrites them), every `rw` command/flag in docs/agents/ exists, and every
 # fenced `rw` block runs with its stated exit code on a temp project.
+# Then the worked examples for custom parts, which need a CAD worker with a
+# kernel (RW_CAD_WORKER, or beside the CLI) and are counted as skipped without
+# one, and the look for held-out agent tasks in what agents are given.
 # Reuses the workspace target dir: the CLI is built by `bin-plain` (one cargo,
 # not one nested inside `cargo run -p xtask`), then handed over as RW_BIN.
 docs-check: bin-plain
 	RW_BIN="$(RW_PLAIN_BIN)" $(CARGO) xtask docs-check
+	node scripts/bar/cad-docs.ts --rw "$(RW_PLAIN_BIN)"
+	python3 tests/bar/cad/check_heldout.py
 
 # Stage 2 (M1.9): rw-wasm -> app/packages/rw-wasm/pkg (wasm-bindgen --target web),
 # asserting the wasm-bindgen CLI equals the crate pin.
@@ -422,6 +480,40 @@ bar-parity:
 # RW_LIVE=1 (network + your Claude credentials). Never in `make check`.
 bar-agent:
 	node scripts/bar/agent-loop.ts --task "$(or $(TASK),all)" $(if $(KIT),--kit "$(KIT)",) $(if $(OUT),--out "$(OUT)",)
+# The CAD bar (docs/dev/bar-tooling.md, CAD bar): an agent makes custom parts
+# through scripts/bar/cad-gateway.ts, and the judge and cad-score.ts say what
+# came of it. Without a CAD worker the cases are skipped and only the gateway's
+# refusals are tried.
+#   bar-cad          replays the eval suite, no model; FROM=<turn folder> replays that turn
+#   bar-cad-live     RW_LIVE=1 (network + your Claude login), else a no-op: SET=evals|tasks|brief
+#                    MODEL=<id>  EFFORT=<level>  SUBAGENTS=1
+#                    SET=brief is the whole lit rocket, scored by cad-brief.ts; ONLY=sled one part of it
+#   bar-cad-check    what needs no worker: generated cases and fixtures, leaks of held-out tasks
+#   cad-pin-evidence what the pinned kernel makes of each fixture part, into tests/bar/cad/pins/<tag>.json;
+#                    needs a CAD worker with a kernel; CHECK=1 compares and writes nothing
+#   cad-sync-gate    is the product whole at the kernel PIN names (docs/dev/cad-kernel-sync.md): builds it and
+#                    runs every check there is, half an hour or more. ONLY=<line>,<line>  AGAINST=<tag>  OUT=<dir>
+#   both runs: ONLY=<id>,<id>  OUT=<dir>  RW_SIDECAR_BIN=<rocketwright> instead of building one
+cad_loop = RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(RW_PLAIN_BIN)}" node scripts/bar/cad-loop.ts $(if $(ONLY),--only "$(ONLY)",) $(if $(OUT),--out "$(OUT)",)
+bar-cad:
+	@[ -n "$$RW_SIDECAR_BIN" ] || $(MAKE) -s bin-plain
+	$(cad_loop) $(if $(FROM),--from "$(FROM)",)
+bar-cad-live:
+	@[ "$$RW_LIVE" != "1" ] || [ -n "$$RW_SIDECAR_BIN" ] || $(MAKE) -s bin-plain
+	$(cad_loop) --live --set "$(or $(SET),evals)" $(if $(MODEL),--model "$(MODEL)",) $(if $(EFFORT),--effort "$(EFFORT)",) $(if $(SUBAGENTS),--subagents,)
+bar-cad-check:
+	node scripts/fixtures/night-launch-parts.ts --check
+	node scripts/fixtures/night-launch-lit.ts --check
+	node scripts/bar/cad-pins.ts --check
+	python3 tests/bar/cad/evals/make_evals.py --check
+	python3 tests/bar/cad/check_heldout.py --selftest
+	python3 tests/bar/cad/check_heldout.py
+cad-pin-evidence:
+	@[ -n "$$RW_SIDECAR_BIN" ] || $(MAKE) -s bin-plain
+	RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(RW_PLAIN_BIN)}" node scripts/bar/cad-pins.ts $(if $(CHECK),--check,)
+cad-sync-gate:
+	@[ -n "$$RW_SIDECAR_BIN" ] || $(MAKE) -s bin-plain cad-worker
+	RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(RW_PLAIN_BIN)}" node scripts/bar/cad-sync-gate.ts $(if $(ONLY),--only "$(ONLY)",) $(if $(AGAINST),--against "$(AGAINST)",) $(if $(OUT),--out "$(OUT)",)
 # B4(b) live smoke (M1.18 harness, M5.6 driver): non-gating until Q2; a no-op
 # unless RW_LIVE=1 (network + your provider CLI's login). Never in `make check`.
 # With RW_LIVE=1: builds rw-wasm, the web bundle, and the plain CLI
@@ -462,17 +554,18 @@ bar-b2-live:
 	  $(if $(OUT),--out "$(OUT)",) $(if $(PROVIDER),--provider $(PROVIDER),) $(if $(MODEL),--model "$(MODEL)",) \
 	  $(if $(TRIALS),--trials $(TRIALS),) $(if $(PATHS),--paths $(PATHS),) $(if $(TIMEOUT_MIN),--timeout-min $(TIMEOUT_MIN),)
 # B3 kit (M2.11, D8, D20): dist/kit/ with the release CLI built with native
-# CEA and the STEP backend (`--features cea,step`, D16) (+ `rw` symlink) and
-# its relocatable databases (share/rocketwright/cea/), the unsigned
+# CEA and the STEP backend (`--features cea,step`, D16) (+ `rw` symlink),
+# its relocatable databases (share/rocketwright/cea/), the CAD worker, the unsigned
 # electron-builder `rocketwright-render` app, the skill docs, and
 # dist/kit/data/ (the example .ork from ../openrocket, the cached variant from
 # tests/oracle/cache/, the case-1 golden; the first two are maintainer-only
 # inputs, docs/dev/environment.md). Fails naming any missing input, including
-# the OpenCascade install `make occt` builds.
+# the OpenCascade install `make occt` builds and the worker `make cad-worker` does.
 # Ends with scripts/kit/test-kit.sh: the kit binary designs a custom
 # N2O(L)/IPA(L) engine through native CEA and exports a STEP part, with no env
 # and no repo paths.
 #   RW_KIT_NO_DATA=1  no data/ (the release kit: CI has neither .ork input)
+#   RW_PACKAGE_CAD_WORKER=<file>  ship this CAD worker, not cad-worker's build
 kit:
 	CARGO="$(CARGO)" scripts/kit/build-kit.sh
 
@@ -486,7 +579,11 @@ kit:
 #   TARGETS=dir   other electron-builder targets (dir: the unpacked app only)
 #   VERSION=x.y.z the app version (default app/apps/desktop/package.json)
 #   SIGNED=1      sign and notarize (macOS; the CSC_* and APPLE_API_* env, see the doc)
-package: vendor-lecturn wasm
+#   RW_PACKAGE_CAD_WORKER=<file>  ship this CAD worker, not cad-worker's build
+#                 (never built here: it can take hours; missing is an error)
+bin-shipped:
 	$(CARGO) build --release -p rw-cli --features step --bin rocketwright
+
+package: vendor-lecturn wasm bin-shipped
 	$(PNPM) --filter @rw/web build
 	node scripts/desktop/package.ts $(if $(TARGETS),--targets "$(TARGETS)",) $(if $(VERSION),--version "$(VERSION)",) $(if $(SIGNED),--signed,)

@@ -5,7 +5,8 @@
  * making the sidecar, which runs one command at a time, mesh the selection
  * twice. Options that change no geometry are left out of it.
  *
- * Keyed by the request and the model hash (`requestKey`); a failed call is
+ * Keyed by the request and what it is asked of (`requestKey`, `exportBasis`),
+ * since the answers outlive the project they are of; a failed call is
  * forgotten, so the next visit asks again. The last few answers are kept so
  * a format switch, the result view or coming back to the tab asks nothing.
  */
@@ -13,6 +14,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ExportPreview, RpcParams } from "@rw/contracts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
+import { failureText } from "../../state/writeWords.ts";
+import { exportBasis } from "./customPart.ts";
 import { partRequest, requestKey, type PanelOptions } from "./model.ts";
 
 export interface PreviewAnswer {
@@ -80,16 +83,18 @@ export function geometryPanel(panel: PanelOptions): PanelOptions {
 /**
  * The solids the export writes, as one preview: STL for STL and STEP (the
  * same solids under the same names), 3MF for 3MF (its bed layout). The 3D
- * preview and the row thumbnails both ask this, so one call serves both.
+ * preview and the row thumbnails both ask this, so one call serves both. A
+ * custom part's STEP file is asked as itself: it has its bodies as one solid.
  */
-export function solidsRequest(components: readonly string[], panel: PanelOptions): ReturnType<typeof partRequest> {
-  return partRequest(components, { ...geometryPanel(panel), format: panel.format === "3mf" ? "3mf" : "stl" });
+export function solidsRequest(components: readonly string[], panel: PanelOptions, part: string | null = null, at: string | null = null): ReturnType<typeof partRequest> {
+  const own = panel.format === "3mf" || (part !== null && panel.format === "step");
+  return partRequest(components, { ...geometryPanel(panel), format: own ? panel.format : "stl" }, part, at);
 }
 
 /** The preview request for the panel's state: the solids (`solidsRequest`), or the outline for DXF and SVG. */
-export function previewRequest(components: readonly string[], panel: PanelOptions): ReturnType<typeof partRequest> {
+export function previewRequest(components: readonly string[], panel: PanelOptions, part: string | null = null, at: string | null = null): ReturnType<typeof partRequest> {
   const flat = panel.format === "dxf" || panel.format === "svg";
-  return flat ? partRequest(components, geometryPanel(panel)) : solidsRequest(components, panel);
+  return flat ? partRequest(components, geometryPanel(panel), part, at) : solidsRequest(components, panel, part, at);
 }
 
 /**
@@ -100,13 +105,15 @@ export function previewRequest(components: readonly string[], panel: PanelOption
 export function usePreviewRequest(store: AppStore, client: RpcLike): PreviewRequestState {
   const projectId = useAppState(store, (s) => s.project.projectId);
   const components = useAppState(store, (s) => s.fabricate.components);
+  const part = useAppState(store, (s) => s.fabricate.part);
+  const at = useAppState(store, (s) => s.fabricate.at);
   const panel = useAppState(store, (s) => s.fabricate.panel);
-  const hash = useAppState(store, (s) => s.project.snapshot?.evaluated?.model_hash ?? null);
+  const hash = useAppState(store, (s) => exportBasis(s, s.fabricate.part));
   const dry = useAppState(store, (s) => s.fabricate.dry);
-  const request = useMemo(() => previewRequest(components, panel), [components, panel]);
+  const request = useMemo(() => previewRequest(components, panel, part, at), [components, panel, part, at]);
   const key = projectId === null ? null : requestKey(request, hash);
   // The dry run of this very request (not the one before it) has answered.
-  const dryKey = useMemo(() => requestKey(partRequest(components, panel), hash), [components, panel, hash]);
+  const dryKey = useMemo(() => requestKey(partRequest(components, panel, part, at), hash), [components, panel, part, at, hash]);
   const dryStatus = dry.status === "error" ? "error" : dry.status === "ready" && dry.key === dryKey ? "ready" : "computing";
   // When the question last changed (stamped as the change commits): the change-to-preview clock.
   const changed = useRef<{ key: string | null; at: number }>({ key: null, at: 0 });
@@ -134,7 +141,7 @@ export function usePreviewRequest(store: AppStore, client: RpcLike): PreviewRequ
         if (live) setState({ phase: "ready", answer, key, changedAt, error: null });
       },
       (e: unknown) => {
-        if (live) setState((prev) => ({ ...prev, phase: "error", key, changedAt, error: e instanceof Error ? e.message : String(e) }));
+        if (live) setState((prev) => ({ ...prev, phase: "error", key, changedAt, error: failureText(e) }));
       },
     );
     return () => {

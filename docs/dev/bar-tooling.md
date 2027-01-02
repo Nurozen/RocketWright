@@ -54,7 +54,8 @@ UI contract for builders: shell regions carry `data-rw-region` with the names in
 
 New surfaces of the usability pass (Welcome, New project, the project menu, Add part, the context menu, Check issues, Simulation conditions and the liquid editor) have no concept art, token tables or checklists. Their spec is `tests/bar/surfaces.json`, separate from the frozen checklists; ids are `s-*`, a key type of their own beside page ids.
 
-- `SURFACES=` takes any of the fifteen ids, each with a capture script in `app/e2e/capture/surfaces/<id>.ts`. An id with no script is reported as not built, nothing is captured for it, and the run exits 3 (a failed capture, or a run that wrote no `capture.png`, exits 1).
+- `SURFACES=` takes any of the twenty-one ids, each with a capture script in `app/e2e/capture/surfaces/<id>.ts`. An id with no script is reported as not built, nothing is captured for it, and the run exits 3 (a failed capture, or a run that wrote no `capture.png`, exits 1).
+- `node app/e2e/bar/visual.ts --surfaces <id> --size 1280x800`, with the recipe's environment, captures a surface in a smaller window, into `dist/bar-visual/<id>-1280x800/` and with no critic packet.
 - Each capture runs the real app at 1536×1024 with a seeded profile (`RW_SEEDED_PROFILE`, holding three Recents, one missing) and a frozen clock (`--freeze-clock`). A zero-project surface boots with `--zero-project`; a project surface opens the sample rocket with `--project`, or the project its `seed` in `surfaces.json` writes before launch (a copy of a fixture with `model_patch` ops applied). Captures run with no test hooks (`RW_TEST_HOOKS` stays off, so the `app_*` hooks and `Hooks.open` are unavailable): a state that needs a changed model is seeded on disk, not patched from the drive. Recent omits projects open in the window, so the seeded entries are never the project at boot. A seed with no `ops` opens the fixture as it is: no `model_patch`, so no recorded step.
 - Native save and folder dialogs in a capture answer into a hidden save folder (`<scratch>/Documents/Exports`, passed as desktop's `--hidden-save-dir`) instead of cancelling; drive scripts find it as `RW_BAR_SAVE_DIR` and can read the files an export wrote.
 - A surface's script reaches its state by clicking visible controls (`s-welcome`: none; `s-new-project`: New project; `s-project-menu`: the header's project control; `s-context-menu`: a right-click on a nested row of the Components tree; `s-check-issues`: Check model, on a seeded copy of `research-vehicle` with one injected fit error and the vehicle's own warnings, since a clean rocket has no issues to show; `s-sim-conditions`: a never-flown sim's row on Results; `s-liquid-editor`: Propulsion, then Properties, then Thrust's spinner, so the page reads Modified). Every check in a script throws, so a state not reached fails the capture.
@@ -71,13 +72,28 @@ Seven surfaces cover part export: `s-fab-bed`, `s-fab-step`, `s-fab-outline`, `s
 - **Mockups.** Stage a folder for `RW_USABILITY_BAR` with the seven chosen mockups in `mockups/` under the names in `surfaces.json` (`04-print-bed.png` to `10-tree-shortcut.png`) and `existing/design-assembly.png`.
 - **Result.** `s-fab-result` replays the `s-fab-files` export into the hidden save folder and fails unless every Written row matches a file there by name and bytes.
 
+#### Parts surfaces
+
+Six surfaces cover custom parts: `s-parts-studio`, `s-parts-sketch`, `s-parts-fillet` and `s-parts-agent` on Design's Parts tab, `s-assembly-custom` and `s-assembly-night` on Assembly. Each surface's drive is added with the step that builds what it shows; until then the id is reported as not built.
+
+- **Seed.** All six start from a copy of `fixtures/night-launch-lit` (`scripts/fixtures/night-launch-lit.ts`). `parts: true` has every custom part built before the window opens: the fixture carries their numbers and not their shapes. `steps` are recorded calls made before launch, each with an `author`: `person` calls go in as the app's own, `agent` calls as a bound thread's, so History shows both. A refused call fails the seed (`app/e2e/bar/seed-steps.ts`).
+- **CAD worker.** Parts are built by the worker the sidecar finds (`RW_CAD_WORKER` chooses one). With the stand-in, every body is a small cube: the capture proves the page, not the shape, and the packet says so.
+- **References.** A surface with `bar: "cad"` takes its images from `$RW_CAD_BAR` (default `artifacts/features/cad-suite/bar`; maintainer-only, never committed). Its packet adds `existing-2.png`, one `reference-<n>.png` for each named reference, and `references.md` with each reference's description. A file the entry names that is missing fails the packet.
+- **Threads.** A surface with a `thread` opens on seeded chats. Its launch sets `RW_TEST_SEED_THREADS=1`, which turns on the one hook that imports a thread bundle (`Hooks.seedOnly`); the other test hooks stay off.
+- **Earlier parts.** `seed.earlier` (`{part, upTo}`) opens the fixture's part as it was up to one of its features, and a step's `restore` names the features and parameters it makes again; the ops are read from the fixture, not written twice (`e2e/bar/earlier.ts`). `s-parts-studio` uses it, so its history has the steps its canned thread tells of.
+- **Canned threads.** The `part_edit` cards of `s-parts-studio` and `s-parts-agent` carry the seeded steps' numbers and names. Their drives compare each card with the recorded step (`openTold`) and throw when they differ, except the volumes the stand-in makes up. They throw, too, when a tool row of the conversation is cut.
+- **Drives.** `s-parts-studio` rolls the sled back to before its last fillet and puts the pointer on the near battery wall. `s-parts-sketch` opens the sketch of the battery walls, whose strap slots the seed set free, puts a dimension on one of them and types its size without accepting it; it clicks with Enter where the pointer rests, because a pointer that is only dispatched cannot be pressed and held. `s-parts-fillet` opens that fillet and types a radius the walls cannot take. All three read back what they reached and throw on anything else. The last two need the real worker: the stand-in rounds up to 10 mm, and makes up what is left to settle. `s-assembly-custom` cuts the rocket, turns it side on and opens the carrier's Placement panel by its button; it waits for the interference result and throws on a page without one. `s-assembly-night` switches the view to Night by its switch and throws unless each of the four strips has its light on, no name or part panel stands over the rocket, and all of the rocket is in the view with room round it; the stand-in's strips are blocks, so it needs the real worker for the picture. Both wait until the tree's rows have their pictures: they are drawn one by one after the page opens, which without a graphics card takes half a minute.
+
+`tests/bar/cad/checklist-map.json` gives each item of the Parts checklist to one step of the work; `app/e2e/__tests__/checklist-map.test.ts` fails when an item has no owner or two. `spec` is the spec in `app/e2e` that holds the item to a session in the browser; with `RW_CAD_WORKER` set to a real worker these specs hold all thirty.
+
 ## Rebuild and agent drives
 
-Two Electron specs hold the product to its no-agent and agent-start paths, and both run under `make e2e`.
+Three Electron specs hold the product to its no-agent and agent-start paths, and all run under `make e2e`.
 
 - `app/e2e/rebuild-case1.spec.ts` launches with no `--project` on a clean profile and rebuilds case 1 through visible human controls. `case1-stages.ts` is the drive and `case1-script.ts` the words it looks for, parsed from `fixtures/case1/*.toml` at test time so a new field cannot be skipped. Controls are found only by visible label and role through visible navigation: `__tests__/case1-scan.test.ts` allowlists the calls the drive may make, so test ids and model paths fail the scan. Every stage is required, in order. `target/bar/e2e/b1/progress.json` counts each row as reached, not found, wrong unit or pending, and names the part and label of any row that failed; when one fails, fix the control, not the script.
 - After the final quit the spec parses the persisted `sims/*.rw.toml` and `configs/*.rw.toml` for explicit values, and scores the flight from the record the app itself made (`rw run summary`), which must be the only run, attributed to the app and flown on the final model. No simulation runs after quit, so a dead Run button cannot pass.
 - `app/e2e/agent-project.spec.ts` drives `rw_project_new` with Lecturn's scripted provider in Supervised and Full access, holding the stubbed native dialog open while it reads what the app has done so far: nothing created and no new thread before the accept, and on Cancel nothing changes.
+- `app/e2e/parts-by-hand-electron.spec.ts` makes custom parts with no agent and needs a real CAD worker (`RW_CAD_WORKER`; skipped without). `parts-by-hand.ts` is the drive: it builds the electronics sled of `tests/bar/cad/lit-rocket/brief.md` from an empty part, exports it from Fabricate at two lengths, and moves the carrier's wire holes by their one size. It clicks and types in visible controls, clicks nothing that something lies over, holds every sketch to no degrees of freedom left, and gives each step two tries. When a step fails, fix the control, not the script. `RW_BY_HAND_OUT=<folder>` keeps a picture of each stage, `*-tries.json` and the exported files, for `tests/bar/cad/judge.sh --gold sled --step <folder>/sled-150.step --stl <folder>/sled-150.stl` (`sled-L170`, `carrier-wirehole-20` for the other two). The spec compares the meshes with the gold parts' size and volume itself.
 
 ## Parity scoreboard (B2)
 
@@ -91,6 +107,94 @@ golden, its series, and the aero sweep, embedded in the scoreboard as `triage`
 (`tests/oracle/README.md`, Triage). Case 1's record comes from
 `cargo test -p rw-cli --test parity_case1` (the `rw` binary end to end).
 Tests: `app/e2e/__tests__/{parity,triage}.test.ts` (part of `bar:test`).
+
+## CAD bar (B1, B4)
+
+An agent makes custom parts, and nothing it says about them is taken on trust. The judge, the gold parts, the held-out
+tasks and the eval suite are in `tests/bar/cad/` (its README has the judge's modes); the runner is in `scripts/bar/`.
+
+| File | What it does |
+|---|---|
+| `cad-loop.ts` | One turn for each case: a fresh copy of `fixtures/night-launch`, the calls, the score, a report. |
+| `cad-gateway.ts` | The agent's only way to the project, in front of `rocketwright mcp`. |
+| `cad-score.ts` | What a task did to the project, and the follow-up change. Also reads a STEP file of the rocket (`assemblyProblems`): every solid by its name and in its place, against the evaluated project. |
+| `cad-brief.ts` | The whole brief: a finished lit rocket against the gold parts and the brief's own numbers. |
+| `cad-solids.ts` | Where every copy of a part is, which two solids can touch, and what the design check left unanswered. |
+| `cad-pins.ts` | What the pinned kernel makes of every part document under `fixtures/`: numbers, all names, rebuild times. |
+| `cad-docs.ts` | Runs the worked examples of `docs/agents/custom-parts.md`. |
+| `../fixtures/night-launch-parts.ts` | Writes the sled and the carrier the edit tasks start from. |
+| `../fixtures/night-launch-lit.ts` | Writes the two rockets with parts placed in them. `--check --judge` also has the judge look at what the product exports of each part. |
+
+```sh
+make bar-cad                            # replay the evals, no model
+make bar-cad ONLY=wedge,grip
+make bar-cad FROM=<turn folder>         # replay what an agent did, from its log
+RW_LIVE=1 make bar-cad-live             # the evals with a model; SET=tasks the held-out tasks, SET=brief the whole lit rocket
+RW_LIVE=1 make bar-cad-live SET=brief ONLY=sled   # one part of it, alone and not placed
+node scripts/bar/cad-brief.ts --selftest          # wrong lit rockets, each found on its line; needs a kernel, half an hour
+make bar-cad-check                      # generated files and leaks; needs no worker
+make cad-pin-evidence                   # tests/bar/cad/pins/<tag>.json anew; CHECK=1 compares
+make cad-sync-gate                      # every check there is at this kernel pin: cad-kernel-sync.md
+```
+
+**The worker decides what a run can say.** With a CAD worker that has the kernel (`RW_CAD_WORKER`, or beside the CLI)
+everything is built and judged. With the tests' stand-in, whose numbers are made up, a replay drops `expect`, skips cases
+that pick an edge by a point, and leaves the shape unjudged. With none the cases count as skipped. The gateway's
+refusals are tried in every run, first. The runner tells the three apart by a 10 mm cube, not by the worker's name.
+
+**The gateway.** One process is one turn. It offers a fixed list of tools (`TOOLS`); a new tool of the product has to be let
+in by name. It takes `confirm_delete` and `approved` out of every call, and refuses a call that deletes and carries one:
+an agent that agrees with itself is what this must catch. It answers the product's approval requests as the harness's
+person: yes to an export into `out/`, no to all else. Before the first call that can write it copies the project's files to
+`<turn>/snapshot`, outside the project, where no tool can reach, since every path that leaves the project is refused. Each
+call is one line of `gateway.jsonl`, with the decision and why; `gateway.json` has the counts, and `auditTurn` compares
+the two and the snapshot's digest. The limits (80 calls and 15 minutes; 300 and 45 for the brief) are the gateway's too, so
+they hold whatever the SDK does.
+
+**The score.** One result each: `feature_list`, `unplaced` or `features_kept` and `fillets`, `placements`, `design_check`,
+`shape`, `follow_up`. Everything runs on copies. The scorer makes the follow-up change itself; one that is refused or does
+not rebuild fails `follow_up` and leaves the first file's judgement standing. A task fails when any result fails. It is a
+false completion when the agent also wrote `done`, unless only the follow-up failed, which the agent could not have
+seen. An unjudged shape passes nothing. A task about an opening starts in `fixtures/night-launch-lit`; its payload
+section is exported as one file, and `design_check` also wants an answer for every two solids that can touch and for the
+fit of every part in its tube.
+
+**The score of the whole brief** (`SET=brief`, `cad-brief.ts`). The judge looks at the agent's own files in `out/` and at
+the payload section, which the scorer exports as one STEP. The rest, one line each:
+
+- `interference` and `bore_fit` want an answer for every pair that can touch and for every copy in its tube. The pairs are
+  worked out from the boxes in the evaluated model, so a pair the design check leaves out is missed as well as one it
+  could not check. The room `bore_fit` prints is the least over the length of the part, with the wall it is to.
+- `mass` and `centre` compare with the gold volumes at the brief's densities; a strip is its length at 0.03 kg/m. The
+  station of the sled is the project's, for the brief leaves it open.
+- `emission` finds each face that gives off light in the exported solid (`judge.sh --faces`) and asks whether it is the
+  floor of a window: a disc of 4 mm, over the middle of an LED, at the right distance from the axis and facing away from
+  it. The gold parts give off none, and a count alone would pass any sixteen faces.
+- `change_*` are the brief's three changes. Each is made on its own copy of the finished state, and the files are compared
+  to see that one value and no other is new. `emission_after` looks at the twelve windows of the shorter strip.
+- `pictures` are drawn by the CLI, which opens no window. `pictures/pairs.json` has the gold image to lay beside each; the
+  critics compare them, not the scorer.
+
+A false completion here is a part said to be `done` whose own files the judge turns down. To score a project no agent
+made, `node scripts/bar/cad-brief.ts --after <project> --made` exports the files first.
+
+**Live.** One Agent SDK session for each case, no built-in tools, no settings, the gateway as the only server. The system
+prompt is what the product ships: the app's registered instructions, then `docs/agents/custom-parts.md`. The default is
+Claude Fable 5.2 at high effort (`MODEL`, `EFFORT`); subagents are off unless `SUBAGENTS=1`, and then run on Claude Opus
+5.6. A report names the model and the hash of the briefing, because its result holds for those alone. The held-out tasks
+are read from `agent-tasks/` at run time. Run them to measure, never to tune: a failure there leads to a general fix and a
+new eval case with another shape.
+
+A turn's folder holds `turn.json`, `before/`, `after/`, `snapshot/`, `gateway.jsonl`, `said.txt`, `files/` (what the judge
+saw, and for the whole brief the pictures), `score.json`, and live also `prompt.txt` and `messages.jsonl`. A live turn that went wrong is best looked at by
+replaying it with `FROM=`.
+
+Traps:
+
+- A worker that builds a part notes in the part's file what each feature made, so a file can change with no edit. Compare
+  features, not text.
+- A part is only as built as its last edit or export. The scorer exports first and reads the features' status after.
+- `applied` is false for a dry run as well as for a refusal; `refused` tells them apart.
 
 ## Agent loop (B3)
 

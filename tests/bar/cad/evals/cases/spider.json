@@ -1,0 +1,268 @@
+{
+ "id": "spider",
+ "title": "A hub with arms",
+ "kind": "new",
+ "part": "spider",
+ "params": [
+  "arm_count"
+ ],
+ "follow_up": {
+  "arm_count": 6
+ },
+ "prompt": "Add a custom part to this project; it stays out of the rocket for now. A spider: a solid round hub, 30 mm across, with four straight arms spaced evenly around it. Hub and arms are all 8 mm thick. Each arm is 6 mm wide, square at the tip, and its tip is 40 mm from the middle of the hub. Repeat one arm rather than drawing four, with the number as `arm_count`.",
+ "picks": false,
+ "replay": [
+  {
+   "tool": "part_list",
+   "args": {}
+  },
+  {
+   "tool": "part_edit",
+   "args": {
+    "part": "spider",
+    "ops": [
+     {
+      "op": "create_part",
+      "name": "Spider",
+      "description": "Centres the tube on the stand."
+     },
+     {
+      "op": "set_param",
+      "name": "arm_count",
+      "value": 4,
+      "kind": "count"
+     },
+     {
+      "op": "add_feature",
+      "name": "Hub outline",
+      "feature": {
+       "kind": "sketch",
+       "on": {
+        "plane": "xy"
+       },
+       "entities": [
+        {
+         "id": "p",
+         "type": "point",
+         "at": [
+          0,
+          0
+         ]
+        },
+        {
+         "id": "rim",
+         "type": "circle",
+         "center": "p",
+         "radius": 15.0
+        }
+       ],
+       "constraints": [
+        {
+         "type": "coincident",
+         "of": [
+          "p",
+          "origin"
+         ]
+        }
+       ],
+       "dimensions": [
+        {
+         "name": "Hub diameter",
+         "type": "diameter",
+         "of": [
+          "rim"
+         ],
+         "value": "30 mm"
+        }
+       ]
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Hub",
+      "feature": {
+       "kind": "extrude",
+       "profiles": {
+        "sketch": "Hub outline"
+       },
+       "distance": "8 mm"
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Arm outline",
+      "feature": {
+       "kind": "sketch",
+       "on": {
+        "plane": "xy"
+       },
+       "entities": [
+        {
+         "id": "a",
+         "type": "point",
+         "at": [
+          0,
+          -3
+         ]
+        },
+        {
+         "id": "b",
+         "type": "point",
+         "at": [
+          40,
+          -3
+         ]
+        },
+        {
+         "id": "c",
+         "type": "point",
+         "at": [
+          40,
+          3
+         ]
+        },
+        {
+         "id": "d",
+         "type": "point",
+         "at": [
+          0,
+          3
+         ]
+        },
+        {
+         "id": "lower",
+         "type": "line",
+         "start": "a",
+         "end": "b"
+        },
+        {
+         "id": "tip",
+         "type": "line",
+         "start": "b",
+         "end": "c"
+        },
+        {
+         "id": "upper",
+         "type": "line",
+         "start": "c",
+         "end": "d"
+        },
+        {
+         "id": "root",
+         "type": "line",
+         "start": "d",
+         "end": "a"
+        }
+       ],
+       "constraints": [
+        {
+         "type": "horizontal",
+         "of": [
+          "lower"
+         ]
+        },
+        {
+         "type": "vertical",
+         "of": [
+          "tip"
+         ]
+        },
+        {
+         "type": "horizontal",
+         "of": [
+          "upper"
+         ]
+        },
+        {
+         "type": "vertical",
+         "of": [
+          "root"
+         ]
+        },
+        {
+         "type": "midpoint",
+         "of": [
+          "origin",
+          "root"
+         ]
+        }
+       ],
+       "dimensions": [
+        {
+         "name": "Reach",
+         "type": "length",
+         "of": [
+          "lower"
+         ],
+         "value": "40 mm"
+        },
+        {
+         "name": "Arm width",
+         "type": "length",
+         "of": [
+          "tip"
+         ],
+         "value": "6 mm"
+        }
+       ]
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "First arm",
+      "feature": {
+       "kind": "extrude",
+       "profiles": {
+        "sketch": "Arm outline"
+       },
+       "distance": "8 mm",
+       "operation": "add"
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Arms",
+      "feature": {
+       "kind": "circular_pattern",
+       "features": [
+        {
+         "feature": "First arm"
+        }
+       ],
+       "axis": {
+        "axis": "z"
+       },
+       "count": "= params.arm_count"
+      }
+     }
+    ],
+    "expect": {
+     "bodies": 1,
+     "volume_mm3": 10474.1837,
+     "volume_within_pct": 0.01
+    },
+    "label": "A hub with arms"
+   }
+  },
+  {
+   "tool": "part_get",
+   "args": {
+    "part": "spider",
+    "outline": true
+   }
+  },
+  {
+   "tool": "design_check",
+   "args": {}
+  },
+  {
+   "tool": "export_file",
+   "args": {
+    "format": "step",
+    "part": "spider",
+    "path": "out/spider.step"
+   }
+  }
+ ],
+ "said": "spider: done"
+}

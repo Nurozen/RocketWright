@@ -41,7 +41,7 @@ describe("broker tool definitions (M1.46)", () => {
   });
 
   it("broker tools read as short titles, and each call's row summary is one line within Lecturn's cap (CPW1R4B)", () => {
-    expect(AGENT_OPS.map((op) => BROKER_TOOLS[op].title)).toEqual(["Render view", "Select parts", "Move camera", "Plot results"]);
+    expect(AGENT_OPS.map((op) => BROKER_TOOLS[op].title)).toEqual(["Render view", "Select parts", "Move camera", "Show in window", "Plot results"]);
     for (const op of [...AGENT_OPS, ...TEST_HOOK_OPS]) expect(BROKER_TOOLS[op].annotations?.title, op).toBe(BROKER_TOOLS[op].title);
     const ok = (result: unknown): BrokerResponse => ({ requestId: "r", ok: true, result }) as BrokerResponse;
     const fail = (code: "no_host" | "timeout" | "invalid_args" | "failed"): BrokerResponse => ({ requestId: "r", ok: false, error: { code, message: "x\ny" } });
@@ -51,6 +51,9 @@ describe("broker tool definitions (M1.46)", () => {
     expect(brokerSummary("viewport_select", { refs: [] }, ok({ selected: [] }))).toBe("Selection cleared");
     expect(brokerSummary("viewport_set_camera", { view: "iso", explode: 0.6 }, ok({}))).toBe("Iso view · exploded 60%");
     expect(brokerSummary("viewport_set_camera", { position: [1, 2, 3], section: true }, ok({}))).toBe("Custom view · section");
+    expect(brokerSummary("viewport_show", { ref: "rw:c/fins", view: "rear" }, ok({ page: "assembly", selected: ["rw:c/fins"] }))).toBe("fins · Rear view");
+    expect(brokerSummary("viewport_show", { part: "sled" }, ok({ page: "parts", selected: [] }))).toBe("sled");
+    expect(brokerSummary("viewport_show", {}, ok({}))).toBe("Rocket");
     expect(brokerSummary("plot_render", { plot: "altitude", runs: ["a", "b"] }, ok({}))).toBe("Altitude plot · 2 runs");
     expect(brokerSummary("app_navigate", { page: "results" }, ok({}))).toBe("Done");
     expect([fail("no_host"), fail("timeout"), fail("invalid_args"), fail("failed")].map((r) => brokerSummary("viewport_render", {}, r))).toEqual(["Project not open", "Timed out", "Invalid input", "Failed"]);

@@ -8,6 +8,9 @@
 //! | `engines/<id>.rw.toml` | [`EngineDoc`] |
 //! | any other `*.rw.toml` (`rocket.rw.toml`, `parts/*.rw.toml`) | [`RocketDoc`] |
 //!
+//! [`source_kind`] tells these from the other files a project keeps as
+//! source: part documents and the part lock. This module does not read those.
+//!
 //! The JSON twin (`.rw.json`, `rocketwright.json`) parses to the same types.
 //! Keys the schema does not know are kept out of the model and reported as
 //! `RW-W001 unknown-field` warnings, so a misspelt field never passes silently.
@@ -17,6 +20,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::diag::{self, Diagnostic};
+use crate::parts::PartLock;
 use crate::types::{ConfigDoc, EngineDoc, ProjectManifest, RocketDoc, SimDoc, SourceDoc};
 
 /// The kind of document a path holds.
@@ -30,14 +34,58 @@ pub enum DocKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Format {
+pub enum Format {
     Toml,
     Json,
 }
 
-fn classify(path: &str) -> Option<(DocKind, Format)> {
+/// What a source file of a project is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceKind {
+    /// A document of the rocket: everything [`parse_source`] reads.
+    Rocket(DocKind, Format),
+    /// `parts/<id>.part.toml`: a custom part (`rw-part`). A name that is no id
+    /// is still one, so that it is reported and not passed over.
+    Part,
+    /// [`PART_LOCK`].
+    PartLock,
+    /// A STEP file in [`BODIES`]: a solid from another program that custom parts
+    /// are made with. As with a part, one with a name that is no id is still one.
+    Body,
+}
+
+/// The folder of the solids from other programs, each `<id>.step`.
+pub const BODIES: &str = "lib/bodies/";
+
+/// What was built from each part, kept beside them.
+pub const PART_LOCK: &str = "parts/parts.lock.toml";
+
+/// The one rule for what a project-relative path holds: `None` when it is not
+/// a source file by its name. Where files are looked for at all is
+/// `rw-project`'s `layout`.
+pub fn source_kind(path: &str) -> Option<SourceKind> {
     let p = path.replace('\\', "/");
-    let name = p.rsplit('/').next().unwrap_or(&p);
+    if p == PART_LOCK {
+        return Some(SourceKind::PartLock);
+    }
+    if let Some(name) = p.strip_prefix("parts/")
+        && name.ends_with(".part.toml")
+        && !name.contains('/')
+    {
+        return Some(SourceKind::Part);
+    }
+    if let Some(name) = p.strip_prefix(BODIES)
+        && let Some((_, end)) = name.rsplit_once('.')
+        && ["step", "stp"].iter().any(|e| end.eq_ignore_ascii_case(e))
+        && !name.contains('/')
+    {
+        return Some(SourceKind::Body);
+    }
+    classify(&p).map(|(kind, format)| SourceKind::Rocket(kind, format))
+}
+
+fn classify(p: &str) -> Option<(DocKind, Format)> {
+    let name = p.rsplit('/').next().unwrap_or(p);
     match name {
         "rocketwright.toml" => return Some((DocKind::Project, Format::Toml)),
         "rocketwright.json" => return Some((DocKind::Project, Format::Json)),
@@ -60,10 +108,13 @@ fn classify(path: &str) -> Option<(DocKind, Format)> {
     Some((kind, fmt))
 }
 
-/// The document kind for a project-relative path, or `None` when the path is
-/// not a RocketWright source file.
+/// The kind of rocket document at a project-relative path, or `None` when it
+/// holds none.
 pub fn doc_kind(path: &str) -> Option<DocKind> {
-    classify(path).map(|(k, _)| k)
+    match source_kind(path)? {
+        SourceKind::Rocket(kind, _) => Some(kind),
+        SourceKind::Part | SourceKind::PartLock | SourceKind::Body => None,
+    }
 }
 
 /// 1-based line and column of a byte offset.
@@ -183,6 +234,33 @@ fn typed_toml<T: serde::de::DeserializeOwned>(
     })
 }
 
+/// Reads the part lock ([`PART_LOCK`]).
+pub fn parse_lock(path: &str, text: &str) -> Result<PartLock, Vec<Diagnostic>> {
+    let (lock, _) = parse_as::<PartLock>(path, text, Format::Toml).map_err(|mut ds| {
+        for d in &mut ds {
+            d.hint = Some(LOCK_HINT.into());
+        }
+        ds
+    })?;
+    if lock.format > crate::parts::LOCK_FORMAT {
+        let mut d = Diagnostic::new(
+            diag::E_SCHEMA,
+            "/format".to_string(),
+            format!(
+                "the part lock has format {}, and this version reads up to {}",
+                lock.format,
+                crate::parts::LOCK_FORMAT
+            ),
+        )
+        .with_hint("update RocketWright");
+        d.file = Some(path.to_string());
+        return Err(vec![d]);
+    }
+    Ok(lock)
+}
+
+const LOCK_HINT: &str = "RocketWright writes this file; delete it to have it written again, or take it back from history";
+
 fn escape(k: &str) -> String {
     k.replace('~', "~0").replace('/', "~1")
 }
@@ -222,7 +300,7 @@ pub fn parse_source_with_warnings(
     path: &str,
     text: &str,
 ) -> Result<(SourceDoc, Vec<Diagnostic>), Vec<Diagnostic>> {
-    let Some((kind, fmt)) = classify(path) else {
+    let Some(SourceKind::Rocket(kind, fmt)) = source_kind(path) else {
         let mut d = Diagnostic::new(
             diag::E_DOC_KIND,
             None,
@@ -276,6 +354,57 @@ mod tests {
         assert_eq!(doc_kind("sims/baseline.rw.json"), Some(DocKind::Sim));
         assert_eq!(doc_kind("engines/main.rw.toml"), Some(DocKind::Engine));
         assert_eq!(doc_kind("notes.md"), None);
+    }
+
+    /// The table every place that asks what a file is goes by.
+    #[test]
+    fn every_source_file_has_one_kind() {
+        use SourceKind::{Body, Part, PartLock, Rocket};
+        let toml = |k| Some(Rocket(k, Format::Toml));
+        for (path, kind) in [
+            ("rocketwright.toml", toml(DocKind::Project)),
+            (
+                "rocketwright.json",
+                Some(Rocket(DocKind::Project, Format::Json)),
+            ),
+            ("rocket.rw.toml", toml(DocKind::Rocket)),
+            (
+                "rocket.rw.json",
+                Some(Rocket(DocKind::Rocket, Format::Json)),
+            ),
+            ("parts/fin_can.rw.toml", toml(DocKind::Rocket)),
+            ("parts/sub/fin_can.rw.toml", toml(DocKind::Rocket)),
+            ("configs/baseline.rw.toml", toml(DocKind::Config)),
+            ("sims/baseline.rw.toml", toml(DocKind::Sim)),
+            ("engines/main.rw.toml", toml(DocKind::Engine)),
+            ("parts/sled.part.toml", Some(Part)),
+            ("parts\\sled.part.toml", Some(Part)),
+            // Not an id: reported by the part's own parser.
+            ("parts/My Sled.part.toml", Some(Part)),
+            ("parts/parts.lock.toml", Some(PartLock)),
+            // Beside the folder, or of no kind.
+            ("sled.part.toml", None),
+            ("Parts/sled.part.toml", None),
+            ("parts/sub/sled.part.toml", None),
+            ("other/parts/sled.part.toml", None),
+            ("parts/sled.part.json", None),
+            ("parts/sled.PART.toml", None),
+            ("parts.lock.toml", None),
+            ("parts/sub/parts.lock.toml", None),
+            ("parts/other.lock.toml", None),
+            ("parts/sled.toml", None),
+            ("lib/bodies/battery.step", Some(Body)),
+            ("lib/bodies/Battery.STP", Some(Body)),
+            ("lib/bodies/x/battery.step", None),
+            ("lib/bodies/battery.stl", None),
+            ("notes.md", None),
+        ] {
+            assert_eq!(source_kind(path), kind, "{path}");
+            let rocket = matches!(kind, Some(Rocket(..)));
+            assert_eq!(doc_kind(path).is_some(), rocket, "{path}");
+            let other = parse_source(path, "").is_err_and(|e| e[0].code == "RW-E005");
+            assert_eq!(other, !rocket, "{path}");
+        }
     }
 
     #[test]

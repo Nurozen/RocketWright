@@ -168,6 +168,23 @@ test("renders the fin set editor, profile, markers, and proposal from the model"
   for (const t of await page.locator(".rw-step__name, .rw-step__date").all()) {
     expect(await t.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && getComputedStyle(el).textOverflow !== "ellipsis")).toBe(true);
   }
+  // Nor does the strip cut one: a step that does not fit whole is not drawn, an arrow leads to it, and the one on show is in sight.
+  const strip = page.locator(".rw-history__strip");
+  const drawn = () =>
+    strip.evaluate((el) => {
+      const row = el.querySelector(".rw-history__steps")!.getBoundingClientRect();
+      const items = [...el.querySelectorAll<HTMLElement>('[data-testid="history.step"]')];
+      const at = items.filter((i) => i.dataset["cut"] !== "true").map((i) => i.getBoundingClientRect());
+      return { scrolls: el.dataset["scrolls"] === "true", first: items[0]!.dataset["cut"] !== "true", drawn: at.length, all: items.length, sliced: at.filter((r) => r.left < row.left - 2 || r.right > row.right + 2).length };
+    });
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 1100, height: size.height });
+  await expect.poll(drawn).toMatchObject({ scrolls: true, sliced: 0 });
+  await expect(strip.locator('[aria-current="step"]')).toBeInViewport({ ratio: 0.99 });
+  while (await strip.getByRole("button", { name: "Earlier steps" }).isEnabled()) await strip.getByRole("button", { name: "Earlier steps" }).click();
+  await expect.poll(drawn).toMatchObject({ first: true, sliced: 0 });
+  await page.setViewportSize(size);
+  await expect.poll(async () => (await drawn()).sliced).toBe(0);
 
   await page.locator('[data-testid="rail.view-chip"][data-view="top"]').click();
   await expect(page.getByTestId("viewport")).toHaveAttribute("data-view", "top");

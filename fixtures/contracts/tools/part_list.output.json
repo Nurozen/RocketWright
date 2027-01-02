@@ -1,0 +1,50 @@
+{
+  "provenance": "contract-fixture",
+  "type": "tools/part_list.output",
+  "payload": {
+    "parts": [
+      {
+        "id": "shroud",
+        "name": "Camera shroud",
+        "revision": "a83a196c2f6bdbec0f4f3095b457bc36068643bb903c8fcb02effbb34bd80e8c",
+        "state": "current",
+        "features": 3,
+        "numbers": {
+          "bodies": 1,
+          "volume_mm3": 63.0,
+          "area_mm2": 94.9973677,
+          "center_mm": [
+            1.989529,
+            1.989529,
+            1.989529
+          ],
+          "min_mm": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "max_mm": [
+            3.979057,
+            3.979057,
+            3.979057
+          ]
+        },
+        "upgrade": {
+          "built_with": "v0.76.0@0123456789abcdef",
+          "now": "v0.77.0@9f5429a56d39794717010ffa9141cbd9dfb0bf26",
+          "result": "agrees"
+        }
+      }
+    ],
+    "bodies": [
+      {
+        "id": "battery",
+        "path": "lib/bodies/battery.step",
+        "bytes": 48210,
+        "used_by": [
+          "shroud"
+        ]
+      }
+    ]
+  }
+}

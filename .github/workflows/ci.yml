@@ -7,6 +7,9 @@
 #   E2E          macOS   make wasm e2e (Playwright + Electron)
 #   STEP kernel  both    scripts/step/check.sh: OpenCascade from the pinned source,
 #                        the C++ shim and its reference solids (not yet required)
+#   CAD worker   both    cad/, the only place the CAD kernel is compiled: its tests,
+#                        `rocketwright cad doctor`, and one part built, measured
+#                        and exported by the CLI
 #   Check        Linux   the one required status: every required job passed
 name: CI
 
@@ -245,6 +248,94 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The CAD worker (cad/), the only place the kernel is compiled: restored from
+  # the cache or built from the pinned source (.github/actions/build-cad-worker),
+  # tested, and tried by the CLI that would start it. Linking the kernel is most
+  # of the job, so two programs contain it: the worker and cad/'s one test
+  # program, which is linked unoptimised (scripts/cad/test.sh).
+  # Required through `check`.
+  cad:
+    name: CAD worker (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    # A new pin or patch compiles the kernel first: 15 minutes on Linux and 45 on macOS so far.
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Build the CAD worker
+        id: worker
+        uses: ./.github/actions/build-cad-worker
+
+      # Uploaded before the tests: a worker that fails them is worth a look.
+      - name: Upload the worker
+        uses: actions/upload-artifact@v7
+        with:
+          name: rw-cad-worker-${{ matrix.os }}
+          path: ${{ steps.worker.outputs.worker }}
+          if-no-files-found: error
+          retention-days: 7
+
+      # scripts/cad/test.sh uses it to show where a test that kills the whole
+      # test program died.
+      - name: Install gdb
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends gdb
+
+      # As the worker is linked, not the quick unoptimised link a person uses
+      # (scripts/cad/test.sh says why).
+      - name: make cad-test
+        env:
+          RW_CAD_TEST_OPT: shipped
+        run: make cad-test
+
+      # The steps below try the worker that ships, so they run even when the
+      # tests above fail: the two answers are worth having apart.
+      - name: Setup Rust
+        if: ${{ !cancelled() && steps.worker.outcome == 'success' }}
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: cad
+
+      # The CLI looks for the worker beside itself. It is copied there again
+      # here because the cargo cache restored above brings back target/, and
+      # with it the worker an earlier run left beside the binary.
+      - name: rocketwright cad doctor
+        if: ${{ !cancelled() && steps.worker.outcome == 'success' }}
+        shell: bash
+        env:
+          WORKER: ${{ steps.worker.outputs.worker }}
+        run: |
+          make bin-plain
+          install -m 755 "$WORKER" target/rw-plain/rw-cad-worker
+          {
+            echo '```'
+            target/rw-plain/rocketwright cad doctor
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: The part commands on the real kernel
+        if: ${{ !cancelled() && steps.worker.outcome == 'success' }}
+        run: scripts/cad/real-worker.py
+
+      # They pass without looking when no worker is named, as in the Rust job.
+      - name: The session's tests on the real kernel
+        if: ${{ !cancelled() && steps.worker.outcome == 'success' }}
+        run: |
+          RW_CAD_WORKER="$PWD/target/rw-plain/rw-cad-worker" cargo test -p rw-project --lib -- \
+            session::parts::tests::real session::parts::tests::reference
+
+      # Numbers to compare between the two systems (docs/dev/cad-foundation.md);
+      # nothing here is a gate.
+      - name: The worker's size, memory and bytes
+        if: ${{ !cancelled() && steps.worker.outcome == 'success' }}
+        shell: bash
+        run: scripts/cad/bench.py --only size,memory,bytes | tee -a "$GITHUB_STEP_SUMMARY"
+
   # Branch protection requires this job by name, `Check`, so splitting jobs
   # needs no ruleset change: add every required job to `needs`. `always()`,
   # because a skipped job reports success to branch protection; a cancelled
@@ -252,7 +343,7 @@ jobs:
   check:
     name: Check
     if: ${{ always() }}
-    needs: [lecturn-kit, rust, ts, e2e, step]
+    needs: [lecturn-kit, rust, ts, e2e, step, cad]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

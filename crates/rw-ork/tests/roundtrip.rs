@@ -322,3 +322,176 @@ od = "10 mm"
         assert!(c.children.is_empty(), "{id} has children");
     }
 }
+
+/// A custom part has no counterpart: what flies is its mass, where it is.
+#[test]
+fn a_custom_part_is_written_as_a_mass_object() {
+    let (mut m, mut source) = authored(
+        r#"
+name = "Part"
+[c.nose]
+type = "nose_cone"
+shape = "ogive"
+length = "100 mm"
+od = "50 mm"
+[c.body]
+type = "body_tube"
+attach = { to = "nose.base" }
+length = "300 mm"
+od = "50 mm"
+id = "48 mm"
+[c.rail]
+type = "mass_component"
+mass = "1 g"
+length = "60 mm"
+od = "10 mm"
+attach = { to = "body.fore", at = "fore", offset = "40 mm" }
+"#,
+    );
+    let rail = m.components.iter_mut().find(|c| c.id == "rail").unwrap();
+    // Two copies, 20 mm apart along the tube and each 10 mm off its axis on
+    // the same side; 12 g each.
+    rail.shape = serde_json::from_value(serde_json::json!({
+        "type": "part", "document": "rail", "status": "current", "key": "k", "mass": 0.012,
+        "solid": {
+            "bodies": 1, "volume": 1.0e-5, "area": 0.01,
+            "center": [0.025, 0.01, 0.0], "inertia": [1e-9, 1e-9, 1e-9, 0.0, 0.0, 0.0],
+            "min": [0.005, 0.005, -0.005], "max": [0.065, 0.015, 0.005]
+        }
+    }))
+    .unwrap();
+    let mut second = rail.instances[0].clone();
+    second.index = 1;
+    second.offset = [0.02, 0.0, 0.0];
+    rail.instances.push(second);
+    source.remove("rail");
+    let out = write_ork(&m, &source, &|_| None, "RocketWright test");
+    assert_eq!(out.skipped, Vec::<String>::new());
+    assert_eq!(
+        out.approximated,
+        ["rail: custom part written as a mass object"]
+    );
+
+    let (back, _) = eval(out.xml.as_bytes());
+    let c = back.components.iter().find(|c| c.id == "rail").unwrap();
+    let rw_model::EvalShape::MassComponent {
+        mass, length, od, ..
+    } = c.shape
+    else {
+        panic!("{:?}", c.shape);
+    };
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} vs {b}");
+    near(mass, 0.024);
+    near(length, 0.06);
+    near(od, 0.03);
+    near(c.x_fore, 0.14);
+    near(c.radial, 0.01);
+    // 20 mm into the first copy, which starts at 140 mm; half the spacing on.
+    near(c.overrides.as_ref().unwrap().cg.unwrap(), 0.17);
+
+    // Not built: the stated mass, and a word about the rest.
+    let rail = m.components.iter_mut().find(|c| c.id == "rail").unwrap();
+    let rw_model::EvalShape::Part(p) = &mut rail.shape else {
+        unreachable!()
+    };
+    p.status = rw_model::PartStatus::Pending;
+    p.solid = None;
+    let out = write_ork(&m, &source, &|_| None, "RocketWright test");
+    assert!(
+        out.approximated[0].contains("not built"),
+        "{:?}",
+        out.approximated
+    );
+    assert!(out.xml.contains("<mass>0.024</mass>"), "{}", out.xml);
+}
+
+/// The format repeats what is in a cluster in every tube of it, so a part there
+/// is written once, where it is in its own tube.
+#[test]
+fn a_custom_part_in_a_cluster_weighs_what_it_does_here() {
+    let (mut m, mut source) = authored(
+        r#"
+name = "Cluster"
+[c.nose]
+type = "nose_cone"
+shape = "ogive"
+length = "100 mm"
+od = "80 mm"
+[c.body]
+type = "body_tube"
+attach = { to = "nose.base" }
+length = "300 mm"
+od = "80 mm"
+id = "78 mm"
+[c.pods]
+type = "inner_tube"
+attach = { to = "body.aft", at = "aft" }
+length = "120 mm"
+od = "24 mm"
+id = "22 mm"
+instances = { count = 3, pattern = "cluster", preset = "3-ring", scale = "30 mm", start = "20 deg" }
+[c.liner]
+type = "inner_tube"
+attach = { to = "pods.fore", at = "fore" }
+length = "100 mm"
+od = "21 mm"
+id = "20 mm"
+[c.sled]
+type = "mass_component"
+mass = "1 g"
+length = "60 mm"
+od = "10 mm"
+attach = { to = "liner.fore", at = "fore", offset = "10 mm" }
+[c.beside]
+type = "mass_component"
+mass = "1 g"
+length = "60 mm"
+od = "10 mm"
+attach = { to = "body.fore", at = "fore", offset = "10 mm" }
+"#,
+    );
+    for id in ["sled", "beside"] {
+        let c = m.components.iter_mut().find(|c| c.id == id).unwrap();
+        c.shape = serde_json::from_value(serde_json::json!({
+            "type": "part", "document": id, "status": "current", "key": "k", "mass": 0.1,
+            "solid": {
+                "bodies": 1, "volume": 1.0e-5, "area": 0.01,
+                "center": [0.025, 0.004, 0.0], "inertia": [1e-9, 1e-9, 1e-9, 0.0, 0.0, 0.0],
+                "min": [0.0, -0.005, -0.005], "max": [0.06, 0.005, 0.005]
+            }
+        }))
+        .unwrap();
+        source.remove(id);
+    }
+    let out = write_ork(&m, &source, &|_| None, "RocketWright test");
+    assert_eq!(out.xml.matches("<clusterconfiguration>").count(), 1);
+    assert_eq!(
+        out.xml.matches("<mass>0.1</mass>").count(),
+        2,
+        "{}",
+        out.xml
+    );
+
+    let (back, _) = eval(out.xml.as_bytes());
+    for id in ["sled", "beside"] {
+        let of = |m: &EvaluatedModel| m.components.iter().find(|c| c.id == id).unwrap().clone();
+        let (was, is) = (of(&m), of(&back));
+        assert_eq!(was.instances.len(), is.instances.len(), "{id}");
+        let rw_model::EvalShape::MassComponent { mass, .. } = is.shape else {
+            panic!("{:?}", is.shape);
+        };
+        assert!((mass - 0.1).abs() < 1e-12, "{id}: {mass}");
+        let cg = is.overrides.as_ref().unwrap().cg.unwrap();
+        assert!((cg - was.x_fore - 0.025).abs() < 1e-9, "{id}: {cg}");
+        // Every copy, across the rocket.
+        for (a, b) in was.instances.iter().zip(&is.instances) {
+            let at = |c: &rw_model::EvalComponent, i: &rw_model::EvalInstance, y: f64| {
+                let (s, k) = (c.roll + i.roll).sin_cos();
+                let y = c.radial + y;
+                [i.offset[1] + k * y, i.offset[2] + s * y]
+            };
+            let (p, q) = (at(&was, a, 0.004), at(&is, b, 0.0));
+            assert!((p[0] - q[0]).hypot(p[1] - q[1]) < 1e-9, "{id}: {p:?} {q:?}");
+        }
+    }
+}

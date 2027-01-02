@@ -7,7 +7,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BrokerArgs, JsonObject, JsonValue, Mention, RpcMethod, RpcParams, RpcResult, RwRef, TestHookOp, ThreadBinding } from "../../packages/contracts/src/index.ts";
+import type { BrokerArgs, HistoryStep, JsonObject, JsonValue, Mention, RpcMethod, RpcParams, RpcResult, RwRef, TestHookOp, ThreadBinding, WithPartSteps } from "../../packages/contracts/src/index.ts";
 import { RpcClient } from "../../apps/web/src/state/rpc.ts";
 import { REPO_ROOT } from "../bar/paths.ts";
 import type { PageLike } from "../regions.ts";
@@ -160,6 +160,58 @@ export async function settle(page: PageLike, ms = 300): Promise<void> {
   await sleep(ms);
 }
 
+/**
+ * Waits until the component tree's rows have their pictures: they are drawn
+ * after the page opens, one by one, and a capture taken meanwhile shows some
+ * rows with a picture and the rest with an icon. Without WebGPU there are none,
+ * and every row keeps its icon. Returns the rows that have none.
+ */
+export async function treePictures(page: PageLike, timeoutMs = 240_000): Promise<string[]> {
+  await waitFor(page, "the pictures of the parts in the tree", () => ["ready", "unavailable"].includes(document.querySelector<HTMLElement>('[data-testid="thumbs.status"]')?.dataset["state"] ?? ""), null, {
+    timeoutMs,
+    diag: () => ({ ...document.querySelector<HTMLElement>('[data-testid="thumbs.status"]')?.dataset }),
+  });
+  const { state, icons } = await page.evaluate(
+    () => ({
+      state: document.querySelector<HTMLElement>('[data-testid="thumbs.status"]')?.dataset["state"] ?? "",
+      icons: [...document.querySelectorAll<HTMLElement>('[data-testid="rail.nav-row"]')].filter((r) => r.querySelector('[data-source="icon"]') !== null).map((r) => r.dataset["part"] ?? ""),
+    }),
+    null,
+  );
+  if (state === "ready" && icons.length > 0) throw new Error(`capture: no picture in the tree of ${icons.join(", ")}`);
+  return icons;
+}
+
+/** A connection to the live server and the id of its (only) project. */
+async function connect(rpcUrl: string | null): Promise<{ client: RpcClient; projectId: string }> {
+  if (rpcUrl === null) throw new Error("capture: no live server (run the desktop with --project)");
+  const client = await RpcClient.connect(rpcUrl);
+  const projectId = (await client.call("project.list", {})).projects[0]?.projectId;
+  if (projectId === undefined) {
+    client.close();
+    throw new Error("capture: the server has no open project");
+  }
+  return { client, projectId };
+}
+
+/** As much of a step as a drive holds a canned thread to. */
+export type HistoryStepLike = Pick<HistoryStep, "seq" | "title" | "origin"> & WithPartSteps;
+
+/** The project's history as recorded, and whether the tests' stand-in made up the numbers of `part`. */
+export async function readRecorded(rpcUrl: string | null, part: string): Promise<{ steps: readonly HistoryStepLike[]; standIn: boolean }> {
+  const { client, projectId } = await connect(rpcUrl);
+  try {
+    const { snapshot } = await client.call("project.subscribe", { projectId });
+    const { warnings } = await client.call("part.get", { projectId, part });
+    return { steps: snapshot.history.steps, standIn: (warnings ?? []).some((w) => w.includes("stand-in")) };
+  } finally {
+    client.close();
+  }
+}
+
+/** What `seedEmbedThreads` needs: a way to import a bundle and open its last thread. */
+export type BundleSeeder = Pick<Hooks, "seedBundle">;
+
 /** An RPC connection to the live server, scoped to its (only) project. */
 export class Hooks {
   readonly client: RpcClient;
@@ -171,19 +223,30 @@ export class Hooks {
   }
 
   static async open(rpcUrl: string | null): Promise<Hooks> {
-    if (rpcUrl === null) throw new Error("capture: no live server (run the desktop with --project)");
-    const client = await RpcClient.connect(rpcUrl);
+    const { client, projectId } = await connect(rpcUrl);
     if (!client.hello.testHooks) {
       client.close();
       throw new Error("capture: the server runs without RW_TEST_HOOKS=1; app_* hooks are off (I12)");
     }
-    const { projects } = await client.call("project.list", {});
-    const projectId = projects[0]?.projectId;
-    if (projectId === undefined) {
-      client.close();
-      throw new Error("capture: the server has no open project");
-    }
     return new Hooks(client, projectId);
+  }
+
+  /**
+   * Puts a surface's canned thread in the pane with `use`, on a server that
+   * serves the seed hook and no other (`RW_TEST_SEED_THREADS=1`, which the
+   * capture sets for a surface with a `thread`). Surfaces are reached by
+   * clicks, so a script gets the seeder alone; on a server with every hook on
+   * it refuses, as that is not the app a surface shows.
+   */
+  static async seedOnly<T>(rpcUrl: string | null, use: (seeder: BundleSeeder) => Promise<T>): Promise<T> {
+    const { client, projectId } = await connect(rpcUrl);
+    try {
+      if (client.hello.testHooks) throw new Error("capture: a surface runs without RW_TEST_HOOKS; set RW_TEST_SEED_THREADS=1 alone");
+      const hooks = new Hooks(client, projectId);
+      return await use({ seedBundle: (page, opts) => hooks.seedBundle(page, opts) });
+    } finally {
+      client.close();
+    }
   }
 
   rpc<M extends RpcMethod>(method: M, params: Omit<RpcParams<M>, "projectId">): Promise<RpcResult<M>> {

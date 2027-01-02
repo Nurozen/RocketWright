@@ -97,7 +97,7 @@
     const name = st.ctx && st.ctx.toolInfo && st.ctx.toolInfo.tool && st.ctx.toolInfo.tool.name;
     if (typeof name === "string") {
       // Longest first: rw_plot_render's prefix is rw_, not rw_plot_.
-      for (const b of ["history_compare", "viewport_render", "plot_render", "render"]) if (name.endsWith(b)) return name.slice(0, name.length - b.length);
+      for (const b of ["history_compare", "viewport_render", "plot_render", "part_render", "render"]) if (name.endsWith(b)) return name.slice(0, name.length - b.length);
     }
     return undefined;
   }
@@ -176,7 +176,7 @@
     } else {
       const view = sc.view || st.args.view;
       const plot = sc.plot || st.args.plot;
-      text.appendChild(el("span", "title", view ? `${titleCase(view)} view` : plot ? `${titleCase(plot)} plot` : "Render"));
+      text.appendChild(el("span", "title", typeof sc.part === "string" ? titleCase(sc.part) : view ? `${titleCase(view)} view` : plot ? `${titleCase(plot)} plot` : "Render"));
       const bits = [];
       if (sc.width && sc.height) bits.push(`${sc.width}×${sc.height}`);
       if (st.args.config) bits.push(String(st.args.config));
@@ -187,9 +187,22 @@
     const head = text.querySelector(".title");
     if (head) head.setAttribute("data-card-title", "");
     root.appendChild(text);
-    const rect = document.documentElement.getBoundingClientRect();
-    // The content height: the root's scrollHeight never drops below the host frame's (initially 320 px).
-    notify("ui/notifications/size-changed", { width: Math.ceil(rect.width), height: Math.ceil(document.body.getBoundingClientRect().height || rect.height) });
+    report();
+  }
+
+  // The content height, the body's: the root's scrollHeight never drops below the
+  // host frame's (initially 320 px).
+  let told = "";
+  function report(again) {
+    const { width, height } = document.body.getBoundingClientRect();
+    // A frame that is not laid out measures 0, and a host that is told so cuts
+    // the card at its minimum. The observer reports when there is a size.
+    if (!(height > 0)) return;
+    const size = { width: Math.ceil(width), height: Math.ceil(height) };
+    const key = `${size.width}x${size.height}`;
+    if (key === told && !again) return;
+    told = key;
+    notify("ui/notifications/size-changed", size);
   }
 
   function applyContext(ctx) {
@@ -245,7 +258,13 @@
   });
   window.addEventListener("resize", render);
 
+  // A host may listen for the size only once the card is initialized.
+  const ready = () => {
+    notify("ui/notifications/initialized", {});
+    report(true);
+  };
   render();
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => report()).observe(document.body);
   request("ui/initialize", {
     protocolVersion: "2026-01-26",
     appInfo: { name: "rocketwright-render-card", version: "1" },
@@ -254,9 +273,9 @@
     (r) => {
       applyContext(r && r.hostContext);
       render();
-      notify("ui/notifications/initialized", {});
+      ready();
     },
-    () => notify("ui/notifications/initialized", {}),
+    ready,
   );
 })();
 </script>

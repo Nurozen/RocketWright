@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::command::Origin;
+use crate::parts::PartStepRecord;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum FileStatus {
@@ -35,6 +36,11 @@ pub struct StepMetrics {
     pub apogee_m: Option<f64>,
 }
 
+/// [`HistoryStep::kind`] of a step that only writes down what custom parts came
+/// out as, for a change recorded before it. It is nobody's edit: undo and redo
+/// pass over it.
+pub const STEP_FILL: &str = "fill";
+
 /// One recorded step: a snapshot-tree change (D3) in `.rw/history.git`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct HistoryStep {
@@ -55,9 +61,24 @@ pub struct HistoryStep {
     pub tool: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call: Option<String>,
+    /// What sort of change the step is, when its writer says; absent for an
+    /// ordinary edit. `fill`: built results for custom parts changed in an
+    /// earlier step, which undo and redo pass over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     /// Short human title, e.g. `Exploded assembly`.
     pub title: String,
     pub files: Vec<FileChange>,
+    /// What the step did to the custom parts it changed. Not in the answer of
+    /// `history_list`, which names their files; `history_show` has it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PartStepRecord>,
+    /// Of a step that puts back the copy from before an agent's turn: the step
+    /// after which the copy was taken. The files are as that step left them, but
+    /// for those the restore warned of. Absent when the copy does not say, or
+    /// when that step is not in this history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_after: Option<u32>,
     #[schemars(extend("pattern" = rw_model::HEX64_PATTERN))]
     pub model_hash: String,
     pub metrics: StepMetrics,

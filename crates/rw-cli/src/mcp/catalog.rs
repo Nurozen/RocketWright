@@ -207,12 +207,16 @@ mod tests {
             ("job_status", "ui://rw/run-card"),
             ("run_diff", "ui://rw/run-card"),
             ("component_add", "ui://rw/step-card"),
+            ("part_place", "ui://rw/step-card"),
+            ("part_edit", "ui://rw/step-card"),
+            ("part_import_body", "ui://rw/step-card"),
             ("component_remove", "ui://rw/step-card"),
             ("model_patch", "ui://rw/step-card"),
             ("import_file", "ui://rw/step-card"),
             ("history_restore", "ui://rw/step-card"),
             ("history_show", "ui://rw/step-card"),
             ("render", "ui://rw/render-card"),
+            ("part_render", "ui://rw/render-card"),
             ("history_compare", "ui://rw/render-card"),
         ] {
             let t = tools().iter().find(|t| t.name == name).unwrap();

@@ -19,20 +19,32 @@
 //!    file that does not is rebuilt from the target (flagged `rewritten`);
 //!    the property test `tests/patch_equiv.rs` asserts that never happens.
 //!
+//! Part documents, the part lock and the STEP files in `lib/bodies/` are kept
+//! beside the rocket's documents, outside its model: [`TomlStore::sources`] does
+//! not hold them, model patches do not reach them, and they are changed as whole
+//! files ([`TomlStore::preview_part`]).
+//!
 //! Keys the schema does not know (reported as `RW-W001`) are never in the
 //! typed JSON, so the diff never touches them. Every write is TOML 1.0.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use rw_model::diag::{self, Diagnostic};
+use rw_model::parts::PartLock;
 use rw_model::patch::{MERGED_TABLES, Origins, json_eq, merge, parse_pointer};
-use rw_model::source::parse_source;
+use rw_model::source::{PART_LOCK, SourceKind, parse_lock, parse_source, source_kind};
 use rw_model::{PatchError, PatchOp, SourceDoc, SourceSet};
+use rw_part::document::PartDoc;
+use rw_part::worker::BodyFile;
 use serde_json::{Map, Value as Json};
 use toml_edit::{
     Array, ArrayOfTables, Decor, DocumentMut, InlineTable, Item, Key, Table, TableLike, Value,
 };
 
+use crate::library::Fonts;
+use crate::text;
 use crate::tomlpatch::{
     Seg, default_array_decor, insert_new, max_position, replace_preserving, surface_implicit,
     to_toml10_string,
@@ -99,6 +111,39 @@ pub struct FileChange {
 pub struct TomlStore {
     docs: BTreeMap<String, Doc>,
     sources: SourceSet,
+    /// Part documents, the part lock and the bodies of other programs, by path.
+    /// Never a path of `docs`.
+    parts: BTreeMap<String, PartFile>,
+    /// What the part lock says; empty when there is none.
+    lock: Arc<PartLock>,
+    /// The library's fonts. Not a source: part of what a part that names one is
+    /// built from.
+    fonts: Fonts,
+}
+
+/// A file kept as it was written, with what it holds.
+#[derive(Debug, Clone)]
+struct PartFile {
+    text: Arc<str>,
+    holds: Holds,
+}
+
+#[derive(Debug, Clone)]
+enum Holds {
+    Doc(Box<PartDoc>),
+    Lock,
+    /// With the file itself, for the CAD worker. Of a file that is UTF-8 it is
+    /// the text, in the same place.
+    Body(BodyFile, Arc<[u8]>),
+}
+
+impl PartFile {
+    fn doc(&self) -> Option<&PartDoc> {
+        match &self.holds {
+            Holds::Doc(d) => Some(d),
+            _ => None,
+        }
+    }
 }
 
 impl TomlStore {
@@ -108,7 +153,8 @@ impl TomlStore {
     }
 
     /// Loads `(project-relative path, text)` pairs. Every file must parse as
-    /// a RocketWright source (`rocketwright.toml`, `*.rw.toml`, JSON twins).
+    /// a RocketWright source (`rocketwright.toml`, `*.rw.toml`, JSON twins, part
+    /// documents, the part lock).
     pub fn load<I, P, T>(files: I) -> Result<Self, Vec<Diagnostic>>
     where
         I: IntoIterator<Item = (P, T)>,
@@ -133,6 +179,32 @@ impl TomlStore {
     /// store is unchanged.
     pub fn insert(&mut self, path: impl Into<String>, text: &str) -> Result<(), Vec<Diagnostic>> {
         let path = path.into();
+        let holds = match source_kind(&path) {
+            Some(SourceKind::Part) => Holds::Doc(Box::new(rw_part::document::parse(&path, text)?)),
+            Some(SourceKind::PartLock) => {
+                self.lock = Arc::new(parse_lock(&path, text)?);
+                Holds::Lock
+            }
+            // What is in it only the CAD worker can say.
+            Some(SourceKind::Body) => {
+                let id = rw_part::bodies::named(&path)?;
+                let text: Arc<str> = text.into();
+                let bytes: Arc<[u8]> = match text::bytes(&text) {
+                    Cow::Borrowed(_) => text.clone().into(),
+                    Cow::Owned(b) => b.into(),
+                };
+                let holds = Holds::Body(BodyFile::new(id, &bytes), bytes);
+                self.parts.insert(path, PartFile { text, holds });
+                return Ok(());
+            }
+            Some(SourceKind::Rocket(..)) | None => return self.insert_rocket(path, text),
+        };
+        let text = text.into();
+        self.parts.insert(path, PartFile { text, holds });
+        Ok(())
+    }
+
+    fn insert_rocket(&mut self, path: String, text: &str) -> Result<(), Vec<Diagnostic>> {
         let parsed = parse_source(&path, text)?;
         let doc = if is_json(&path) {
             Doc::Json(serde_json::from_str(text).map_err(|e| vec![parse_diag(&path, e)])?)
@@ -149,23 +221,33 @@ impl TomlStore {
 
     /// Forgets a file (e.g. after an external delete).
     pub fn remove(&mut self, path: &str) -> bool {
+        if source_kind(path) == Some(SourceKind::PartLock) {
+            self.lock = Arc::default();
+        }
         self.sources.docs.remove(path);
-        self.docs.remove(path).is_some()
+        self.docs.remove(path).is_some() || self.parts.remove(path).is_some()
     }
 
-    /// The parsed sources, always in sync with the documents.
+    /// The parsed documents of the rocket, always in sync with the files.
     pub fn sources(&self) -> &SourceSet {
         &self.sources
     }
 
     /// Project-relative paths of every file, sorted.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
-        self.docs.keys().map(String::as_str)
+        let mut all: Vec<&str> = (self.docs.keys().chain(self.parts.keys()))
+            .map(String::as_str)
+            .collect();
+        all.sort_unstable();
+        all.into_iter()
     }
 
     /// The current text of a file (TOML 1.0, comments and layout kept).
     pub fn text(&self, path: &str) -> Option<String> {
-        self.docs.get(path).map(Doc::render)
+        self.docs
+            .get(path)
+            .map(Doc::render)
+            .or_else(|| self.parts.get(path).map(|p| p.text.to_string()))
     }
 
     /// Every file's text, keyed by path.
@@ -173,7 +255,91 @@ impl TomlStore {
         self.docs
             .iter()
             .map(|(p, d)| (p.clone(), d.render()))
+            .chain((self.parts.iter()).map(|(p, f)| (p.clone(), f.text.to_string())))
             .collect()
+    }
+
+    /// The part document `id` (`parts/<id>.part.toml`).
+    pub fn part(&self, id: &str) -> Option<&PartDoc> {
+        self.parts.get(&rw_part::document::path_of(id))?.doc()
+    }
+
+    /// The file of the body `id` (`lib/bodies/<id>.step`).
+    pub fn body(&self, id: &str) -> Option<&BodyFile> {
+        let path = rw_part::bodies::path_of(id);
+        match &self.parts.get(&path)?.holds {
+            Holds::Body(b, _) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// Every body made by another program, by id, with its file.
+    pub fn bodies(&self) -> impl Iterator<Item = (&BodyFile, &Arc<[u8]>)> {
+        self.parts.values().filter_map(|f| match &f.holds {
+            Holds::Body(b, bytes) => Some((b, bytes)),
+            _ => None,
+        })
+    }
+
+    /// The part lock: the header and the rows of every custom part.
+    pub fn lock(&self) -> &PartLock {
+        &self.lock
+    }
+
+    /// The fonts a text of a part may name.
+    pub(crate) fn fonts(&self) -> &Fonts {
+        &self.fonts
+    }
+
+    pub(crate) fn set_fonts(&mut self, fonts: Fonts) {
+        self.fonts = fonts;
+    }
+
+    /// Puts `lock` in the place of the part lock; one that says nothing is no
+    /// file.
+    pub(crate) fn set_lock(&mut self, lock: PartLock) {
+        if lock.parts.is_empty() {
+            self.parts.remove(PART_LOCK);
+        } else {
+            let (text, holds) = (lock.to_text().into(), Holds::Lock);
+            self.parts
+                .insert(PART_LOCK.to_owned(), PartFile { text, holds });
+        }
+        self.lock = Arc::new(lock);
+    }
+
+    /// Every part document by id, sorted.
+    pub fn parts(&self) -> impl Iterator<Item = (&str, &PartDoc)> {
+        self.parts
+            .iter()
+            .filter_map(|(p, f)| Some((rw_part::document::id_of(p)?, f.doc()?)))
+    }
+
+    /// The store with the part `id` set to `doc`, or without it, and the file
+    /// changes, without modifying `self`. The document is written in its
+    /// canonical form; when that is the text there already, nothing changes.
+    pub fn preview_part(
+        &self,
+        id: &str,
+        doc: Option<&PartDoc>,
+    ) -> Result<(TomlStore, Vec<FileChange>), Vec<Diagnostic>> {
+        let path = rw_part::document::path_of(id);
+        let mut next = self.clone();
+        let text = doc.map(rw_part::document::format);
+        match &text {
+            // Read back, so that what is kept is what the file says.
+            Some(t) => next.insert(path.clone(), t)?,
+            None => {
+                next.remove(&path);
+            }
+        }
+        let changed = self.text(&path) != text;
+        let change = changed.then_some(FileChange {
+            path,
+            text,
+            rewritten: false,
+        });
+        Ok((next, change.into_iter().collect()))
     }
 
     /// Applies `ops` atomically and returns the changed files. On error the
@@ -203,7 +369,8 @@ impl TomlStore {
     /// The store whose sources are exactly `target`, and the file changes,
     /// without modifying `self`: each file keeps its decor where its typed
     /// JSON is unchanged, new files are written fresh, and files not in
-    /// `target` are deleted (`rw import` replacing a model).
+    /// `target` are deleted (`rw import` replacing a model). Part documents
+    /// stay.
     pub fn preview_target(
         &self,
         target: SourceSet,
@@ -291,6 +458,9 @@ impl TomlStore {
             TomlStore {
                 docs,
                 sources: target,
+                parts: self.parts.clone(),
+                lock: self.lock.clone(),
+                fonts: self.fonts.clone(),
             },
             changes,
         ))

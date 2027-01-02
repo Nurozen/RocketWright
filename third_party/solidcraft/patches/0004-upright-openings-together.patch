@@ -1,0 +1,125 @@
+Cut the walls of an upright opening together, as v0.77.0 did.
+
+Where a round or chamfer runs over a slot or pocket, its sheet is cut by the
+opening's walls. v0.78.0 cuts by all of them together only where one leans, and
+says that upright walls come to the same. They do not. Beside an upright pocket
+the foot of a boss, or of two walls that meet, is refused from the size at which
+the blend reaches the pocket; so is an upright corner over two different foot
+chamfers with a slot across it. Where the blend also covers a boss with a hole
+from below, it opens the hole, without a message. v0.77.0 has all of these right.
+
+- The condition that a wall leans is gone, and the parameter that only it used.
+- So is upstream's unit test for it. Upstream's tests are not built here.
+
+What upstream wanted the condition for: a fillet over a short tube beside an
+upright slot, which v0.77.0 refused (their #43900). It is refused here as before.
+
+Upstream: #45055 and #40740, both open. Take this patch out when they are closed;
+`a_blend_stays_open_over_a_pocket_beside_it` and
+`a_blend_beside_a_pocket_keeps_a_covered_hole_closed` say whether that is right.
+
+diff --git a/solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/trim_at_creases.rs b/solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/trim_at_creases.rs
+index 2a92573..cc78c79 100644
+--- a/solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/trim_at_creases.rs
++++ b/solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/trim_at_creases.rs
+@@ -13,9 +13,9 @@
+ //! | `open_setback_springs` (private)    | `TrimAtCreases`' open setback corners' spring curves and hole edges (ef57570) |
+ //!
+ //! Deviations:
+-//! - **Openings with leaning walls.** The planar walls around a convex polygonal opening
+-//!   continue together where one of them leans: their outward half-spaces intersect in its
+-//!   void. Every wall splits the sheet, also one that no contact rail crosses.
++//! - **Bounded planar openings.** The planar walls around a convex polygonal opening
++//!   continue together: their outward half-spaces intersect in its void. Every wall
++//!   splits the sheet, also one that no contact rail crosses.
+ //! - **Bounded sheets before sewing.** Open ends are cut and capped before the first
+ //!   stitch, so independent sheets never sew their coincident continuations together.
+ //! - **The sheet leaves the session.** As in the removed `subtract_removal_region`, the
+@@ -154,16 +154,14 @@ impl CliffOpening {
+ /// and the normals point into its hole, rather than out of a boss. Endpoints certify the
+ /// whole straight boundary. Other boundaries retain their individual cliff construction.
+ ///
+-/// So do walls that all stand square on the support: a round's ends over such an opening stand
+-/// upright either way. Only where a wall leans, by more than `tol` over `reach` (the sheet's
+-/// size), does the round have to follow walls its contact rail never crosses.
++/// Walls that all stand square on the support count as well: cut one by one, they take away
++/// a blend beside the opening, or the cap of a hole that the blend covers.
+ fn cliff_opening(
+     k: &Kernel,
+     target: &Brep,
+     rim: EdgeId,
+     wall: FaceId,
+     tol: f64,
+-    reach: f64,
+ ) -> Result<Option<CliffOpening>> {
+     let faces = edge::faces(target, rim, None)?;
+     let support = match faces.as_slice() {
+@@ -174,9 +172,9 @@ fn cliff_opening(
+     let Some(surface) = face::p2::surface(target, support)? else {
+         return Ok(None);
+     };
+-    let Some((_, normal)) = plane_of(k, surface)? else {
++    if plane_of(k, surface)?.is_none() {
+         return Ok(None);
+-    };
++    }
+     let loops = crate::query::api_queries::face_get_boundary_loops(target, support)?;
+     let mut edges = loops.edges.into_iter();
+     for count in loops.edge_counts {
+@@ -222,13 +220,6 @@ fn cliff_opening(
+                 return Ok(None);
+             }
+         }
+-        let leans = |wall: &ContinuedWall| {
+-            matches!(wall, ContinuedWall::Plane { outward, .. }
+-                if outward.dot(normal).abs() * reach > tol)
+-        };
+-        if !walls.iter().any(|(_, _, wall)| leans(wall)) {
+-            return Ok(None);
+-        }
+         return Ok(Some(CliffOpening { walls }));
+     }
+     Ok(None)
+@@ -3953,7 +3944,6 @@ impl FilletSession<'_> {
+             let mut sheet_box =
+                 crate::query::face::p1::calculate_bounding_box(k, &sheet, s, false)?;
+             sheet_box.expand_absolute(on_tol);
+-            let reach = (sheet_box.max - sheet_box.min).length();
+             let sheet_edges = face::p4::edges(&sheet, s, None, false, None)?;
+             let mut cliffs: BTreeMap<FaceId, Option<ContinuedWall>> = BTreeMap::new();
+             let mut openings: Vec<CliffOpening> = Vec::new();
+@@ -3991,7 +3981,7 @@ impl FilletSession<'_> {
+                         continue;
+                     }
+                     if let Some(opening) =
+-                        cliff_opening(k, self.objects.target, rim, wall, tol, reach)?
++                        cliff_opening(k, self.objects.target, rim, wall, tol)?
+                     {
+                         for &(edge, face, geom) in &opening.walls {
+                             continued_walls.entry(face).or_default().insert(edge);
+@@ -5741,25 +5731,6 @@ mod tests {
+     use crate::nurbs::crv_basic::Curve as NlCurve;
+     use crate::nurbs::math::{CPoint, NOW};
+ 
+-    /// A slot whose four walls stand square on the face keeps its individual cliffs: a round's
+-    /// ends over it stand upright either way, and a tube beside it keeps its hole.
+-    #[test]
+-    fn a_slot_with_upright_walls_is_cut_wall_by_wall() {
+-        use crate::boolean::api_brep::boolean_difference;
+-        use crate::primitive::api_primitives::create_box;
+-
+-        let mut k = Kernel::default();
+-        let block = create_box(&mut k, Point3::new(-10.0, -10.0, 0.0), 10.0, 40.0, 12.0).unwrap();
+-        let tool = create_box(&mut k, Point3::new(-11.0, 1.5, 4.0), 12.0, 3.0, 2.0).unwrap();
+-        let b = boolean_difference(&mut k, block, tool).unwrap();
+-        for &rim in b.edge_list() {
+-            for wall in edge::faces(&b, rim, None).unwrap() {
+-                let found = cliff_opening(&k, &b, rim, wall, 1e-9, 10.0).unwrap();
+-                assert!(found.is_none());
+-            }
+-        }
+-    }
+-
+     /// The trim tolerance the end-construction tests pass.
+     const TOL: f64 = 1e-6;
+ 

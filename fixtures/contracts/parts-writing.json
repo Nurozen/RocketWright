@@ -1,0 +1,11 @@
+{
+  "provenance": "contract-fixture",
+  "type": "parts-writing",
+  "payload": [
+    {
+      "part": "sled",
+      "origin": "mcp",
+      "thread": "t-7"
+    }
+  ]
+}

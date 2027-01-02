@@ -1,0 +1,260 @@
+{
+  "type": "object",
+  "properties": {
+    "part": {
+      "type": "string"
+    },
+    "revision": {
+      "type": "string"
+    },
+    "a": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartCandidate"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "b": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartCandidate"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "distance_mm": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double",
+      "description": "The shortest distance from `a` to `b`."
+    },
+    "angle_deg": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double",
+      "description": "Between flat faces, straight edges and the axes of round ones, 0 to 90;\na hole square to a flat face is at 90 to it."
+    },
+    "radius_mm": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double",
+      "description": "Of `a`, when it is round."
+    },
+    "length_mm": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double",
+      "description": "Of `a`, when it is an edge."
+    },
+    "area_mm2": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double",
+      "description": "Of `a`, when it is a face."
+    },
+    "round": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartRound"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The axis of `a`, when it is a round face or edge."
+    },
+    "other_round": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartRound"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The axis of `b`, when that is one."
+    },
+    "axes": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartAxes"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "From axis to axis, as a drawing gives the spacing of two holes, or from\nthe axis of a round thing to a straight line; `distance_mm` is from wall\nto wall."
+    },
+    "numbers": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartNumbers"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The whole part, or the body `a`."
+    },
+    "mass_kg": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double",
+      "description": "Of `numbers`, at the density given."
+    }
+  },
+  "required": [
+    "part",
+    "revision"
+  ],
+  "title": "PartMeasureOut",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rocketwright.dev/schema/1/tools/part_measure.output.json",
+  "$defs": {
+    "PartCandidate": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label"
+      ],
+      "description": "Something a reference may have meant."
+    },
+    "PartRound": {
+      "type": "object",
+      "properties": {
+        "at_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The point of it halfway along the face, or the middle of the rim."
+        },
+        "along": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Its direction, of length one. Of the two ways, always the same one."
+        },
+        "diameter_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "Absent where it is not one number, as on a cone."
+        }
+      },
+      "required": [
+        "at_mm",
+        "along"
+      ],
+      "description": "The axis of a hole, a peg or a rim."
+    },
+    "PartAxes": {
+      "type": "object",
+      "properties": {
+        "distance_mm": {
+          "type": "number",
+          "format": "double",
+          "description": "The shortest distance between them: the spacing when they are parallel,\n0 when they are one line or cross."
+        },
+        "parallel": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "distance_mm",
+        "parallel"
+      ],
+      "description": "How two axes lie to each other, both taken without ends."
+    },
+    "PartNumbers": {
+      "type": "object",
+      "properties": {
+        "bodies": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many separate bodies it has."
+        },
+        "volume_mm3": {
+          "type": "number",
+          "format": "double"
+        },
+        "area_mm2": {
+          "type": "number",
+          "format": "double"
+        },
+        "center_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Centre of volume."
+        },
+        "min_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "bodies",
+        "volume_mm3",
+        "area_mm2",
+        "center_mm",
+        "min_mm",
+        "max_mm"
+      ],
+      "description": "The finished part in numbers, in its own axes."
+    }
+  }
+}

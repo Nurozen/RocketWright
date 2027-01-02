@@ -13,7 +13,7 @@ use rw_units::DimKind;
 
 use crate::diag::{self, Diagnostic};
 use crate::expr::{ExprErrorKind, Scope, Val, dim_label};
-use crate::patch::{apply_value, parse_pointer};
+use crate::patch::{apply_value, nested, parse_pointer};
 use crate::types::{EvalParam, PatchOp};
 
 /// Parses a `--set` value: `true`/`false`, a bare number, or a string.
@@ -112,9 +112,19 @@ pub fn apply_overrides(
     }
     for (path, raw) in set {
         let ptr = set_pointer(path);
+        let mut at = (ptr.clone(), parse_set_value(raw));
+        // A table the file does not have is made, as `rw set` makes it.
+        while at
+            .0
+            .rsplit_once('/')
+            .is_some_and(|(p, _)| value.pointer(p).is_none())
+            && let Some(up) = nested(&at.0, at.1.clone())
+        {
+            at = up;
+        }
         let op = PatchOp::Add {
-            path: ptr.clone(),
-            value: parse_set_value(raw),
+            path: at.0,
+            value: at.1,
         };
         let ok = parse_pointer(&ptr).is_ok_and(|t| !t.is_empty());
         match apply_value(value, std::slice::from_ref(&op)) {
@@ -373,6 +383,33 @@ mod tests {
         let mut d = Vec::new();
         apply_overrides(&mut v, Some("short"), &BTreeMap::new(), &mut d);
         assert_eq!(d[0].code, "RW-E014");
+    }
+
+    /// `rw set` and a what-if take the same paths, a table that the file does not
+    /// have yet included.
+    #[test]
+    fn an_override_makes_the_table_it_needs() {
+        let mut v = json!({ "c": { "sled": { "type": "part", "material": "pla" } } });
+        let mut d = Vec::new();
+        let set = [
+            ("c.sled.params.len", "20 mm"),
+            ("c.sled.mount.frame", "mid"),
+            ("c.sled.mount.offset.x", "3 mm"),
+            ("c.sled.material.name", "x"),
+            ("c.sledd.params.len", "20 mm"),
+        ];
+        let set = set.map(|(k, v)| (k.to_owned(), v.to_owned()));
+        apply_overrides(&mut v, None, &set.into(), &mut d);
+        assert_eq!(v["c"]["sled"]["params"], json!({ "len": "20 mm" }));
+        let mount = json!({ "frame": "mid", "offset": { "x": "3 mm" } });
+        assert_eq!(v["c"]["sled"]["mount"], mount);
+        assert_eq!(
+            v["c"]["sled"]["material"], "pla",
+            "no table, and not one now"
+        );
+        assert!(v["c"].get("sledd").is_none());
+        let paths: Vec<_> = d.iter().filter_map(|d| d.path.as_deref()).collect();
+        assert_eq!(paths, ["/c/sled/material/name", "/c/sledd/params/len"]);
     }
 
     #[test]

@@ -12,6 +12,7 @@ Runs on every pull request and on pushes to `main`; together the jobs are
 | Schema, WASM and TypeScript | ubuntu-24.04 | `make schema-check wasm check-ts` |
 | E2E | macos-15 | `make wasm e2e` (Playwright and Electron) |
 | STEP kernel | ubuntu-24.04, macos-15 | OpenCascade from the cache or the pinned source (`setup-occt`), `make check-step`, then `scripts/step/binary.sh`: the stripped release CLI with and without STEP, at most 20 MB apart, loading only system libraries |
+| CAD worker | ubuntu-24.04, macos-15 | the kernel from the cache or compiled from the pinned source (`build-cad-worker`), `make cad-test`, then `rocketwright cad doctor` and `scripts/cad/real-worker.py` with the worker beside the CLI; the worker is uploaded as `rw-cad-worker-<runner>` |
 | Check | ubuntu-24.04 | passes only when every job above passed |
 | STEP shared | ubuntu-24.04, macos-15 | by hand only (Run workflow): `make check-step-shared`, OpenCascade as shared libraries; not in `Check` |
 
@@ -32,6 +33,13 @@ macOS builds, and the build is only known to be byte-reproducible there. If
 that job fails with "not reproducible", a kit rebuilt in CI differs from the
 committed lockfile: rebuild it locally with `FORCE=1 make vendor-lecturn`,
 diff the two tarballs, and fix the cause in the script.
+
+The CAD worker job is the only one that compiles the kernel. Its cache is keyed
+on the pin, the patches, the compiler and `cad/`'s manifests, and is saved as
+soon as the build ends. A pull request that moves the pin compiles it (two
+hours or more, hence the 300-minute limit), and so does the first run on
+`main` after it, because a cache saved on a pull request is seen by that pull
+request alone.
 
 Under `CI`, `make vendor-lecturn` installs `app/` with `pnpm install
 --frozen-lockfile` instead of `pnpm update` (`LECTURN_INSTALL` in the
@@ -68,7 +76,7 @@ Assets:
 The release notes list the downloads, name any asset that failed to build,
 and say whether the macOS app is signed, followed by GitHub's generated
 change list. A missing Linux app also raises a `::warning::` on the run, and
-the notes say whether OpenCascade or the app itself failed.
+the notes say whether OpenCascade, the CAD worker or the app itself failed.
 
 Every binary a release ships carries the STEP backend (`--features step`).
 The `OpenCascade (macOS arm64)` and `OpenCascade (Linux x64)` jobs run
@@ -84,11 +92,17 @@ asset and gives the relink recipe (`RW_OCCT_SOURCE` builds a modified tree
 with the release's options; `make check-scripts` tests both without
 building OpenCascade).
 
+The `CAD worker (macOS arm64)` and `CAD worker (Linux x64)` jobs do the same
+for `rw-cad-worker` with `.github/actions/build-cad-worker` (artifacts
+`cad-macos` and `cad-linux`). Tag only after `main`'s CAD worker job has
+passed for the current pin, or the release compiles the kernel itself.
+
 ## The packaged app (`make package`)
 
 `make package` builds the release `rocketwright` (no `doubles`, no native
 CEA, with STEP: `--features step`, so it needs the static OpenCascade
-install `make occt` builds), the WASM core, and the web bundle, then
+install `make occt` builds), the WASM core, and the web bundle, takes the CAD
+worker `make cad-worker` built (`RW_PACKAGE_CAD_WORKER` names another), then
 `scripts/desktop/package.ts` stages the app and runs electron-builder for the host into `dist/desktop/`
 (macOS: dmg and zip; Linux: AppImage). `TARGETS=dir` builds only the unpacked
 app, `VERSION=x.y.z` sets the version, and `SIGNED=1` signs and notarizes.
@@ -98,7 +112,8 @@ app, `VERSION=x.y.z` sets the version, and `SIGNED=1` signs and notarizes.
   paths, the web bundle, the embed theme, and `node_modules/` with a clean
   hoisted install of the vendored `lecturn` and `@lecturn/embed` (the kit's
   pnpm settings and patches). Natives are unpacked into `app.asar.unpacked`.
-- Beside the archive: `bin/rocketwright`, `LICENSE`, `NOTICE.md`, and
+- Beside the archive: `bin/rocketwright`, `bin/rw-cad-worker` (signed like
+  it), `LICENSE`, `NOTICE.md`, and
   `LICENSES/` (OpenCascade's LGPL-2.1 and its exception among them).
   `make kit` ships the same texts in `dist/kit/`.
 - At runtime (`app/apps/desktop/src/packaged.ts`) the server runs under
@@ -111,7 +126,8 @@ app, `VERSION=x.y.z` sets the version, and `SIGNED=1` signs and notarizes.
 - The script fails unless the binary's `--version` names `step` (and not
   `doubles`), the archive has both bundles, the web bundle and the Lecturn
   packages, the resources have the binary and the OpenCascade licence texts,
-  and (with the switch on) no `@cursor/sdk` is anywhere in the package.
+  `bin/rocketwright cad doctor` passes in the package, and (with the switch
+  on) no `@cursor/sdk` is anywhere in it.
   With `RW_OCCT_LINK=shared` (a release CLI built the same way) it stages the
   OpenCascade libraries beside `bin/rocketwright` and checks that the packaged
   binary starts with them.

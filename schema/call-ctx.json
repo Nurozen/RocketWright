@@ -10,6 +10,13 @@
         "null"
       ]
     },
+    "turn": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The agent's turn the call is part of."
+    },
     "tool_call": {
       "type": [
         "string",
@@ -26,7 +33,7 @@
   "required": [
     "origin"
   ],
-  "description": "Call context; the app sets it from MCP `_meta`\n(`rw/thread`, `rw/tool_call`, `rw/label`).",
+  "description": "Call context; the app sets it from MCP `_meta`\n(`rw/thread`, `rw/tool_call`, `rw/label`), Lecturn the thread and the turn\nof an agent's call (`lecturn/context`).",
   "title": "CallCtx",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rocketwright.dev/schema/1/call-ctx.json",

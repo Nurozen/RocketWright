@@ -10,7 +10,8 @@
 //! power   := primary ('^' unary)?                      -- right-associative
 //! primary := number unit? | ref | func '(' expr (',' expr)* ')' | 'pi' | '(' expr ')'
 //! number  := digits ('.' digits?)? exp? ('/' digits)?  -- `1/4 in` is a fraction literal
-//! ref     := ('params' | 'c') ('.' ident)+
+//! ref     := ('params' | 'c') ('.' ident)+           -- also 'rocket.params.' ident in a part,
+//!                                                    -- 'parent.' ident in a component
 //! func    := min | max | clamp | abs | sqrt
 //! ```
 //!
@@ -19,6 +20,10 @@
 //! every other bare number is dimensionless. Refs read source inputs only, never
 //! evaluated outputs, so the reference graph is the source graph and a cycle is
 //! an error (`RW-E042`). Shared vectors: `schema/testdata/exprs.json`.
+//!
+//! `parent.bore` and `parent.length` (N2) are worked out from the fields the
+//! parent's source gives ([`Scope::set_parents`]): a tube may say its wall and
+//! not its bore. Only the fields of a custom part read them.
 
 use std::collections::BTreeMap;
 
@@ -70,6 +75,7 @@ pub enum ExprErrorKind {
     NotNumeric,
     Domain,
     UnknownUnit,
+    TooDeep,
 }
 
 impl ExprErrorKind {
@@ -83,6 +89,7 @@ impl ExprErrorKind {
             ExprErrorKind::NotNumeric => "not_numeric",
             ExprErrorKind::Domain => "domain",
             ExprErrorKind::UnknownUnit => "unknown_unit",
+            ExprErrorKind::TooDeep => "too_deep",
         }
     }
     /// The diagnostic code.
@@ -95,6 +102,7 @@ impl ExprErrorKind {
             ExprErrorKind::NotNumeric => diag::E_EXPR_NOT_NUMERIC,
             ExprErrorKind::Domain => diag::E_EXPR_DOMAIN,
             ExprErrorKind::UnknownUnit => diag::E_UNIT_UNKNOWN,
+            ExprErrorKind::TooDeep => diag::E_EXPR_DEEP,
         }
     }
 }
@@ -194,6 +202,23 @@ impl Expr {
         self.collect_refs(&mut out);
         out
     }
+    /// How many calls deep [`evaluate`] goes in it. A chain of operators is one
+    /// step, as [`in_turn`] takes it.
+    fn depth(&self) -> usize {
+        1 + match self {
+            Expr::Lit(_) | Expr::Ref(_) => 0,
+            Expr::Neg(e) => e.depth(),
+            Expr::Bin(..) => {
+                let (mut e, mut most) = (self, 0);
+                while let Expr::Bin(_, a, b) = e {
+                    most = most.max(b.depth());
+                    e = a;
+                }
+                1 + most.max(e.depth())
+            }
+            Expr::Call(_, args) => args.iter().map(Expr::depth).max().unwrap_or(0),
+        }
+    }
     fn collect_refs(&self, out: &mut Vec<String>) {
         match self {
             Expr::Lit(_) => {}
@@ -219,11 +244,50 @@ pub fn is_expr(s: &str) -> bool {
 
 // ---- parser ------------------------------------------------------------------
 
-/// Parses an expression. The leading `=` is optional.
+/// What a custom part's values call the component it is in.
+const PARENT: &str = "parent";
+
+/// How deep parentheses, signs, powers and calls go in one another. Reading
+/// and working out an expression are calls in calls, and a program that runs out
+/// of stack ends, with every other call in it.
+const MOST_DEEP: usize = 64;
+/// The most `+`, `-`, `*` and `/` in one expression, for the same reason: a
+/// chain of them is a tree as deep as it is long.
+const MOST_OPS: usize = 500;
+/// How deep the expressions that are being worked out at once go together: one
+/// reads a value whose own expression reads the next.
+const MOST_OPEN: usize = 1500;
+/// What following a name to its value takes of the stack, in the units of
+/// [`Expr::depth`].
+const A_NAME: usize = 4;
+
+/// Whose names an expression reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Roots {
+    /// A rocket document: `params.<name>` and `c.<id>.<field>`, and
+    /// `parent.<field>` in a component.
+    Rocket,
+    /// A part document: `params.<name>` is the part's own, and the rocket is
+    /// `rocket.params.<name>` and `c.<id>.<field>`.
+    Part,
+}
+
+/// Parses an expression of a rocket document. The leading `=` is optional.
 pub fn parse(src: &str) -> Result<Expr, ExprError> {
+    parse_in(src, Roots::Rocket)
+}
+
+/// Parses an expression that reads the names of `roots`.
+pub fn parse_in(src: &str, roots: Roots) -> Result<Expr, ExprError> {
     let body = src.trim_start();
     let body = body.strip_prefix('=').unwrap_or(body);
-    let mut p = P { s: body, i: 0 };
+    let mut p = P {
+        s: body,
+        i: 0,
+        roots,
+        deep: 0,
+        ops: 0,
+    };
     p.ws();
     if p.at_end() {
         return Err(ExprError::syntax("empty expression after `=`")
@@ -240,6 +304,11 @@ pub fn parse(src: &str) -> Result<Expr, ExprError> {
 struct P<'a> {
     s: &'a str,
     i: usize,
+    roots: Roots,
+    /// How many [`P::unary`] are open; every way back into the grammar goes
+    /// through it.
+    deep: usize,
+    ops: usize,
 }
 
 fn is_ident_start(c: char) -> bool {
@@ -305,6 +374,7 @@ impl<'a> P<'a> {
                 _ => return Ok(lhs),
             };
             self.bump();
+            self.operator()?;
             let rhs = self.term()?;
             lhs = Expr::Bin(op, Box::new(lhs), Box::new(rhs));
         }
@@ -320,24 +390,43 @@ impl<'a> P<'a> {
                 _ => return Ok(lhs),
             };
             self.bump();
+            self.operator()?;
             let rhs = self.unary()?;
             lhs = Expr::Bin(op, Box::new(lhs), Box::new(rhs));
         }
     }
 
+    fn operator(&mut self) -> Result<(), ExprError> {
+        self.ops += 1;
+        if self.ops > MOST_OPS {
+            return Err(self
+                .err(format!("more than {MOST_OPS} operators"))
+                .hint("work parts of it out in params, and use those"));
+        }
+        Ok(())
+    }
+
     fn unary(&mut self) -> Result<Expr, ExprError> {
         self.ws();
-        match self.peek() {
+        if self.deep == MOST_DEEP {
+            return Err(self
+                .err(format!("nested more than {MOST_DEEP} deep"))
+                .hint("take parentheses out, or work parts of it out in params"));
+        }
+        self.deep += 1;
+        let e = match self.peek() {
             Some('-') => {
                 self.bump();
-                Ok(Expr::Neg(Box::new(self.unary()?)))
+                self.unary().map(|e| Expr::Neg(Box::new(e)))
             }
             Some('+') => {
                 self.bump();
                 self.unary()
             }
             _ => self.power(),
-        }
+        };
+        self.deep -= 1;
+        e
     }
 
     fn power(&mut self) -> Result<Expr, ExprError> {
@@ -594,12 +683,22 @@ impl<'a> P<'a> {
         }
         let root = path.split('.').next().unwrap_or("");
         let parts = path.split('.').count();
-        if !matches!((root, parts), ("params", 2) | ("c", 3..)) {
+        let (more, hint) = match self.roots {
+            Roots::Rocket => (
+                parts == 2 && root == PARENT,
+                "refer to `params.<name>` or `c.<id>.<field>`",
+            ),
+            Roots::Part => (
+                parts == 3 && path.starts_with("rocket.params."),
+                "refer to `params.<name>`, `rocket.params.<name>` or `c.<id>.<field>`",
+            ),
+        };
+        if !more && !matches!((root, parts), ("params", 2) | ("c", 3..)) {
             return Err(ExprError::new(
                 ExprErrorKind::UnknownRef,
                 format!("`{path}` is not a ref"),
             )
-            .hint("refer to `params.<name>` or `c.<id>.<field>`"));
+            .hint(hint));
         }
         Ok(Expr::Ref(path.to_string()))
     }
@@ -640,6 +739,30 @@ fn same_dim(a: Val, b: Val, what: &str) -> Result<Dimension, ExprError> {
     .hint("give every term the same dimension, e.g. `params.d + 2 mm`"))
 }
 
+/// Works out `e`, which `at` says, while expressions that go `open` deep wait
+/// for it: a chain of values is followed by calls in calls, as the parts of one
+/// expression are.
+pub(crate) fn evaluate_in<R: Resolve>(
+    e: &Expr,
+    at: &str,
+    r: &mut R,
+    open: impl Fn(&mut R) -> &mut usize,
+) -> Result<Val, ExprError> {
+    let was = *open(r);
+    let now = was + A_NAME + e.depth();
+    if now > MOST_OPEN {
+        return Err(ExprError::new(
+            ExprErrorKind::TooDeep,
+            format!("`{at}` is read through too many other expressions"),
+        )
+        .hint("give one of the values on the way a number"));
+    }
+    *open(r) = now;
+    let v = evaluate(e, r);
+    *open(r) = was;
+    v
+}
+
 /// A readable dimension: its name if it has one, else its SI unit.
 pub fn dim_label(d: Dimension) -> String {
     match DimKind::from_dimension(d) {
@@ -659,129 +782,147 @@ fn finite(v: f64, what: &str) -> Result<f64, ExprError> {
     }
 }
 
-/// Evaluates an expression.
+/// Evaluates an expression. The arithmetic is apart from it, so that going
+/// deeper takes little of the stack.
 pub fn evaluate(e: &Expr, r: &mut dyn Resolve) -> Result<Val, ExprError> {
-    Ok(match e {
-        Expr::Lit(v) => *v,
-        Expr::Ref(p) => r.resolve(p)?,
-        Expr::Neg(a) => {
-            let v = evaluate(a, r)?;
-            Val {
-                value: -v.value,
-                ..v
-            }
-        }
-        Expr::Bin(op, a, b) => {
-            let x = evaluate(a, r)?;
-            let y = evaluate(b, r)?;
-            match op {
-                BinOp::Add => Val::new(x.value + y.value, same_dim(x, y, "add")?),
-                BinOp::Sub => Val::new(x.value - y.value, same_dim(x, y, "subtract")?),
-                BinOp::Mul => {
-                    let d = x
-                        .dim
-                        .checked_mul(y.dim)
-                        .ok_or_else(|| ExprError::dim("dimension overflow"))?;
-                    Val::new(finite(x.value * y.value, "the product")?, d)
-                }
-                BinOp::Div => {
-                    if y.value == 0.0 {
-                        return Err(ExprError::new(ExprErrorKind::Domain, "division by zero"));
-                    }
-                    let d = x
-                        .dim
-                        .checked_div(y.dim)
-                        .ok_or_else(|| ExprError::dim("dimension overflow"))?;
-                    Val::new(finite(x.value / y.value, "the quotient")?, d)
-                }
-                BinOp::Pow => {
-                    if !y.dim.is_none() && !y.any_dim {
-                        return Err(ExprError::dim(format!(
-                            "an exponent must be a pure number, not {}",
-                            dim_label(y.dim)
-                        )));
-                    }
-                    let dim = if x.dim.is_none() || x.any_dim {
-                        Dimension::NONE
-                    } else {
-                        let n = y.value.round();
-                        if (y.value - n).abs() > 1e-9 || n.abs() > 16.0 {
-                            return Err(ExprError::dim(format!(
-                                "{} can only be raised to a whole power",
-                                dim_label(x.dim)
-                            )));
-                        }
-                        x.dim
-                            .checked_pow(n as i8)
-                            .ok_or_else(|| ExprError::dim("dimension overflow"))?
-                    };
-                    Val::new(finite(x.value.powf(y.value), "the power")?, dim)
-                }
-            }
-        }
+    match e {
+        Expr::Lit(v) => Ok(*v),
+        Expr::Ref(p) => r.resolve(p),
+        Expr::Neg(a) => evaluate(a, r).map(|v| Val {
+            value: -v.value,
+            ..v
+        }),
+        Expr::Bin(..) => in_turn(e, r),
         Expr::Call(f, args) => {
-            let vals = args
-                .iter()
-                .map(|a| evaluate(a, r))
-                .collect::<Result<Vec<_>, _>>()?;
-            match f {
-                Func::Min | Func::Max => {
-                    let mut acc = vals[0];
-                    for v in &vals[1..] {
-                        let dim = same_dim(acc, *v, f.name())?;
-                        let pick = if *f == Func::Min {
-                            v.value < acc.value
-                        } else {
-                            v.value > acc.value
-                        };
-                        let any = acc.any_dim && v.any_dim;
-                        acc = Val {
-                            value: if pick { v.value } else { acc.value },
-                            dim,
-                            any_dim: any,
-                        };
-                    }
-                    acc
+            let mut vals = Vec::with_capacity(args.len());
+            for a in args {
+                vals.push(evaluate(a, r)?);
+            }
+            call(*f, &vals)
+        }
+    }
+}
+
+/// A chain of operators, which leans to the left however long it is: from its
+/// far end back.
+fn in_turn(mut e: &Expr, r: &mut dyn Resolve) -> Result<Val, ExprError> {
+    let mut chain = Vec::new();
+    while let Expr::Bin(op, a, b) = e {
+        chain.push((*op, b));
+        e = a;
+    }
+    let mut x = evaluate(e, r)?;
+    while let Some((op, b)) = chain.pop() {
+        let y = evaluate(b, r)?;
+        x = operate(op, x, y)?;
+    }
+    Ok(x)
+}
+
+fn operate(op: BinOp, x: Val, y: Val) -> Result<Val, ExprError> {
+    Ok(match op {
+        BinOp::Add => Val::new(x.value + y.value, same_dim(x, y, "add")?),
+        BinOp::Sub => Val::new(x.value - y.value, same_dim(x, y, "subtract")?),
+        BinOp::Mul => {
+            let d = x
+                .dim
+                .checked_mul(y.dim)
+                .ok_or_else(|| ExprError::dim("dimension overflow"))?;
+            Val::new(finite(x.value * y.value, "the product")?, d)
+        }
+        BinOp::Div => {
+            if y.value == 0.0 {
+                return Err(ExprError::new(ExprErrorKind::Domain, "division by zero"));
+            }
+            let d = x
+                .dim
+                .checked_div(y.dim)
+                .ok_or_else(|| ExprError::dim("dimension overflow"))?;
+            Val::new(finite(x.value / y.value, "the quotient")?, d)
+        }
+        BinOp::Pow => {
+            if !y.dim.is_none() && !y.any_dim {
+                return Err(ExprError::dim(format!(
+                    "an exponent must be a pure number, not {}",
+                    dim_label(y.dim)
+                )));
+            }
+            let dim = if x.dim.is_none() || x.any_dim {
+                Dimension::NONE
+            } else {
+                let n = y.value.round();
+                if (y.value - n).abs() > 1e-9 || n.abs() > 16.0 {
+                    return Err(ExprError::dim(format!(
+                        "{} can only be raised to a whole power",
+                        dim_label(x.dim)
+                    )));
                 }
-                Func::Clamp => {
-                    let (x, lo, hi) = (vals[0], vals[1], vals[2]);
-                    let d1 = same_dim(x, lo, "clamp")?;
-                    let x1 = Val { dim: d1, ..x };
-                    let dim = same_dim(x1, hi, "clamp")?;
-                    if lo.value > hi.value {
-                        return Err(ExprError::new(
-                            ExprErrorKind::Domain,
-                            "clamp: the lower bound is above the upper bound",
-                        ));
-                    }
-                    Val::new(x.value.clamp(lo.value, hi.value), dim)
-                }
-                Func::Abs => Val {
-                    value: vals[0].value.abs(),
-                    ..vals[0]
-                },
-                Func::Sqrt => {
-                    let x = vals[0];
-                    if x.value < 0.0 {
-                        return Err(ExprError::new(
-                            ExprErrorKind::Domain,
-                            "sqrt of a negative value",
-                        ));
-                    }
-                    let e = x.dim.exponents();
-                    if e.iter().any(|k| k % 2 != 0) && !x.any_dim {
-                        return Err(ExprError::dim(format!(
-                            "sqrt of {} has no dimension",
-                            dim_label(x.dim)
-                        )));
-                    }
-                    let half = Dimension::from_exponents(e.map(|k| k / 2));
-                    Val {
-                        value: x.value.sqrt(),
-                        dim: half,
-                        any_dim: x.any_dim,
-                    }
-                }
+                x.dim
+                    .checked_pow(n as i8)
+                    .ok_or_else(|| ExprError::dim("dimension overflow"))?
+            };
+            Val::new(finite(x.value.powf(y.value), "the power")?, dim)
+        }
+    })
+}
+
+fn call(f: Func, vals: &[Val]) -> Result<Val, ExprError> {
+    Ok(match f {
+        Func::Min | Func::Max => {
+            let mut acc = vals[0];
+            for v in &vals[1..] {
+                let dim = same_dim(acc, *v, f.name())?;
+                let pick = if f == Func::Min {
+                    v.value < acc.value
+                } else {
+                    v.value > acc.value
+                };
+                let any = acc.any_dim && v.any_dim;
+                acc = Val {
+                    value: if pick { v.value } else { acc.value },
+                    dim,
+                    any_dim: any,
+                };
+            }
+            acc
+        }
+        Func::Clamp => {
+            let (x, lo, hi) = (vals[0], vals[1], vals[2]);
+            let d1 = same_dim(x, lo, "clamp")?;
+            let x1 = Val { dim: d1, ..x };
+            let dim = same_dim(x1, hi, "clamp")?;
+            if lo.value > hi.value {
+                return Err(ExprError::new(
+                    ExprErrorKind::Domain,
+                    "clamp: the lower bound is above the upper bound",
+                ));
+            }
+            Val::new(x.value.clamp(lo.value, hi.value), dim)
+        }
+        Func::Abs => Val {
+            value: vals[0].value.abs(),
+            ..vals[0]
+        },
+        Func::Sqrt => {
+            let x = vals[0];
+            if x.value < 0.0 {
+                return Err(ExprError::new(
+                    ExprErrorKind::Domain,
+                    "sqrt of a negative value",
+                ));
+            }
+            let e = x.dim.exponents();
+            if e.iter().any(|k| k % 2 != 0) && !x.any_dim {
+                return Err(ExprError::dim(format!(
+                    "sqrt of {} has no dimension",
+                    dim_label(x.dim)
+                )));
+            }
+            let half = Dimension::from_exponents(e.map(|k| k / 2));
+            Val {
+                value: x.value.sqrt(),
+                dim: half,
+                any_dim: x.any_dim,
             }
         }
     })
@@ -811,17 +952,86 @@ pub fn expect_dim(v: Val, expected: DimKind) -> Result<f64, ExprError> {
 /// results and detecting cycles.
 pub struct Scope<'a> {
     root: &'a Value,
+    /// The component each one is in.
+    parents: BTreeMap<String, String>,
     memo: BTreeMap<String, Result<Val, ExprError>>,
     stack: Vec<String>,
+    /// How deep the expressions being worked out go ([`evaluate_in`]).
+    open: usize,
 }
 
 impl<'a> Scope<'a> {
     pub fn new(root: &'a Value) -> Self {
         Scope {
             root,
+            parents: BTreeMap::new(),
             memo: BTreeMap::new(),
             stack: Vec::new(),
+            open: 0,
         }
+    }
+
+    /// Says which component each one is in, for `parent.bore` and
+    /// `parent.length`. Before anything is evaluated: a value is kept.
+    pub fn set_parents(&mut self, parents: BTreeMap<String, String>) {
+        self.parents = parents;
+    }
+
+    /// What [`evaluate_in`] counts with, for who works out values beside these.
+    pub(crate) fn open(&mut self) -> &mut usize {
+        &mut self.open
+    }
+
+    /// `parent.<field>` as the field being evaluated reads it.
+    fn of_parent(&mut self, field: &str) -> Result<Val, ExprError> {
+        let unknown = |m: String| ExprError::new(ExprErrorKind::UnknownRef, m);
+        let id = (self.stack.last())
+            .and_then(|at| at.strip_prefix("c.")?.split('.').next())
+            .filter(|id| written(self.root, id, "type").is_some_and(|t| t == "part"));
+        let Some(id) = id else {
+            return Err(unknown(format!("`parent.{field}` means nothing here"))
+                .hint("only the values of a custom part (`type = \"part\"`) read `parent`"));
+        };
+        let Some(parent) = self.parents.get(id).cloned() else {
+            return Err(unknown(format!("`{id}` is in no other component"))
+                .hint("attach it to a tube to use `parent.bore` or `parent.length`"));
+        };
+        let root = self.root;
+        let has = |field: &str| written(root, &parent, field).is_some();
+        let of = |field: &str| format!("c.{parent}.{field}");
+        let length = |s: &mut Self, path: &str| {
+            let v = s.value_of(path)?;
+            expect_dim(v, DimKind::Length)
+        };
+        let v = match field {
+            "length" => length(self, &of("length"))?,
+            "bore" if has("id") => length(self, &of("id"))?,
+            "bore" => {
+                let (wall, tube) = (has("thickness"), has("od") && !has("shape"));
+                if !wall && !tube {
+                    return Err(unknown(format!("`{parent}` is solid and has no bore"))
+                        .hint("give it a `thickness`, or write the size out"));
+                }
+                // The narrower end of a transition is what fits all of it.
+                let od = if has("od") {
+                    length(self, &of("od"))?
+                } else {
+                    let fore = length(self, &of("fore_od"))?;
+                    fore.min(length(self, &of("aft_od"))?)
+                };
+                match wall {
+                    true => od - 2.0 * length(self, &of("thickness"))?,
+                    false => od,
+                }
+            }
+            _ => {
+                return Err(unknown(format!("`parent.{field}` does not exist"))
+                    .hint(format!(
+                        "`parent` has `bore` and `length`; for another field write `c.{parent}.<field>`"
+                    )));
+            }
+        };
+        Ok(Val::new(v, DimKind::Length.dimension()))
     }
 
     /// The source value a ref points at.
@@ -896,7 +1106,7 @@ impl<'a> Scope<'a> {
             Value::Number(n) => Ok(Val::number(n.as_f64().unwrap_or(f64::NAN))),
             Value::String(s) if is_expr(s) => {
                 let e = parse(s).map_err(|e| nested(e, at))?;
-                evaluate(&e, self)
+                evaluate_in(&e, at, self, Scope::open)
             }
             Value::String(s) => match parse_quantity(s) {
                 Ok(q) => Ok(Val {
@@ -920,8 +1130,13 @@ impl<'a> Scope<'a> {
     /// Evaluates a source expression string (with its leading `=`).
     pub fn eval_str(&mut self, src: &str) -> Result<Val, ExprError> {
         let e = parse(src)?;
-        evaluate(&e, self)
+        evaluate_in(&e, src, self, Scope::open)
     }
+}
+
+/// A field of a component, if its source gives it.
+fn written<'v>(root: &'v Value, id: &str, field: &str) -> Option<&'v Value> {
+    root.get("c")?.get(id)?.get(field)
 }
 
 fn nested(mut e: ExprError, at: &str) -> ExprError {
@@ -933,7 +1148,10 @@ fn nested(mut e: ExprError, at: &str) -> ExprError {
 
 impl Resolve for Scope<'_> {
     fn resolve(&mut self, path: &str) -> Result<Val, ExprError> {
-        self.value_of(path)
+        match path.split_once('.') {
+            Some((PARENT, field)) => self.of_parent(field),
+            _ => self.value_of(path),
+        }
     }
 }
 
@@ -943,6 +1161,27 @@ mod tests {
     use serde_json::json;
 
     const VECTORS: &str = include_str!("../../../schema/testdata/exprs.json");
+
+    /// Inside a part the bare names are the part's, and the rocket has a name
+    /// of its own; in a rocket document nothing changes.
+    #[test]
+    fn a_part_reaches_the_rocket_by_name() {
+        let src = "= params.w / 2 + rocket.params.gap - c.body.od";
+        let e = parse_in(src, Roots::Part).unwrap();
+        assert_eq!(e.refs(), ["params.w", "rocket.params.gap", "c.body.od"]);
+        assert_eq!(parse(src).unwrap_err().kind, ExprErrorKind::UnknownRef);
+        for bad in [
+            "rocket.w",
+            "rocket.params",
+            "rocket.params.a.b",
+            "rocket.c.body.od",
+            "w",
+        ] {
+            let e = parse_in(bad, Roots::Part).unwrap_err();
+            assert_eq!(e.kind, ExprErrorKind::UnknownRef, "{bad}");
+            assert!(e.hint.unwrap().contains("rocket.params.<name>"), "{bad}");
+        }
+    }
 
     #[test]
     fn shared_vectors() {
@@ -1039,5 +1278,64 @@ mod tests {
         let ctx = json!({"c": {"fins": {"tab": {"height": "5 mm"}}}});
         let v = eval_in(&ctx, "= c.fins.tab.height * 2").unwrap();
         assert!((v.value - 0.01).abs() < 1e-15);
+    }
+
+    /// Runs `f` with the stack of a thread of the server, less what the calls
+    /// around it have taken.
+    #[allow(clippy::disallowed_methods)] // I5: a test's own, to have less stack
+    fn on_a_small_stack(f: impl FnOnce() + Send + 'static) {
+        let t = std::thread::Builder::new().stack_size(3 << 19);
+        t.spawn(f).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn what_goes_too_deep_is_an_ordinary_mistake() {
+        on_a_small_stack(|| {
+            let ctx = json!({ "params": { "a": { "value": 1 } } });
+            let n = 100_000;
+            for src in [
+                format!("= {}1{}", "(".repeat(n), ")".repeat(n)),
+                format!("= {}1", "-".repeat(n)),
+                format!("= {}1", "+".repeat(n)),
+                format!("= {}1", "1^".repeat(n)),
+                format!("= {}1{}", "abs(".repeat(n), ")".repeat(n)),
+                format!("= 1{}", " + 1".repeat(n)),
+                format!("= 1{}", " * params.a".repeat(n)),
+                format!("= 2 m*{}m{}", "(".repeat(n), ")".repeat(n)),
+            ] {
+                let e = eval_in(&ctx, &src).unwrap_err();
+                assert_eq!(e.kind, ExprErrorKind::Syntax, "{}", e.message);
+                assert!(e.message.len() < 200, "{}", e.message);
+            }
+            // What anybody writes is far from it, and the most there can be is
+            // worked out.
+            let deep = format!("= {}1{}", "(".repeat(60), ")".repeat(60));
+            assert_eq!(eval_in(&ctx, &deep).unwrap().value, 1.0);
+            let long = format!("= 0{}", " + params.a".repeat(MOST_OPS));
+            assert_eq!(eval_in(&ctx, &long).unwrap().value, MOST_OPS as f64);
+        });
+    }
+
+    /// Values that read one another in a long chain.
+    #[test]
+    fn a_chain_of_values_ends_in_a_mistake_too() {
+        on_a_small_stack(|| {
+            let chain = |n: usize, more: &str| {
+                let params: serde_json::Map<String, Value> = (0..n)
+                    .map(|i| {
+                        let next = format!("= {more}params.p{}", i + 1);
+                        (format!("p{i}"), json!({ "value": next }))
+                    })
+                    .chain([(format!("p{n}"), json!({ "value": 1 }))])
+                    .collect();
+                let ctx = json!({ "params": params });
+                eval_in(&ctx, "= params.p0").map(|v| v.value)
+            };
+            assert_eq!(chain(200, "1 + "), Ok(201.0));
+            for more in ["", &"-".repeat(60), &"1 + ".repeat(400)] {
+                let e = chain(20_000, more).unwrap_err();
+                assert_eq!(e.kind, ExprErrorKind::TooDeep, "{e:?}");
+            }
+        });
     }
 }

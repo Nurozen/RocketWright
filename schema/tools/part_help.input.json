@@ -1,0 +1,30 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "topic": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "A kind of feature (`extrude`), an op of `part_edit` (`add_feature`), or\nanother topic of the list. Left out: the list."
+    },
+    "topics": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      },
+      "description": "Several of them in one call: `[\"sketch\", \"extrude\", \"hole\"]`."
+    },
+    "schema": {
+      "type": "boolean",
+      "description": "Adds the JSON Schema of the kind or op. It is long and says nothing\nthat `fields` does not; it is for programs that make forms of it."
+    }
+  },
+  "title": "PartHelpIn",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rocketwright.dev/schema/1/tools/part_help.input.json"
+}

@@ -90,6 +90,10 @@ pub struct ExportArgs {
     pub allow_outside: bool,
     /// `--component <id>`, repeatable.
     pub components: Vec<String>,
+    /// `--part <id>`: a custom part by itself.
+    pub part: Option<String>,
+    /// `--assembly`: one STEP file, everything where the rocket has it.
+    pub assembly: bool,
     pub children: bool,
     pub merge: bool,
     /// `--instances one|all`.
@@ -147,6 +151,12 @@ fn export_tool_args(a: &ExportArgs) -> Result<Value, ApiError> {
     }
     if !a.components.is_empty() {
         args["components"] = json!(a.components);
+    }
+    if let Some(p) = &a.part {
+        args["part"] = json!(p);
+    }
+    if a.assembly {
+        args["assembly"] = json!(true);
     }
     if a.children {
         args["include_children"] = json!(true);
@@ -358,6 +368,10 @@ fn export_human(v: &Value) -> String {
         }
         None => lines.push(line(v, None)),
     }
+    for t in v["threads"].as_array().into_iter().flatten() {
+        let name = t["feature"].as_str().unwrap_or("?");
+        lines.push(format!("{name}: {}", super::part::thread_words(t)));
+    }
     let reasons = v["skipped_reasons"].as_array().filter(|r| !r.is_empty());
     if let Some(reasons) = reasons {
         for r in reasons {
@@ -387,7 +401,7 @@ fn export_human(v: &Value) -> String {
 
 /// `rw export <format> [path] [--config <id>] [--run <ref>] [--allow-outside]`
 /// and, for parts, `[--component <id>]... [--children] [--merge]
-/// [--instances one|all] [--placement print|design] [--tolerance <length>]
+/// [--instances one|all] [--placement print|design] [--assembly] [--tolerance <length>]
 /// [--no-tab-slots] [--slot-clearance <length>] [--min-wall <length>]
 /// [--bed <x>,<y>,<z>] [--dry-run]`. The formats are the contract's
 /// (`ExportFormat`). A relative path is relative to the working directory; it
@@ -411,6 +425,10 @@ pub fn export(opts: &Opts, a: ExportArgs) -> CmdResult {
         e
     })?;
     let human = export_human(&v);
+    let mut v = v;
+    if v["solids"].as_array().is_some_and(|s| !s.is_empty()) {
+        v["units"] = crate::display::part_units_map(&v);
+    }
     Ok(Outcome::ok(v, human))
 }
 
@@ -438,6 +456,8 @@ mod tests {
             config: Some("default".into()),
             run: None,
             allow_outside: true,
+            part: None,
+            assembly: false,
             components: vec!["body".into(), "fins".into()],
             children: true,
             merge: true,

@@ -58,6 +58,7 @@ declare global {
       pointFor(id: string): { x: number; y: number } | null;
       partOffset(id: string): [number, number, number] | null;
       cameraDir(): [number, number, number];
+      room(): number;
       visibleParts(): string[];
       opacity(id: string): number | null;
       outlined(): string[];
@@ -144,6 +145,8 @@ test("view chips switch the camera preset", async ({ page }) => {
     await expect(viewport(page)).toHaveAttribute("data-view", name.toLowerCase());
     await expect(page.getByTestId("vp.axis-gizmo")).toHaveAttribute("data-view", name.toLowerCase());
     await expect.poll(async () => ok(await probe(page, "cameraDir")), { message: name }).toBe(true);
+    // All of the rocket is in the view, from its ends too, where most of its length is toward the camera.
+    await expect.poll(async () => probe(page, "room"), { message: `${name}: px to the edge` }).toBeGreaterThan(8);
   }
 });
 
@@ -376,7 +379,9 @@ for (const width of [1024, 1200, 1519, 1520, 1536]) {
         const r = el.getBoundingClientRect();
         return { name: (el.textContent ?? "").trim().slice(0, 24), left: r.left, right: r.right, top: r.top, bottom: r.bottom };
       });
-      return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom, overflow: root.scrollWidth - root.clientWidth, boxes };
+      const lines = [...root.querySelectorAll(".rw-toolbar__sep")].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+      const sides = lines.flatMap((r) => [r.left - Math.max(...boxes.filter((b) => b.right <= r.left + 1).map((b) => b.right)), Math.min(...boxes.filter((b) => b.left >= r.right - 1).map((b) => b.left)) - r.right]);
+      return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom, overflow: root.scrollWidth - root.clientWidth, boxes, sides };
     });
     await page.screenshot({ path: join(REPO, `.playwright/toolbar/toolbar-${width}.png`) });
     expect(measured.overflow, "the row scrolls sideways").toBeLessThanOrEqual(0);
@@ -395,5 +400,10 @@ for (const width of [1024, 1200, 1519, 1520, 1536]) {
     }
     // The default window keeps the one row the page is drawn with.
     if (width === 1536) expect(measured.bottom - measured.top).toBe(67);
+    // Where the groups have lines between them, each line stands as far from both, and not against either.
+    if (measured.sides.length > 0) {
+      expect(Math.min(...measured.sides), `${measured.sides}`).toBeGreaterThanOrEqual(11);
+      expect(Math.max(...measured.sides) - Math.min(...measured.sides), `${measured.sides}`).toBeLessThanOrEqual(5);
+    }
   });
 }

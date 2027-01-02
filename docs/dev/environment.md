@@ -5,7 +5,7 @@ that fixes each failure. Optional tools print a warning naming what needs them.
 
 | Tool | Version | Notes |
 |---|---|---|
-| Rust (rustup) | 1.92.0, pinned by `rust-toolchain.toml` with target `wasm32-unknown-unknown`, `rustfmt`, `clippy` | Crates declare `rust-version = "1.89"` |
+| Rust (rustup) | 1.100.1, pinned by `rust-toolchain.toml` with target `wasm32-unknown-unknown`, `rustfmt`, `clippy` | Crates declare `rust-version = "1.89"` |
 | wasm-bindgen-cli | 0.2.129 | Must equal the `wasm-bindgen = "=0.2.129"` crate pin: `cargo install wasm-bindgen-cli --version 0.2.129 --locked` |
 | Node | 24.x | |
 | pnpm | 12.x | The `app/` workspace; `app/package.json` pins `packageManager` |
@@ -258,6 +258,18 @@ strip `AgentExtras`, outside the embed's rect.
   the pane says so in the rect; the static shell (no server) shows a still
   picture of a canned exchange.
 
+The desktop app adds one style of its own to the pane, `PANE_STYLE` in
+`app/apps/desktop/src/paneStyle.ts`: the embed takes only colours and fonts
+from its host, and cuts a tool row to one line, so the app lets the tool's
+name and what it did wrap. It finds the row by Lecturn's test ids; one that is
+renamed leaves the row as Lecturn draws it, and the captures of `s-parts-studio`
+and `s-parts-agent` then fail. In a window under 940 px it also closes up the
+composer's rows and the room under each message that Lecturn keeps for the
+buttons a pointer shows, so that the last exchange has its step card, and where
+it can its request, above the composer. Where a thread rests is Lecturn's. The
+browser build has no way into the frame and shows the rows cut. Remove each
+part once Lecturn does it itself.
+
 ## Make targets
 
 `make check` grows in stages. Stage 0 runs `cargo fmt --check`, `cargo
@@ -280,7 +292,8 @@ tarballs), so a stale or missing kit is vendored first.
 `make package` builds the desktop app with electron-builder into
 `dist/desktop/` (macOS dmg and zip, Linux AppImage); CI and the release
 workflow are described in [`releasing.md`](releasing.md). It and `make kit`
-build with STEP and need `make occt` first.
+build with STEP and ship the CAD worker, so they need `make occt` and `make
+cad-worker` first.
 
 `make check-step` runs the STEP kernel's tests and the STEP export suites
 (see OpenCascade below). It is not in `make check-fast`; CI runs it as its own
@@ -291,7 +304,10 @@ guards the agent briefing in `docs/agents/`. It fails when the generated
 tables are stale (`cargo xtask diag-docs` rewrites `diagnostics.md` and the
 `<!-- generated:* -->` blocks of `rocketwright-model.md`), when a `rw`
 command or flag mentioned there does not exist, or when a fenced `rw` block
-does not exit with its stated code on a temp project.
+does not exit with its stated code on a temp project. It then runs the worked
+examples of `custom-parts.md` (`scripts/bar/cad-docs.ts`), which need a CAD
+worker and are counted as skipped without one, and looks for leaks of the CAD
+bar's held-out tasks.
 
 ### Determinism under load (R1.3)
 
@@ -513,6 +529,107 @@ in `third_party/occt/PIN`. Why, and how to move the pin:
   stripped release CLI: at most 20 MB larger than without STEP, loading only
   system libraries.
 - `rocketwright --version` names `step` when the backend is in.
+
+## The CAD worker (`cad/`)
+
+Custom parts are built by a third-party kernel, SolidCraft, that is never
+linked into `rocketwright`. It runs in a program of its own, `rw-cad-worker`,
+which a session starts, limits and replaces
+(`crates/rw-project/src/cad/`) and talks to over stdin and stdout
+(`rw_part::worker`).
+
+`cad/` is a second cargo workspace with its own `Cargo.lock` and
+`rust-toolchain.toml`: `rw-cad`, the only crate that names the kernel, and
+`rw-cad-worker`. Run cargo inside `cad/`; rustup picks the compiler by the
+current folder. How the source is pinned and patched, and how to move the pin:
+[`third_party/solidcraft/README.md`](../../third_party/solidcraft/README.md).
+
+- `make cad-fetch` puts the pinned source in `third_party/solidcraft/src/`.
+  `make audit` runs it too, because the audit resolves `cad/`'s packages.
+- `make cad-worker` builds the worker (release) and copies it beside each
+  build of the CLI. The first build compiles the kernel and takes over an
+  hour, two or more on a busy machine; later ones compile only our crates.
+- `make cad-test` runs `cad/`'s tests in the release profile, on the kernel
+  `make cad-worker` compiled. Every program that contains the kernel takes
+  minutes to link, because the kernel's code is generated then. So `rw-cad`
+  has one test program, `tests/parts/`, and no unit tests beside its code, and
+  `scripts/cad/test.sh` links that one unoptimised. CI sets
+  `RW_CAD_TEST_OPT=shipped` to link it as the worker is linked. On Linux
+  x86_64 only that works: the unoptimised program dies in the first fillet,
+  reading through a null pointer inside the kernel, while the optimised
+  worker builds the same part. Nobody has found out why, so a crash that
+  appears with a change of optimisation level is not by itself a fault in
+  our code.
+- `make cad-e2e` runs `scripts/cad/real-worker.py`: the plain CLI imports the
+  lit rocket's sled into a project under `/tmp`, builds, measures, edits and
+  exports it on the real worker. `--judge` has the print judge compare the
+  files with the gold ones. It then runs the session's own tests that need the
+  kernel (`rw-project`, `real.rs` and `reference.rs` in
+  `session/parts/tests/`), as the `cad` job does; without a worker named in
+  `RW_CAD_WORKER` these are skipped.
+- `make cad-bench` measures the time budgets of custom parts on this machine and
+  prints a table; it is never a gate. It times the CLI as the app ships it
+  (`make bin-shipped`, `target/release/rocketwright`) and refuses any
+  build for testing, in which the session takes five to ten times as long. What it
+  said last is in [cad-foundation.md](cad-foundation.md).
+- `make cad-sync-gate` says whether everything still holds at the pinned kernel,
+  for whoever moves the pin: [cad-kernel-sync.md](cad-kernel-sync.md).
+- `rocketwright cad doctor` says whether custom parts work: the pin this build
+  expects, the worker it found, their handshake, the kernel's versions, and
+  the volume of a cube the kernel builds. It exits 1 with a hint when they do
+  not.
+
+An open session has up to three workers, each started on first need: `sketch`
+solves the sketch a person is drawing, `build` makes what the window asks for,
+`batch` does the agent's edits, the filler's builds, the checks of solids and the
+exports. So a long batch is not in the way of a person. Their names are the
+process's one argument. The parent keeps the limits (`CadLimits`), because macOS
+refuses to limit a process:
+
+| Limit | Value | Then |
+| --- | --- | --- |
+| One request | 120 s, or `timeout` of `[cad]` in `rocketwright.toml`, a day at most (a longer one is a finding of the check, and not used) | The worker is killed, the caller gets `cad_deadline`, the next request starts another |
+| One feature in it, from when the worker says that it starts on it | 30 s, and as many times more as `timeout` is more than 120 s | The same, and the error names the feature |
+| Memory | 4 GB, or `memory_mb` of `[cad]` (256 at least) | The same, with `cad_memory`; polled every 50 ms, so it can be passed for a moment |
+| From start to greeting | 30 s | `cad_deadline` |
+| Nothing to do | 300 s | The worker ends |
+
+While it works the worker says what it starts on (`worker::Progress`): each feature
+of a part, each size it tries for one that failed, the mesh of each body. An error
+of the parent names the last of them, and has the feature in its `detail`. A mesh
+has no limit of time for itself: how much is spent on one is counted
+(`rw_cad::facet`).
+
+A worker keeps the last 12 parts it built, and as many component solids and STEP
+files. What outlasts it is on disk: 1,000 answers in `.rw/parts/` and 2,000 mesh
+files or 512 MB of them in `.rw/cache/parts/`. The oldest answer and the mesh that
+was not used for longest are swept first. Answers a running command or
+the last check of the rocket works with are kept beside those 1,000. Both can be
+deleted. A sweep
+takes only files with a name the engine gives, and a folder that is a link is not
+used at all (`fsutil::own_dir`): a project from somebody else may have one that
+leads to the user's own files. Both are then held in memory, at most 256 MB of
+meshes, and made again by the next process. So a project whose `.rw` is a link to
+another disk draws its parts, and only costs more time in the command line.
+
+Nothing else needs a worker: without one, everything but custom parts works,
+and those answer `cad_unavailable`. `RW_CAD_WORKER` names another program to
+start. A worker greets with its pin and the version of the wire it speaks
+(`rw_part::worker::PROTOCOL`, 10). One made from another pin, or that speaks
+another version, is refused, so rebuild it when either moves. Any change to what
+a request or an answer means raises the number.
+
+The kernel is compiled in one place in CI, the `cad` job (`releasing.md`).
+`crates/rw-project/tests/cad_worker.rs` tests how a session copes with a
+worker, and `crates/rw-cli/tests/parts.rs` the part commands, both on a
+stand-in without a kernel. A request the stand-in answers and the worker does
+not shows only in `make cad-e2e`.
+
+Cargo looks for a crate's workspace among the manifests it has already read.
+`cad/` reads `crates/rw-part`, and so the root manifest, which must therefore
+exclude `third_party/solidcraft/src`, or cargo takes it for the workspace of
+the kernel's crates too. `rw-part` states its own `serde_json` for a like
+reason: the root's `preserve_order` feature would reach the kernel's.
 
 ## Thermo tables (`data/thermo/*.rwtbl`, M4.2-M4.3)
 

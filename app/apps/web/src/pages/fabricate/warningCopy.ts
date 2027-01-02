@@ -1,5 +1,5 @@
 /**
- * The export warnings (`RW-W300` to `RW-W306`, R6.2) in the product's voice.
+ * The export warnings (`RW-W300` to `RW-W307`, R6.2) in the product's voice.
  *
  * The engine words each warning for its CLI and agents: ids in backticks, a
  * lower-case sentence, a hint that names flags. The app says the same thing
@@ -16,7 +16,7 @@
  */
 import type { schema } from "@rw/contracts";
 import type { DeepReadonly } from "../../state/types.ts";
-import { bedFit, fitPartsText, looseWords, nameOf, type ComponentIndex, type ExportOut, type FitPart } from "./model.ts";
+import { bedFit, fitPartsText, looseWords, nameOf, ofPart, partSolidName, type ComponentIndex, type ExportOut, type FitPart, type PartNames } from "./model.ts";
 
 export type ExportDiagnostic = DeepReadonly<schema.Diagnostic>;
 
@@ -43,16 +43,22 @@ export const WARNING_TITLE: Readonly<Record<string, string>> = {
   "RW-W304": "Sealed cavity",
   "RW-W305": "STEP volume differs",
   "RW-W306": "Row longer than the bed",
+  "RW-W307": "Not as the rocket has it",
 };
 
 /** A warning's short name for the summary (`1 warning · Loose parts`); its code when there is none. */
 export const warningTitle = (code: string): string => WARNING_TITLE[code] ?? code;
 
-/** The names an export's ids read as: component ids by the model, solid names by the components they hold. */
+/** The names an export's ids read as: component ids by the model, solid names by the components they hold or the custom part they are. */
 export interface WarningNames {
   index: ComponentIndex;
   out: ExportOut | null;
+  /** The custom parts' names, for an export of one. */
+  parts?: PartNames;
 }
+
+/** Where the bed's size is set: beside the placement for a custom part, which has no Advanced. */
+const bedRemedy = (names: WarningNames): string => `Set your printer's bed size${ofPart(names.out) ? "" : " under Advanced"}`;
 
 type OutSolid = NonNullable<ExportOut["solids"]>[number];
 
@@ -66,6 +72,8 @@ export function listWords(items: readonly string[]): string {
 export function solidName(names: WarningNames, solid: string): string {
   const s: OutSolid | undefined = names.out?.solids?.find((x) => x.name === solid);
   if (s !== undefined) {
+    const custom = partSolidName(s, names.parts ?? new Map());
+    if (custom !== null) return custom;
     const ids = s.component_ids;
     if (ids.length > 1) return listWords(ids.map((id) => nameOf(names.index, id)));
     const name = nameOf(names.index, ids[0] ?? solid);
@@ -78,7 +86,8 @@ export function solidName(names: WarningNames, solid: string): string {
 
 /** An id or solid name as shown: a component's name when it is one, else a solid's. */
 function idName(names: WarningNames, id: string): string {
-  return names.index.has(id) ? nameOf(names.index, id) : solidName(names, id);
+  // A part document and a component can have the same id: an export of a custom part speaks of the part.
+  return names.index.has(id) && !ofPart(names.out) ? nameOf(names.index, id) : solidName(names, id);
 }
 
 const cap = (s: string): string => (s === "" ? s : s[0]!.toUpperCase() + s.slice(1));
@@ -130,7 +139,7 @@ const READERS: Readonly<Record<string, Reader>> = {
     return {
       lead: `${solidName(names, solid)} is larger than the print bed.`,
       detail: `It is ${times(size)} mm; the bed is ${times(bed)} mm, so it is too long along ${axes(along)}.`,
-      remedy: "Set your printer's bed size under Advanced, or split the part in the model. The file is still written.",
+      remedy: `${bedRemedy(names)}, or split the part in the model. The file is still written.`,
     };
   },
   "RW-W302": (d, names) => {
@@ -212,13 +221,26 @@ const READERS: Readonly<Record<string, Reader>> = {
     };
   },
   // the 7 solids of body.3mf lie in one row 670 mm long along X, longer than the 256 x 256 x 256 mm bed
-  "RW-W306": (d) => {
+  "RW-W306": (d, names) => {
     const m = new RegExp(String.raw`^the (\d+) solids of (.+) lie in one row ${NUM} mm long along X, longer than the ${SIZE} mm bed$`).exec(d.message);
     if (m === null) return null;
     return {
       lead: `Side by side, the ${m[1]!} parts in ${m[2]!} make a row ${m[3]!} mm long, longer than the print bed.`,
       detail: `The file lays its parts in one row along X; the bed is ${times(m[4]!)} mm.`,
-      remedy: "Set your printer's bed size under Advanced, move some parts to another plate in your slicer, or export fewer parts per file. The file is still written.",
+      remedy: `${bedRemedy(names)}, move some parts to another plate in your slicer, or export ${ofPart(names.out) ? "STL, one file a body" : "fewer parts per file"}. The file is still written.`,
+    };
+  },
+  // the file has the part `a` with the values of its document; in the rocket `far` has a (length = 0.03 m); `aft` has a (length = 0.04 m)
+  "RW-W307": (d, names) => {
+    const m = /^the file has the part `([^`]+)` with the values of its document; in the rocket (`.+)$/.exec(d.message);
+    if (m === null) return null;
+    const each = m[2]!.split(/; (?=`)/).map((s) => /^`([^`]+)` has .+? \((.+)\)$/.exec(s));
+    if (each.some((e) => e === null)) return null;
+    const has = each.map((e) => ({ name: nameOf(names.index, e![1]!), values: e![2]! }));
+    return {
+      lead: `The rocket has ${solidName(names, m[1]!)} at other values than this file.`,
+      detail: `${has.map((h) => `${h.name} has it with ${h.values}`).join("; ")}.`,
+      remedy: `Under Values, choose ${has.length === 1 ? has[0]!.name : "the component"} to export it as it is there.`,
     };
   },
 };

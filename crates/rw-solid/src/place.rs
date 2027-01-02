@@ -14,6 +14,7 @@ use rw_model::EvalShape;
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::plan::BED_GAP_MM;
+use crate::produce::no_solid;
 use crate::tree::{Bbox, IDENTITY, Mat34, Node, bounds, compose, quarter_turns_y, translation};
 
 /// The frame a file's solids are written in.
@@ -78,9 +79,10 @@ pub fn rest_for(shape: &EvalShape) -> Result<Rest, SolidError> {
         EvalShape::Parachute { .. }
         | EvalShape::Streamer { .. }
         | EvalShape::ShockCord { .. }
-        | EvalShape::MassComponent { .. } => Err(SolidError::new(
+        | EvalShape::MassComponent { .. }
+        | EvalShape::Part(_) => Err(SolidError::new(
             SolidErrorKind::NotExportable,
-            format!("a {} has no solid to export", shape.component_type().name()),
+            no_solid(shape),
         )),
     }
 }
@@ -307,6 +309,7 @@ mod tests {
             json!({ "type": "shock_cord", "cord_length": 2.0, "packed_length": 0.03,
                     "packed_diameter": 0.04 }),
             json!({ "type": "mass_component", "mass": 0.1, "length": 0.03, "od": 0.04 }),
+            json!({ "type": "part", "document": "rail_strip", "status": "pending" }),
             json!({ "type": "tank", "length": 0.3, "od": 0.09, "wall": 0.002, "end_cap": "flat",
                     "volume": 0.001, "propellant_mass": 0.5 }),
         ]

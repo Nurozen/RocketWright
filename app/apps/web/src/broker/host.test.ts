@@ -124,6 +124,43 @@ describe("broker host ops", () => {
     expect(await answer(req("viewport_set_camera", { explode: 2 }), store, deps)).toMatchObject({ ok: false, error: { code: "invalid_args" } });
   });
 
+  it("viewport_show puts a component in front of the person, on the assembly page", async () => {
+    const store = createAppStore();
+    store.getState().ui.navigate("results");
+    store.getState().ui.toggleHidden("fins");
+    const { deps } = fakeViewport();
+    const r = await answer(req("viewport_show", { ref: "rw:c/fins", view: "rear" }), store, deps);
+    expect(r).toMatchObject({ ok: true, result: { page: "assembly", selected: ["rw:c/fins"] } });
+    expect(store.getState().ui).toMatchObject({ page: "assembly", view: "rear", hidden: [] });
+    expect(store.getState().selection.source).toBe("agent");
+    // With nothing named, the whole rocket.
+    expect(await answer(req("viewport_show", {}), store, deps)).toMatchObject({ ok: true, result: { page: "assembly", selected: [] } });
+    for (const args of [{ ref: "rw:run/abc" as const }, { ref: "rw:c/fins" as const, part: "sled" }, { explode: 2 }]) {
+      expect(await answer(req("viewport_show", args), store, deps)).toMatchObject({ ok: false, error: { code: "invalid_args" } });
+    }
+  });
+
+  it("viewport_show opens a custom part on the Parts page, and not over typed work", async () => {
+    const store = createAppStore();
+    const { deps } = fakeViewport();
+    const show = (part: string) => answer(req("viewport_show", { part }), store, deps);
+    store.getState().ui.setPartsWorkspace(false);
+    expect(await show("sled")).toMatchObject({ ok: false, error: { code: "failed", message: expect.stringContaining("turned off") } });
+    store.getState().ui.setPartsWorkspace(true);
+    const opened: string[] = [];
+    store.setState((s) => ({ parts: { ...s.parts, list: [{ id: "sled", name: "Sled" }] as never, refresh: async () => undefined, show: (id: string) => void opened.push(id) } }));
+    expect(await show("lid")).toMatchObject({ ok: false, error: { code: "invalid_args" } });
+    const before = store.getState().ui.page;
+    const undo = registerDirtyField({ dirty: () => true, commit: () => null });
+    expect((await show("sled")).ok).toBe(false);
+    expect(store.getState().ui.page).toBe(before);
+    if (typeof undo === "function") undo();
+    resetDirtyFields();
+    expect(await show("sled")).toMatchObject({ ok: true, result: { page: "parts" } });
+    expect(store.getState().ui.page).toBe("parts");
+    expect(opened).toEqual(["sled"]);
+  });
+
   it("viewport_render captures the viewport in the requested view", async () => {
     const store = createAppStore();
     const { deps, calls } = fakeViewport();

@@ -13,9 +13,11 @@ use rw_motor::{MotorSource, ThrustCurve};
 use rw_sim::RunSummary;
 use rw_units::{QImpulse, QLength, QTime};
 
+use crate::error::ApiError;
 use crate::history::{ComponentMark, FileChange, HistoryStep, Revision};
 use crate::render::{RenderResult, RenderScheme, View};
 use crate::run::{JobInfo, Provenance, RunListEntry, RunStatus};
+use crate::scene::{PictureFrom, PictureLook, SectionCut};
 
 // ---- shared outputs --------------------------------------------------------
 
@@ -30,6 +32,21 @@ pub struct MutationOut {
     pub dry_run: bool,
     pub files: Vec<FileChange>,
     pub delta: CheckDelta,
+    /// What the change left undone, in words: custom parts it affects that are
+    /// not rebuilt yet, so that their numbers read as pending, and files that
+    /// another program saved in the same moment and that are left as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+    /// For a dry run that asked with `solids`: how custom parts would fit their
+    /// tubes and meet what is near them. `state` is `unavailable` when there is
+    /// no CAD worker to say so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solids: Option<Box<rw_check::SolidsReport>>,
+    /// With `solids`: all the checks would say of the rocket then, in place of
+    /// what they say now. `delta.new_diagnostics` has those of a code and a path
+    /// that were not there; one that stays can have other numbers in its message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<Vec<rw_model::Diagnostic>>,
 }
 
 /// One metric compared between two runs, versions, or a run and a golden.
@@ -186,6 +203,12 @@ pub struct ModelPatchIn {
     pub ops: Vec<PatchOp>,
     #[serde(default)]
     pub dry_run: bool,
+    /// With `dry_run`: wait until the solids are checked as they would be, and
+    /// return what is found in `solids`, and in `diagnostics` all the checks
+    /// would say. Every new place takes seconds, so ask
+    /// where a part comes to rest and not while it moves.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub solids: bool,
     /// Step title override.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
@@ -244,6 +267,15 @@ pub struct DesignCheckIn {
     pub strict: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sim: Option<CheckSimMode>,
+    /// The id of a custom part: only its own problems and, when it is placed,
+    /// the checks that involve it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    /// Holes of `part` to look at from both ends, each the id of the feature that
+    /// makes it or the name of its round face: whether anything is in the way
+    /// within 5 mm of a mouth. Holes marked `keep_clear` are always looked at.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub openings: Vec<String>,
 }
 
 // ---- render ----------------------------------------------------------------
@@ -266,6 +298,28 @@ pub struct RenderIn {
     pub height: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheme: Option<RenderScheme>,
+    /// Another direction than the view's, or a closer look, in the rocket's
+    /// axes: x aft from the nose tip, z up. With this or any field below, and
+    /// for a rocket with custom parts, the engine draws the picture itself
+    /// (`backend` is `cpu`) to a file of its own under `renders/views/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<PictureFrom>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<SectionCut>,
+    /// Draw only these components, by id. What sits in or on one is not drawn
+    /// with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub isolate: Vec<String>,
+    /// Leave these components out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hide: Vec<String>,
+    /// Draw these components as clear, to see what is behind them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clear: Vec<String>,
+    /// `night` draws the rocket in the dark, lit by those of its parts
+    /// that have an `emission`. Left out: `studio`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<PictureLook>,
 }
 
 // ---- library and motors ----------------------------------------------------
@@ -277,6 +331,9 @@ pub enum LibKind {
     Material,
     Preset,
     Motor,
+    // A file in `lib/fonts/`, which a text of a custom part may name. No doc
+    // comment, so that the schema stays a plain `enum`.
+    Font,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
@@ -596,6 +653,10 @@ pub struct HistoryRestoreIn {
     pub version: String,
     #[serde(default)]
     pub dry_run: bool,
+    /// A person agreed to lose the custom parts, or the most of one, that the
+    /// version does not have. Needed only where RocketWright cannot ask them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_delete: bool,
 }
 
 // ---- import/export ---------------------------------------------------------
@@ -783,20 +844,39 @@ pub struct ExportFileIn {
     /// `stl` or `3mf`; `dry_run` and `approved` apply to every export.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<String>,
+    /// A custom part of the project (`part_list`) to export by itself, whether
+    /// or not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when
+    /// it is flat. It has the values of its document; with the id of one component
+    /// that places it in `components`, those the component gives it. It is
+    /// written where it was drawn unless `placement` is `print`. A STEP file has the part's exact surfaces,
+    /// also where this build cannot write STEP for components.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    /// One `step` file of all the selected components, or of the whole rocket
+    /// without `components`: every copy of each a solid of its own, where the
+    /// rocket has it, named as in `solids` of the result. The one way to export
+    /// custom parts together with what is around them; it needs the CAD worker.
+    /// `include_children`, `tab_slots` and `slot_clearance` apply.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assembly: bool,
     /// Also export the parts mounted on and inside each selected component.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_children: bool,
     /// Union the whole selection into one solid, named after the first id.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub merge: bool,
-    /// Default `one`.
+    /// Default `one`. A custom part (`part`) is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instances: Option<ExportInstances>,
-    /// Default `print`.
+    /// Default `print` for components, `design` for a custom part (`part`):
+    /// where it was drawn. `print` lays each body of a custom part on the bed
+    /// with the side down that is down (-Z) in the drawing, in an `stl` or a
+    /// `3mf`; its `step` file is always `design`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement: Option<ExportPlacement>,
     /// Largest distance between a curved surface and its facets, e.g.
-    /// `"0.01 mm"` (the default); `"0.001 mm"` to `"1 mm"`.
+    /// `"0.01 mm"` (the default; `"0.02 mm"` for a custom part);
+    /// `"0.001 mm"` to `"1 mm"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tolerance: Option<QLength>,
     /// Cut a slot in a parent for each fin tab that enters it. Default true.
@@ -811,7 +891,8 @@ pub struct ExportFileIn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_wall: Option<QLength>,
     /// Printer bed `[x, y, z]`; a solid larger than it in `print` placement
-    /// is reported as a warning. Default `"256 mm"` each way.
+    /// is reported as a warning. Default `"256 mm"` each way; for a custom part
+    /// (`part`) `bed` of `[cad]` in `rocketwright.toml`, when it is there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bed: Option<[QLength; 3]>,
     /// Compute the export and return the full result, but write nothing.
@@ -856,6 +937,8 @@ impl ExportFileIn {
     pub fn part_options(&self) -> Vec<&'static str> {
         let set = [
             ("components", !self.components.is_empty()),
+            ("part", self.part.is_some()),
+            ("assembly", self.assembly),
             ("include_children", self.include_children),
             ("merge", self.merge),
             ("instances", self.instances.is_some()),
@@ -975,6 +1058,9 @@ pub struct ExportOptionsUsed {
     pub min_wall_mm: f64,
     /// Printer bed `[x, y, z]`.
     pub bed_mm: [f64; 3],
+    /// The solids are in one file, where the rocket has them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assembly: bool,
 }
 
 /// Whether one format can be written for this selection by this build.
@@ -996,7 +1082,7 @@ pub struct ExportOut {
     #[schemars(extend("pattern" = "^[0-9a-f]{64}$"))]
     pub sha256: String,
     /// Ids of components the format could not represent and the file leaves
-    /// out (`.ork` has no tank or feed parts).
+    /// out (`.ork` has no tank or feed parts, `.glb` no custom parts).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<String>,
     /// What the format could not hold exactly and the file carries as the
@@ -1017,11 +1103,15 @@ pub struct ExportOut {
     /// without opening it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub solids: Vec<ExportedSolid>,
+    /// Custom parts: the screw threads. One that is not `modelled` is in no
+    /// file and has to be cut or tapped afterwards.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub threads: Vec<crate::parts::PartThread>,
     /// Export warnings (`RW-W300` to `RW-W349`). A warning never blocks the
     /// export.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diagnostics: Vec<Diagnostic>,
-    /// Why each part in `skipped` was left out of a part export.
+    /// Why each part in `skipped` was left out of a part export or a `.glb`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_reasons: Vec<ExportSkipped>,
     /// Part exports: the options used, defaults filled in.
@@ -1179,6 +1269,55 @@ pub struct SchemaGetOut {
     pub names: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<serde_json::Value>,
+}
+
+// ---- the CAD worker ----------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct CadDoctorIn {}
+
+/// Whether custom parts work here: the CAD worker found, greeted and tried.
+/// Every step that was reached is filled in; `error` says what stopped it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CadDoctorOut {
+    pub ok: bool,
+    /// The kernel source this build needs its worker made from (`<tag>@<commit>`).
+    pub expected_pin: String,
+    /// The worker program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    /// The worker's greeting, once accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handshake: Option<CadHandshake>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<CadKernel>,
+    /// A cube of 10 mm the kernel built and measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cube: Option<CadCube>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ApiError>,
+    /// The end of what a failed worker wrote to stderr.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_stderr: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CadHandshake {
+    pub protocol: u32,
+    pub kernel_pin: String,
+}
+
+/// The kernel's versions, as the worker reports them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CadKernel {
+    pub solidcraft: String,
+    pub solidcore: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CadCube {
+    pub volume_mm3: f64,
+    pub expected_mm3: f64,
 }
 
 // ---- liquid (M4) -----------------------------------------------------------

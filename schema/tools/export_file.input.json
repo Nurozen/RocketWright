@@ -36,6 +36,17 @@
       },
       "description": "Component ids to export as parts (`stl`, `3mf`, `step`, `dxf`, `svg`),\neach as its own closed solid in millimetres. Empty means the whole\nrocket, which only `ork`, `rasp`, `glb`, `stl`, `3mf` and `csv` hold.\n`include_children`, `merge`, `instances`, `placement` and `bed` choose\nor place parts and need `components`; `tolerance`, `tab_slots`,\n`slot_clearance` and `min_wall` also apply to the whole rocket as\n`stl` or `3mf`; `dry_run` and `approved` apply to every export."
     },
+    "part": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "A custom part of the project (`part_list`) to export by itself, whether\nor not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when\nit is flat. It has the values of its document; with the id of one component\nthat places it in `components`, those the component gives it. It is\nwritten where it was drawn unless `placement` is `print`. A STEP file has the part's exact surfaces,\nalso where this build cannot write STEP for components."
+    },
+    "assembly": {
+      "type": "boolean",
+      "description": "One `step` file of all the selected components, or of the whole rocket\nwithout `components`: every copy of each a solid of its own, where the\nrocket has it, named as in `solids` of the result. The one way to export\ncustom parts together with what is around them; it needs the CAD worker.\n`include_children`, `tab_slots` and `slot_clearance` apply."
+    },
     "include_children": {
       "type": "boolean",
       "description": "Also export the parts mounted on and inside each selected component."
@@ -53,7 +64,7 @@
           "type": "null"
         }
       ],
-      "description": "Default `one`."
+      "description": "Default `one`. A custom part (`part`) is one."
     },
     "placement": {
       "anyOf": [
@@ -64,7 +75,7 @@
           "type": "null"
         }
       ],
-      "description": "Default `print`."
+      "description": "Default `print` for components, `design` for a custom part (`part`):\nwhere it was drawn. `print` lays each body of a custom part on the bed\nwith the side down that is down (-Z) in the drawing, in an `stl` or a\n`3mf`; its `step` file is always `design`."
     },
     "tolerance": {
       "anyOf": [
@@ -85,7 +96,7 @@
           "type": "null"
         }
       ],
-      "description": "Largest distance between a curved surface and its facets, e.g.\n`\"0.01 mm\"` (the default); `\"0.001 mm\"` to `\"1 mm\"`."
+      "description": "Largest distance between a curved surface and its facets, e.g.\n`\"0.01 mm\"` (the default; `\"0.02 mm\"` for a custom part);\n`\"0.001 mm\"` to `\"1 mm\"`."
     },
     "tab_slots": {
       "type": [
@@ -156,7 +167,7 @@
       },
       "minItems": 3,
       "maxItems": 3,
-      "description": "Printer bed `[x, y, z]`; a solid larger than it in `print` placement\nis reported as a warning. Default `\"256 mm\"` each way."
+      "description": "Printer bed `[x, y, z]`; a solid larger than it in `print` placement\nis reported as a warning. Default `\"256 mm\"` each way; for a custom part\n(`part`) `bed` of `[cad]` in `rocketwright.toml`, when it is there."
     },
     "dry_run": {
       "type": "boolean",

@@ -1,6 +1,8 @@
 //! Diagnostics with stable codes (invariant I9). Code ranges per owner:
 //! E000-049 parse/units/expr and files (E015-019: the opt-in ThrustCurve
-//! download), E050-099 anchors/containment, E100-149
+//! download), E050-099 anchors/containment (E070-079: part documents, in
+//! `rw-part`'s own table, `rw_part::diag::CODES`; E080-084: custom parts in
+//! the rocket), E100-149
 //! aero/stability, E150-199 clearance, W100-149 motor, W200-249 liquid missing
 //! inputs, W250-299 recovery deployment, E200-249 liquid rules (E200-219 here: feed graph and input ranges;
 //! E220-249 in `rw-liquid`: design rules), W300-349 part export warnings (in
@@ -85,6 +87,7 @@ codes! {
     E_LIB_HASH = "RW-E006", "lib-hash", Error, "A file under `lib/` does not match the sha256 recorded in `rocketwright.toml [lib]`, or a recorded file is missing.";
     E_LOCKED = "RW-E007", "locked-by", Error, "Another live process owns the project (`.rw/lock`); mutating calls go through its sidecar.";
     E_MOTOR_DIALECT = "RW-E008", "motor-dialect", Error, "An imported motor file is neither a RASP `.eng` nor a RockSim `.rse` file, or does not parse as one.";
+    E_ID = "RW-E009", "id-invalid", Error, "A component id is not lowercase letters, digits and `_`, starting with a letter.";
     E_SET = "RW-E010", "bad-override", Error, "A variant or `--set` override names an unknown param or field, or gives an invalid value.";
     E_PARAM_RANGE = "RW-E011", "param-out-of-range", Error, "A param value lies outside its `min`/`max`.";
     E_PARAM_CHOICE = "RW-E012", "param-not-a-choice", Error, "A param value is not one of its `choices`.";
@@ -104,6 +107,7 @@ codes! {
     E_EXPR_DIM = "RW-E043", "expr-dimension", Error, "An expression mixes dimensions or has the wrong dimension for its field.";
     E_EXPR_NOT_NUMERIC = "RW-E044", "expr-not-numeric", Error, "An expression refers to a value that is not a number or quantity.";
     E_EXPR_DOMAIN = "RW-E045", "expr-domain", Error, "An expression divides by zero or leaves the domain of a function.";
+    E_EXPR_DEEP = "RW-E046", "expr-chain-too-long", Error, "Expressions read one another in a chain too long to follow.";
     E_ATTACH_MISSING = "RW-E050", "attach-missing", Error, "A component other than the first body component has no `attach`.";
     E_ATTACH_TARGET = "RW-E051", "attach-unknown-target", Error, "`attach.to` names a component that does not exist.";
     E_ATTACH_ANCHOR = "RW-E052", "attach-unknown-anchor", Error, "`attach.to` names an anchor the target component does not have.";
@@ -111,7 +115,7 @@ codes! {
     E_ATTACH_CYCLE = "RW-E054", "attach-cycle", Error, "Components attach to each other in a cycle.";
     E_STAGE = "RW-E055", "stage-invalid", Error, "A `[stage]` names a component that is not on the body chain, or its `override` does not cover the whole stage (`subtree = true`, no `cd`).";
     E_INSTANCES = "RW-E056", "instances-invalid", Error, "An `instances` pattern is missing its spacing, scale, or a known preset.";
-    E_CUT = "RW-E057", "cut-invalid", Error, "A `cut` component has no parent to cut from.";
+    E_CUT = "RW-E057", "cut-invalid", Error, "A `cut` component has no parent to cut from, or is a custom part, which cannot be a cut.";
     E_CONFIG = "RW-E059", "config-invalid", Error, "A configuration names an unknown mount, stage, or recovery component.";
     E_SIM_CONFIG = "RW-E060", "sim-unknown-config", Error, "A simulation names a configuration that does not exist.";
     E_GEOMETRY = "RW-E061", "geometry-invalid", Error, "A component dimension is out of range: a length that must be positive is not, an inner diameter is not below the outer, or a part does not fit its own shape.";
@@ -119,9 +123,13 @@ codes! {
     E_MATERIAL_UNKNOWN = "RW-E063", "material-unknown", Error, "A component names a material that is not defined under `[materials]`.";
     E_MATERIAL_DENSITY = "RW-E064", "material-density", Error, "A material lacks the density kind the component needs (bulk for solids, surface for canopies and streamers, line for cords), or a density is not positive.";
     E_JOINT = "RW-E065", "joint-invalid", Error, "A `joint` sits on a component that cannot carry one, or has a zero `count`.";
-    E_APPEARANCE = "RW-E066", "appearance-invalid", Error, "An `appearance` color is not `#rrggbb`, or roughness, metalness, or transmission is outside 0..1.";
+    E_APPEARANCE = "RW-E066", "appearance-invalid", Error, "An `appearance` color is not `#rrggbb`, or one of its numbers is outside its range.";
     E_SIM_CONDITIONS = "RW-E067", "sim-conditions-invalid", Error, "A simulation condition is out of range (rail length, rod angle, site, atmosphere, wind, gravity, or integrator settings).";
     E_VISUAL_FLOW = "RW-E068", "visual-flow-invalid", Error, "A `kind = \"visual_flow\"` study is inconsistent: it has no `[visual_flow]` table (or a flight has one), names an unknown engine or tank, has a duration or period that is not positive or a tilt outside 0..90 deg, or its `run` attitude names no flight sim to replay.";
+    E_PART_UNKNOWN = "RW-E080", "part-unknown", Error, "A `part` component names a part document that is not in the project.";
+    E_PART_PARAM = "RW-E081", "part-param-unknown", Error, "A `part` component gives a value to a parameter its document does not have.";
+    E_PART_CYCLE = "RW-E082", "part-place-cycle", Error, "A `part` component is made with a component whose place depends on the part itself.";
+    E_MOUNT = "RW-E083", "part-mount-invalid", Error, "A `part` component's `mount` cannot be followed: it names a frame, a component or a face that is not there, something whose place depends on the part itself, or `attach` says the same thing.";
     E_FEED_GRAPH = "RW-E200", "feed-graph-invalid", Error, "A liquid engine's feed graph is inconsistent: an edge names an unknown node, a tank node names a component that is not a `tank`, the graph has no single `engine` node, or a tank has no open path to the engine.";
     E_ENGINE_INPUT = "RW-E201", "engine-input-invalid", Error, "A liquid engine input is out of range (a pressure, thrust, ratio, or volume that must be positive is not; a fraction outside 0..1; a tank fill larger than the tank; a node `volume` that disagrees with its tank geometry).";
     W_UNKNOWN_FIELD = "RW-W001", "unknown-field", Warning, "A key is not part of the schema and is ignored.";

@@ -6,6 +6,7 @@
  * (`tests/fixtures/lecturn/<page>.bundle.json`, Lecturn
  * `ConnectedAppThreadBundleV1`, imported with `apps.importThreads`).
  *
+ * - `<page>` is a page (`01`) or a surface that shows a thread (`s-parts-studio`).
  * - Thread names, order and page bindings are kept (D30): one bundle project
  *   per page, its threads in fixture order (the last one is the thread a
  *   capture opens, pinned so Lecturn imports it active, not Settled); the
@@ -88,8 +89,9 @@ import {
   type JsonValue,
   type ThreadBundle,
   runIdTemplate,
+  seededPicturePath,
 } from "../../apps/server/src/lecturn/bundle.ts";
-import { PAGES, REPO_ROOT, type PageId } from "../bar/paths.ts";
+import { REPO_ROOT, THREAD_FIXTURES, type ThreadFixtureId } from "../bar/paths.ts";
 import type { SeedThread as CannedThread } from "../capture/hooks.ts";
 import { TOOL_CARDS } from "../capture/scripted.ts";
 
@@ -106,6 +108,8 @@ export const FIXTURE_RUNTIME_MODE = "approval-required" satisfies BundleRuntimeM
 export const FIXTURE_INTERACTION_MODE = "default" satisfies BundleInteractionMode;
 export const THREADS_DIR = join(REPO_ROOT, "app/e2e/fixtures/threads");
 export const BUNDLE_DIR = join(REPO_ROOT, "tests/fixtures/lecturn");
+/** The pictures of the canned `part_edit` cards, `<page>.<step>.png` (`step-pictures.ts` draws them). */
+export const PICTURES_DIR = join(THREADS_DIR, "pictures");
 export const STEP_CARD_PATH = join(REPO_ROOT, "crates/rw-cli/src/mcp/cards/step-card.html");
 export const STEP_CARD_URI = "ui://rw/step-card";
 export const RUN_CARD_PATH = join(REPO_ROOT, "crates/rw-cli/src/mcp/cards/run-card.html");
@@ -220,14 +224,14 @@ export interface ThreadFixture {
   threads: SeedThread[];
 }
 
-export const bundlePath = (page: PageId, dir = BUNDLE_DIR): string => join(dir, `${page}.bundle.json`);
+export const bundlePath = (page: ThreadFixtureId, dir = BUNDLE_DIR): string => join(dir, `${page}.bundle.json`);
 
-export function loadFixture(page: PageId, dir = THREADS_DIR): ThreadFixture {
+export function loadFixture(page: ThreadFixtureId, dir = THREADS_DIR): ThreadFixture {
   return JSON.parse(readFileSync(join(dir, `${page}.json`), "utf8")) as ThreadFixture;
 }
 
 /** `rw-<page>-<title slug>`: stable source ids, so a re-import of the same bundle is skipped. */
-export function sourceThreadId(page: PageId, title: string): string {
+export function sourceThreadId(page: ThreadFixtureId, title: string): string {
   return `rw-${page}-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
 }
 
@@ -277,9 +281,23 @@ export function liveCardOutput(result: JsonObject, reference: JsonObject, summar
   };
 }
 
-function asset(id: string, html: string): BundleAsset {
-  const bytes = Buffer.from(html, "utf8");
-  return { sourceAttachmentId: id, mimeType: "text/html", byteLength: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex"), dataBase64: bytes.toString("base64") };
+/**
+ * A canned step's picture, as an asset the seeding stores in the project
+ * (`takePictures`), and what the step's result says of it. A project keeps no
+ * file a fixture brought, and Lecturn passes no image bytes on, so the card
+ * reads this one as it does a live one: by the path in its result.
+ */
+function stepPicture(id: string, page: ThreadFixtureId, step: string): { asset: BundleAsset; visual: JsonObject } | null {
+  const path = join(PICTURES_DIR, `${page}.${step}.png`);
+  if (!existsSync(path)) return null;
+  const bytes = readFileSync(path);
+  const made = asset(id, bytes, "image/png");
+  return { asset: made, visual: { path: seededPicturePath(made.sha256), width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), marked: true } };
+}
+
+function asset(id: string, content: string | Buffer, mimeType = "text/html"): BundleAsset {
+  const bytes = Buffer.from(content);
+  return { sourceAttachmentId: id, mimeType, byteLength: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex"), dataBase64: bytes.toString("base64") };
 }
 
 interface Turn {
@@ -302,7 +320,7 @@ function turnsOf(t: SeedThread): Turn[] {
 }
 
 /** One fixture thread as a bundle thread, plus the card assets it references. */
-export function convertThread(page: PageId, t: SeedThread, docs: CardDocs, clock = Date.parse(FIXTURE_CLOCK), source: JsonObject = appToolSource()): { thread: BundleThread; assets: BundleAsset[] } {
+export function convertThread(page: ThreadFixtureId, t: SeedThread, docs: CardDocs, clock = Date.parse(FIXTURE_CLOCK), source: JsonObject = appToolSource()): { thread: BundleThread; assets: BundleAsset[] } {
   const tid = sourceThreadId(page, t.thread);
   const updated = clock - (t.ageMs ?? 0);
   const turns = turnsOf(t);
@@ -406,7 +424,9 @@ export function convertThread(page: PageId, t: SeedThread, docs: CardDocs, clock
             s.tool === "history_show"
               ? { step: { seq: Number(step), title: c.title }, diff: { a: `step:${Number(step) - 1}`, b: `step:${step}`, added: [], removed: [], changed: [] } }
               : { step, dry_run: false, delta: { step, status: "clean", changed: {} } };
-          cardRow(id, attachmentId, s.tool, s.input, { ...extra, ...sc }, STEP_CARD_URI, docs.step, summary());
+          const shown = s.tool === "part_edit" ? stepPicture(`${tid}-t${k}-tool${j + 1}-png`, page, step) : null;
+          if (shown !== null) assets.push(shown.asset);
+          cardRow(id, attachmentId, s.tool, s.input, { ...extra, ...(shown === null ? {} : { visual: shown.visual }), ...sc }, STEP_CARD_URI, docs.step, summary());
         } else if (c.kind === "run") {
           const sim = simOfRef(c.ref);
           const sc: JsonObject =
@@ -460,7 +480,7 @@ export function convertThread(page: PageId, t: SeedThread, docs: CardDocs, clock
 }
 
 /** A page's fixture as its bundle: one templated project holding every thread, in fixture order. */
-export function convertFixture(page: PageId, fixture: ThreadFixture, docs: CardDocs): ThreadBundle {
+export function convertFixture(page: ThreadFixtureId, fixture: ThreadFixture, docs: CardDocs): ThreadBundle {
   const source = appToolSource();
   const converted = fixture.threads.map((t) => convertThread(page, t, docs, Date.parse(FIXTURE_CLOCK), source));
   return parseThreadBundle({
@@ -478,7 +498,7 @@ export function convertFixture(page: PageId, fixture: ThreadFixture, docs: CardD
 export const bundleText = (b: ThreadBundle): string => `${JSON.stringify(b, null, 2)}\n`;
 
 /** The pages whose committed bundle differs from the converter's output (missing counts). */
-export function driftedPages(pages: readonly PageId[] = PAGES, dirs: { threads?: string; bundles?: string; stepCard?: string; runCard?: string } = {}): PageId[] {
+export function driftedPages(pages: readonly ThreadFixtureId[] = THREAD_FIXTURES, dirs: { threads?: string; bundles?: string; stepCard?: string; runCard?: string } = {}): ThreadFixtureId[] {
   const html = readCardDocs({ ...(dirs.stepCard === undefined ? {} : { step: dirs.stepCard }), ...(dirs.runCard === undefined ? {} : { run: dirs.runCard }) });
   return pages.filter((p) => {
     const path = bundlePath(p, dirs.bundles);
@@ -488,8 +508,8 @@ export function driftedPages(pages: readonly PageId[] = PAGES, dirs: { threads?:
 
 function main(argv: string[]): number {
   const i = argv.indexOf("--pages");
-  const pages = (i >= 0 ? (argv[i + 1] ?? "") : PAGES.join(",")).split(",").filter(Boolean) as PageId[];
-  for (const p of pages) if (!(PAGES as readonly string[]).includes(p)) throw new Error(`--pages: unknown page ${p}`);
+  const pages = (i >= 0 ? (argv[i + 1] ?? "") : THREAD_FIXTURES.join(",")).split(",").filter(Boolean) as ThreadFixtureId[];
+  for (const p of pages) if (!(THREAD_FIXTURES as readonly string[]).includes(p)) throw new Error(`--pages: unknown page ${p}`);
   if (argv.includes("--check")) {
     const drift = driftedPages(pages);
     if (drift.length > 0) {

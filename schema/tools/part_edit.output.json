@@ -1,0 +1,1785 @@
+{
+  "type": "object",
+  "properties": {
+    "summary": {
+      "type": "string",
+      "description": "The result in a sentence. It opens with the number of bodies when that\nchanged."
+    },
+    "applied": {
+      "type": "boolean",
+      "description": "Whether the edit was written. False for a dry run, a refused edit, and\none whose file another program saved in the same moment: the file is\nleft as that program wrote it."
+    },
+    "refused": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartRefusal"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "part": {
+      "type": "string"
+    },
+    "revision": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The part's revision now: the new one after a write, else the one it\nstill has. Absent when there is no such part."
+    },
+    "ids": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "What the names a call gave to new things became: a feature's name, or\n`<feature id>/<your id>` for an item of a sketch."
+    },
+    "features": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartFeatureChange"
+      }
+    },
+    "sketches": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartSketchChange"
+      },
+      "description": "What each `sketch_tool` did, in the order of the ops."
+    },
+    "bodies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartBodyChange"
+      },
+      "description": "The bodies that changed."
+    },
+    "numbers": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartNumbers"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The part after the edit. Absent when nothing was built."
+    },
+    "meshes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartMesh"
+      },
+      "description": "Meshes of the result."
+    },
+    "problems": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "description": "Problems of the part's document that were not there before."
+    },
+    "visual": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartStepPicture"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The part after the step. Absent for a dry run, a refused edit, the app's\nown edits, and when there is nothing to draw."
+    },
+    "draft_open": {
+      "type": "boolean",
+      "description": "A person has this part open with changes of their own."
+    },
+    "step": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Recorded step (`None` for dry runs and edits that change nothing, D3)."
+    },
+    "model_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "dry_run": {
+      "type": "boolean"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FileChange"
+      }
+    },
+    "delta": {
+      "$ref": "#/$defs/CheckDelta"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
+    },
+    "solids": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SolidsReport"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
+    },
+    "diagnostics": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "description": "With `solids`: all the checks would say of the rocket then, in place of\nwhat they say now. `delta.new_diagnostics` has those of a code and a path\nthat were not there; one that stays can have other numbers in its message."
+    }
+  },
+  "required": [
+    "summary",
+    "applied",
+    "part",
+    "draft_open",
+    "model_hash",
+    "dry_run",
+    "files",
+    "delta"
+  ],
+  "description": "What an edit did, or would have done: only what changed, and only problems\nthat are new. A refused edit answers with this too, `applied` false.",
+  "title": "PartEditOut",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rocketwright.dev/schema/1/tools/part_edit.output.json",
+  "$defs": {
+    "PartRefusal": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/PartRefusalReason",
+          "description": "`op`: an op is wrong or names something that is not there, and nothing\nwas built. `expect`: the result is not what the call expected.\n`feature_errors`: a feature that was sound would be left in error."
+        },
+        "op": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The op at fault, from 0."
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "One line for each thing that is wrong."
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What to do about it."
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartCandidate"
+          },
+          "description": "What a name that is not there may have meant."
+        }
+      },
+      "required": [
+        "reason",
+        "messages"
+      ]
+    },
+    "PartRefusalReason": {
+      "type": "string",
+      "enum": [
+        "op",
+        "expect",
+        "feature_errors"
+      ],
+      "description": "Why nothing was written."
+    },
+    "PartCandidate": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label"
+      ],
+      "description": "Something a reference may have meant."
+    },
+    "PartFeatureChange": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "change": {
+          "$ref": "#/$defs/PartFeatureChangeKind",
+          "description": "`rebuilt`: what it says is the same, and a number it uses or how it\ncame out is not."
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartFeatureStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent for one that was deleted."
+        },
+        "was": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartFeatureStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The status before, when it was another."
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lost": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartLostReference"
+          }
+        },
+        "thread": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartThread"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The screw thread it makes, when it makes one."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "change"
+      ]
+    },
+    "PartFeatureChangeKind": {
+      "type": "string",
+      "enum": [
+        "added",
+        "changed",
+        "rebuilt",
+        "moved",
+        "deleted"
+      ],
+      "description": "What became of a feature."
+    },
+    "PartFeatureStatus": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "suppressed",
+        "failed",
+        "unknown"
+      ],
+      "description": "How one feature came out."
+    },
+    "PartLostReference": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "`face`, `edge`, `vertex` or `body`."
+        },
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartCandidate"
+          },
+          "description": "What it can be pointed at instead, the likeliest first."
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "description": "A stored reference that names nothing in the shape any more."
+    },
+    "PartThread": {
+      "type": "object",
+      "properties": {
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The name of the feature it is, where that is not said around it."
+        },
+        "size": {
+          "type": "string",
+          "description": "`M6`, `1/4-20 UNC`."
+        },
+        "diameter_mm": {
+          "type": "number",
+          "format": "double",
+          "description": "The largest diameter."
+        },
+        "pitch_mm": {
+          "type": "number",
+          "format": "double"
+        },
+        "length_mm": {
+          "type": "number",
+          "format": "double"
+        },
+        "internal": {
+          "type": "boolean",
+          "description": "In a hole; otherwise around a rod."
+        },
+        "left_handed": {
+          "type": "boolean"
+        },
+        "modelled": {
+          "type": "boolean",
+          "description": "False for a cosmetic thread: the shape, and every file written of it, is\nsmooth there, and the thread is still to be cut."
+        }
+      },
+      "required": [
+        "size",
+        "diameter_mm",
+        "pitch_mm",
+        "length_mm",
+        "internal",
+        "modelled"
+      ],
+      "description": "A screw thread, for whoever cuts, taps or measures it."
+    },
+    "PartSketchChange": {
+      "type": "object",
+      "properties": {
+        "feature": {
+          "type": "string",
+          "description": "The sketch's id."
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Ids of what is new, of what is not as it was (other than moved), and of\nwhat is gone: entities, constraints, dimensions and shapes."
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the tool could not keep."
+        },
+        "status": {
+          "$ref": "#/$defs/PartSketchStatus",
+          "description": "`full`, `under` (something can still move), `over` (something is said\ntwice), `conflict` or `failed`."
+        },
+        "freedom": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many numbers can still change: the degrees of freedom."
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The constraints and dimensions that cannot all hold."
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Why it cannot be solved, or what keeps its curves from enclosing a\nregion."
+        },
+        "sketch": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "description": "The whole sketch as it is now, for the app's window. An agent reads it\nwith `part_get`."
+        },
+        "solved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchSolved"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The same solved, for the app's window."
+        }
+      },
+      "required": [
+        "feature",
+        "status",
+        "freedom"
+      ],
+      "description": "What a sketch tool did."
+    },
+    "PartSketchStatus": {
+      "type": "string",
+      "enum": [
+        "full",
+        "under",
+        "over",
+        "conflict",
+        "failed"
+      ],
+      "description": "The worst that can be said of a sketch."
+    },
+    "PartSketchSolved": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/PartSketchStatus",
+          "description": "`full`: everything has one place. `under`: something can still move.\n`over`: something is said twice, and it still solves. `conflict`: some\nconstraints and dimensions cannot all hold (`rules` has which), and the\npositions are no solution. `failed`: there is none, for the reason in\n`message`."
+        },
+        "freedom": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many numbers can still change: the degrees of freedom."
+        },
+        "free": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The entities that can still move, points included."
+        },
+        "points": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "radii": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "format": "double"
+          },
+          "description": "The radius of every circle, and half the short axis of an ellipse."
+        },
+        "drawn": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PartSketchCurve"
+            }
+          },
+          "description": "The curves of what its points do not say: splines, texts, and what is\nprojected."
+        },
+        "driven": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "format": "double"
+          },
+          "description": "What each driven dimension measures."
+        },
+        "rules": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PartSketchRule"
+          },
+          "description": "Every constraint, and every dimension that sets something, by its id.\nThe conflicting ones cannot all hold, and all that take part are marked;\na redundant one says what the others already do."
+        },
+        "turned": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The arcs that now run counter-clockwise from their `end` to their\n`start`. Exchange the two when the positions are written down."
+        },
+        "unseen": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The `projected` entities that cannot be projected, and why, for people.\nThe rest is solved without them and without the constraints and\ndimensions on them, which are not in `rules`. The part does not build\nuntil they are gone or refer to something else."
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For people: why it cannot be solved."
+        },
+        "regions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchRegions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent while something is dragged and when the sketch does not solve."
+        },
+        "drag": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchDragged"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "In answer to a `drag`. `freedom`, `free` and `rules` are then those from\nbefore it: a drag changes none of them, and a frame that names its\n`drawing` is answered without the last two."
+        }
+      },
+      "required": [
+        "status",
+        "freedom",
+        "points"
+      ],
+      "description": "How a sketch stands, and all there is to draw of it."
+    },
+    "PartSketchCurve": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "line"
+            },
+            "from": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "type",
+            "from",
+            "to"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "arc"
+            },
+            "from": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "center": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "radius": {
+              "type": "number",
+              "format": "double"
+            },
+            "ccw": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "from",
+            "to",
+            "center",
+            "radius",
+            "ccw"
+          ],
+          "description": "`ccw`: it turns left on the way."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "circle"
+            },
+            "center": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "radius": {
+              "type": "number",
+              "format": "double"
+            },
+            "ccw": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "center",
+            "radius",
+            "ccw"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "spline"
+            },
+            "degree": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "knots": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "points": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "weights": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "degree",
+            "knots",
+            "points"
+          ],
+          "description": "A B-spline clamped at its ends. `weights` is absent when all are one."
+        }
+      ],
+      "description": "A piece of an outline."
+    },
+    "PartSketchRule": {
+      "type": "string",
+      "enum": [
+        "satisfied",
+        "conflicting",
+        "redundant"
+      ],
+      "description": "What a constraint or a dimension does in its sketch."
+    },
+    "PartSketchRegions": {
+      "type": "object",
+      "properties": {
+        "closed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartSketchRegion"
+          },
+          "description": "Every region, each one apart: a ring and the disc in it are two."
+        },
+        "faults": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartSketchFault"
+          },
+          "description": "What keeps curves from enclosing one."
+        }
+      },
+      "required": [
+        "closed"
+      ],
+      "description": "What the curves of a sketch enclose."
+    },
+    "PartSketchRegion": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name of the shape it was drawn as, else its curves (`l1, l2, a1`)."
+        },
+        "outer": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "These three are a region of `profiles`, as they are."
+        },
+        "holes": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "sides": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "area": {
+          "type": "number",
+          "format": "double",
+          "description": "mm^2."
+        },
+        "loops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartSketchLoop"
+          },
+          "description": "Its outline to draw and to pick in, the outer loop first."
+        }
+      },
+      "required": [
+        "name",
+        "outer",
+        "area",
+        "loops"
+      ]
+    },
+    "PartSketchLoop": {
+      "type": "object",
+      "properties": {
+        "curves": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartSketchCurve"
+          }
+        }
+      },
+      "required": [
+        "curves"
+      ]
+    },
+    "PartSketchFault": {
+      "type": "object",
+      "properties": {
+        "what": {
+          "type": "string",
+          "description": "`open`: it does not come back to where it starts. `crossing`: it passes\nthrough itself. `empty`: it encloses nothing."
+        },
+        "curves": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "Where: the loose ends, or the crossings."
+        },
+        "message": {
+          "type": "string",
+          "description": "The same in words."
+        }
+      },
+      "required": [
+        "what",
+        "curves",
+        "message"
+      ],
+      "description": "Curves that look like the outline of something and are not."
+    },
+    "PartSketchDragged": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Where the place that was taken hold of is now."
+        },
+        "reached": {
+          "type": "boolean",
+          "description": "It is where the pointer is. Otherwise it is as near as the sketch lets\nit."
+        },
+        "more": {
+          "type": "boolean",
+          "description": "The time for one frame ran out on the way: the same request again goes\nfurther."
+        }
+      },
+      "required": [
+        "at",
+        "reached"
+      ],
+      "description": "How far a drag got."
+    },
+    "PartBodyChange": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartBody"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartBody"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "A body before and after; one side is absent for a body that is new or gone."
+    },
+    "PartBody": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "volume_mm3": {
+          "type": "number",
+          "format": "double"
+        },
+        "area_mm2": {
+          "type": "number",
+          "format": "double"
+        },
+        "center_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "min_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "volume_mm3",
+        "area_mm2",
+        "center_mm",
+        "min_mm",
+        "max_mm"
+      ],
+      "description": "One body in numbers."
+    },
+    "PartNumbers": {
+      "type": "object",
+      "properties": {
+        "bodies": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many separate bodies it has."
+        },
+        "volume_mm3": {
+          "type": "number",
+          "format": "double"
+        },
+        "area_mm2": {
+          "type": "number",
+          "format": "double"
+        },
+        "center_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Centre of volume."
+        },
+        "min_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "bodies",
+        "volume_mm3",
+        "area_mm2",
+        "center_mm",
+        "min_mm",
+        "max_mm"
+      ],
+      "description": "The finished part in numbers, in its own axes."
+    },
+    "PartMesh": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string",
+          "description": "blake3 of the file.",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "body",
+        "key",
+        "bytes"
+      ],
+      "description": "The mesh of one body: a file under `.rw/cache/parts/`, named by its bytes."
+    },
+    "Diagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Stable code, e.g. `RW-E021`.",
+          "pattern": "^RW-[EWI][0-9]{3}$"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "JSON pointer into the source model, e.g. `/c/fins/span`."
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Project-relative file."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "col": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "message": {
+          "type": "string"
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Next action for an agent."
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "message"
+      ],
+      "description": "One finding, phrased for an agent (`hint` says what to do next)."
+    },
+    "Severity": {
+      "type": "string",
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ]
+    },
+    "PartStepPicture": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "PNG path (project-relative)."
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "section": {
+          "$ref": "#/$defs/SectionCut",
+          "description": "The plane it is cut with. `part_render` takes it and `camera` for a\nlarger or a closer look."
+        },
+        "camera": {
+          "$ref": "#/$defs/PictureFrom"
+        },
+        "marked": {
+          "type": "boolean",
+          "description": "Whether anything in it is teal: false when most of the part is new, or\nwhen what changed is not known."
+        }
+      },
+      "required": [
+        "path",
+        "width",
+        "height",
+        "section",
+        "camera",
+        "marked"
+      ],
+      "description": "The part after an edit, cut open where the edit changed it. What it changed\nis teal, unless that is most of the part. A part that would stand in a narrow\ncolumn lies on its side, and of a long one there may be only the piece that\nchanged: `camera` says how it is seen."
+    },
+    "SectionCut": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "through_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "A point the plane goes through; the middle when it is left out."
+        }
+      },
+      "required": [
+        "normal"
+      ],
+      "description": "A cut through what is drawn. The side `normal` points to is taken away and\nthe cut faces are filled."
+    },
+    "PictureFrom": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction from the thing to the eye."
+        },
+        "up": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction that is up in the picture."
+        },
+        "center_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The point in the middle of the picture."
+        },
+        "height_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How much the picture shows from its lower to its upper edge: a small\none is a close look."
+        }
+      },
+      "description": "Where a picture is taken from. What is left out comes from the view and\nfrom what is drawn. There is no perspective: every place has one scale."
+    },
+    "FileChange": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/FileStatus"
+        }
+      },
+      "required": [
+        "path",
+        "status"
+      ]
+    },
+    "FileStatus": {
+      "type": "string",
+      "enum": [
+        "A",
+        "M",
+        "D"
+      ]
+    },
+    "CheckDelta": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/CheckStatus"
+        },
+        "model_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "step": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The history step this mutation recorded; `None` for dry runs and no-op edits."
+        },
+        "changed": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "Metric path → `[before, after]` (SI); `null` when absent on one side."
+        },
+        "new_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          }
+        },
+        "resolved_diagnostics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "`<code>@<path>` keys of diagnostics that went away."
+        }
+      },
+      "required": [
+        "status",
+        "model_hash",
+        "changed",
+        "new_diagnostics",
+        "resolved_diagnostics"
+      ],
+      "description": "The post-edit check delta every mutating tool returns (S:86, I6; DA:118-123):\n\n```json\n{\"status\":\"warnings\",\"model_hash\":\"…\",\"step\":\"s0004\",\n \"changed\":{\"stability.liftoff\":[1.42,1.18],\"mass.liftoff\":[0.512,0.498]},\n \"new_diagnostics\":[{\"code\":\"RW-E101\",\"severity\":\"error\",\"path\":\"/c/fins/span\",\"message\":\"…\",\"hint\":\"…\"}],\n \"resolved_diagnostics\":[\"RW-W012@/c/body\"]}\n```"
+    },
+    "CheckStatus": {
+      "type": "string",
+      "enum": [
+        "errors",
+        "warnings",
+        "clean"
+      ],
+      "description": "Overall status: `errors` if any error diagnostic or failed error-severity\nassertion, else `warnings` if any warning, else `clean`."
+    },
+    "SolidsReport": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/SolidsState"
+        },
+        "meetings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SolidMeeting"
+          },
+          "description": "Every two solids that are near enough to touch."
+        },
+        "fits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SolidFit"
+          },
+          "description": "Each copy of a part in the bore of the tube it is in."
+        },
+        "openings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SolidOpening"
+          },
+          "description": "The holes marked `keep_clear`, and those a call asked about."
+        },
+        "walls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SolidWall"
+          },
+          "description": "The thinnest wall and the size of each part that is printed: one with a\nmaterial and no stated mass."
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "description": "The solids of the placed custom parts: how they meet each other and the\ncomponents near them, how they fit their tubes, and their walls. Made by the\nCAD worker after the rest of the check."
+    },
+    "SolidsState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "done",
+          "description": "Everything is answered."
+        },
+        {
+          "type": "string",
+          "const": "pending",
+          "description": "The CAD worker is not through: what is missing is in no diagnostic yet."
+        },
+        {
+          "type": "string",
+          "const": "unavailable",
+          "description": "There is no CAD worker to ask, so nothing that is missing is checked."
+        }
+      ],
+      "description": "Where the numbers of [`SolidsReport`] stand."
+    },
+    "SolidMeeting": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/SolidRef"
+        },
+        "b": {
+          "$ref": "#/$defs/SolidRef"
+        },
+        "how": {
+          "$ref": "#/$defs/SolidMeets"
+        },
+        "volume": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "What they share.",
+          "x-unit-dimension": "volume"
+        },
+        "at": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The middle of what they share: from the nose tip, and off the axis.",
+          "x-unit-dimension": "length"
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why it was not checked."
+        }
+      },
+      "required": [
+        "a",
+        "b",
+        "how"
+      ]
+    },
+    "SolidRef": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "copy": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Counted from 1, for a component with several."
+        }
+      },
+      "required": [
+        "component"
+      ],
+      "description": "A component, or one of its copies."
+    },
+    "SolidMeets": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "apart",
+            "overlap",
+            "not_checked"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "contact",
+          "description": "They touch and share nothing, or less than the project's threshold."
+        }
+      ],
+      "description": "How two solids are to one another."
+    },
+    "SolidFit": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/SolidRef"
+        },
+        "tube": {
+          "type": "string",
+          "description": "The component whose bore it is in."
+        },
+        "clearance": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "The least that is left between the part and any wall around it, over its\nwhole length: the bore of `tube`, and every coupler, shoulder, ring and\nother custom part around the part there. `wall` says which. Below zero\nthe part does not fit: by how much too far out it reaches, by how much it\nor the other part is too wide for a hole of the two, or how deep it is in\nsomething that has no bore around it. A wall that tapers, as\ninside a nose cone, is not counted. Absent when it was not checked.",
+          "x-unit-dimension": "length"
+        },
+        "wall": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SolidRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What `clearance` is to: `tube`, or what is nearer to the part than that."
+        },
+        "tube_clearance": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "What is left between the part and the bore of `tube` alone, as if it were\nbare.",
+          "x-unit-dimension": "length"
+        },
+        "beyond": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "How far it reaches out of the front and the rear end of the tube.",
+          "default": [
+            0.0,
+            0.0
+          ],
+          "x-unit-dimension": "length"
+        },
+        "open": {
+          "type": "array",
+          "items": {
+            "type": "boolean"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Which of these ends has nothing after it: a part that reaches out there\nis outside the rocket.",
+          "default": [
+            false,
+            false
+          ]
+        },
+        "at": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Where it is closest to `wall`, or farthest out.",
+          "x-unit-dimension": "length"
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "a",
+        "tube"
+      ]
+    },
+    "SolidOpening": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/SolidRef"
+        },
+        "face": {
+          "type": "string",
+          "description": "The part's name for the hole's wall."
+        },
+        "keep_clear": {
+          "type": "boolean",
+          "description": "The hole is marked `keep_clear` in the part."
+        },
+        "diameter": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "x-unit-dimension": "length"
+        },
+        "ends": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SolidOpeningEnd"
+          },
+          "description": "Both ends of the hole. Empty when it was not checked."
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "a",
+        "face",
+        "keep_clear"
+      ]
+    },
+    "SolidOpeningEnd": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The middle of the hole's mouth.",
+          "x-unit-dimension": "length"
+        },
+        "covered": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether something is in the way within 5 mm of it. Absent when that could\nnot be told."
+        },
+        "by": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SolidCover"
+          }
+        },
+        "not_checked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "at"
+      ]
+    },
+    "SolidCover": {
+      "type": "object",
+      "properties": {
+        "b": {
+          "$ref": "#/$defs/SolidRef",
+          "description": "The part itself, when the hole does not go through it."
+        },
+        "gap": {
+          "type": "number",
+          "format": "double",
+          "description": "From the mouth to where it begins.",
+          "x-unit-dimension": "length"
+        }
+      },
+      "required": [
+        "b",
+        "gap"
+      ]
+    },
+    "SolidWall": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string",
+          "description": "The first component that places the part at these sizes."
+        },
+        "thickness": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "Absent when it was not measured.",
+          "x-unit-dimension": "length"
+        },
+        "faces": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "The faces it is between, by the part's names."
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The part's box, in its own axes.",
+          "x-unit-dimension": "length"
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "component",
+        "size"
+      ]
+    }
+  }
+}

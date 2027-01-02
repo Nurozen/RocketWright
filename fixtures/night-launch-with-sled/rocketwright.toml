@@ -1,0 +1,8 @@
+# The night-launch rocket with its electronics sled in the bay, and an empty clear
+# payload section.
+format = 1
+name = "Night launch"
+default_config = "i261"
+
+[display_units]
+length = "mm"

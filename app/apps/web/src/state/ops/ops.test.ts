@@ -81,9 +81,9 @@ describe("part defaults", () => {
   const base = addPartOps({ kind: "nose_cone", taken: [] });
   const body = addPartOps({ kind: "body_tube", taken: ["nose_cone"], attach: { to: "nose_cone.base" } });
 
-  it("covers all 19 kinds from the schema", () => {
+  it("covers every kind of the schema but the one that needs a document", () => {
     expect(PART_KINDS).toHaveLength(19);
-    expect(new Set(PART_KINDS)).toEqual(new Set(Object.keys(SCHEMA_META["Component"]!.variants!)));
+    expect(new Set([...PART_KINDS, "part"])).toEqual(new Set(Object.keys(SCHEMA_META["Component"]!.variants!)));
   });
 
   it("returns independent values", () => {

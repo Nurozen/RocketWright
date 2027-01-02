@@ -134,6 +134,12 @@ describe("import and export helpers", () => {
     expect(exportedNotice({ path: "a", skipped: ["1", "2", "3", "4", "5", "6", "7"] }).text).toBe("Exported to a, leaving out 7 parts this format cannot hold: 1, 2, 3, 4, 5, and 2 more.");
   });
 
+  it("names the custom parts a GLB is without, and where they are", () => {
+    const reason = "A custom part is not in a GLB; a STEP file has the whole rocket with them (`rw export step <path> --assembly`).";
+    const out = { path: "/o/a.glb", skipped: ["tray", "lights"], skipped_reasons: [{ id: "tray", reason }, { id: "lights", reason }] };
+    expect(exportedNotice(out, { tray: "Tray" })).toEqual({ tone: "warning", text: "Exported to /o/a.glb, leaving out 2 parts this format cannot hold: Tray, lights. A custom part is not in a GLB; a STEP file has the whole rocket with them." });
+  });
+
   it("says what the format holds only approximately", () => {
     const wedge = "fins: wedge fin cross-section written as airfoil";
     expect(exportedNotice({ path: "/o/a.ork", approximated: [] }).tone).toBe("success");

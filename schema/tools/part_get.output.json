@@ -1,0 +1,714 @@
+{
+  "type": "object",
+  "properties": {
+    "part": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "revision": {
+      "type": "string",
+      "description": "Identifies the part as it is now: pass it to `part_edit` as\n`if_revision` to edit only what was read here."
+    },
+    "state": {
+      "$ref": "#/$defs/PartBuildState",
+      "description": "As in `part_list`."
+    },
+    "state_message": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "params": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartParam"
+      }
+    },
+    "features": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartFeature"
+      },
+      "description": "In the order they are built."
+    },
+    "appearances": {
+      "type": "array",
+      "items": true,
+      "description": "Looks of bodies and faces; a later one wins."
+    },
+    "numbers": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartNumbers"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Absent until the part is built."
+    },
+    "bodies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartBody"
+      },
+      "description": "Each body. Empty when only the totals are known: the part was built on\nanother machine."
+    },
+    "frames": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/PartFrameOut"
+      },
+      "description": "Mate frames by feature id, in the part's axes."
+    },
+    "meshes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartMesh"
+      },
+      "description": "The meshes at hand."
+    },
+    "rebuilt": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartNumbers"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "For `differs`: what this CAD version makes of the part. The op\n`accept_rebuilt` of `part_edit` takes it."
+    },
+    "upgrade": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartUpgrade"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "As in `part_list`."
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "What the CAD worker said of the build."
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "description": "What is wrong with the document."
+    }
+  },
+  "required": [
+    "part",
+    "name",
+    "revision",
+    "state",
+    "params",
+    "features"
+  ],
+  "title": "PartGetOut",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rocketwright.dev/schema/1/tools/part_get.output.json",
+  "$defs": {
+    "PartBuildState": {
+      "type": "string",
+      "enum": [
+        "current",
+        "pending",
+        "building",
+        "failed",
+        "cyclic",
+        "differs",
+        "unreadable"
+      ],
+      "description": "Where a part stands with the CAD worker that builds it."
+    },
+    "PartParam": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "description": "As it is written: `\"54 mm\"`, `4`, `\"= params.width / 2\"`."
+        },
+        "kind": {
+          "type": "string",
+          "description": "What it measures: `length`, `angle`, `count` or `ratio`."
+        },
+        "description": {
+          "type": "string"
+        },
+        "resolved": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "The value it comes to, in mm, degrees or as a plain number. Absent when\nit cannot be worked out."
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "kind"
+      ]
+    },
+    "PartFeature": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "description": "`sketch`, `extrude`, `fillet`, ... (see `part_help`)."
+        },
+        "status": {
+          "$ref": "#/$defs/PartFeatureStatus",
+          "description": "`unknown` when the build is not at hand on this machine."
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why it failed."
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What would make it build."
+        },
+        "lost": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartLostReference"
+          }
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "What it holds, in the form `change_feature` takes."
+        },
+        "resolved": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "format": "double"
+          },
+          "description": "What its expressions come to, by the field's pointer in `fields`\n(`/distance`, `/dimensions/0/value`), in mm, degrees or plain numbers."
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartFeatureValue"
+          },
+          "description": "With `outline`: the sizes it has. Those of a sketch are its dimensions,\nby the name `edit_sketch` takes in `set`; those of another feature are\nits fields, by the name `change_feature` takes in `set`. A field at its\ndefault is left out."
+        },
+        "thread": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartThread"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The screw thread it is, also when its turns are not in the shape."
+        },
+        "frame": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchFrame"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Of a sketch: where its axes are in the part. Absent with `outline`, and\nwhere only a build says it that is not at hand on this machine."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "status"
+      ]
+    },
+    "PartFeatureStatus": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "suppressed",
+        "failed",
+        "unknown"
+      ],
+      "description": "How one feature came out."
+    },
+    "PartLostReference": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "`face`, `edge`, `vertex` or `body`."
+        },
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartCandidate"
+          },
+          "description": "What it can be pointed at instead, the likeliest first."
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "description": "A stored reference that names nothing in the shape any more."
+    },
+    "PartCandidate": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label"
+      ],
+      "description": "Something a reference may have meant."
+    },
+    "PartFeatureValue": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "description": "As it is written: `\"54 mm\"`, `4`, `\"= params.width / 2\"`."
+        },
+        "resolved": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "What an expression comes to, in mm, degrees or as a plain number."
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "description": "One size of a feature."
+    },
+    "PartThread": {
+      "type": "object",
+      "properties": {
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The name of the feature it is, where that is not said around it."
+        },
+        "size": {
+          "type": "string",
+          "description": "`M6`, `1/4-20 UNC`."
+        },
+        "diameter_mm": {
+          "type": "number",
+          "format": "double",
+          "description": "The largest diameter."
+        },
+        "pitch_mm": {
+          "type": "number",
+          "format": "double"
+        },
+        "length_mm": {
+          "type": "number",
+          "format": "double"
+        },
+        "internal": {
+          "type": "boolean",
+          "description": "In a hole; otherwise around a rod."
+        },
+        "left_handed": {
+          "type": "boolean"
+        },
+        "modelled": {
+          "type": "boolean",
+          "description": "False for a cosmetic thread: the shape, and every file written of it, is\nsmooth there, and the thread is still to be cut."
+        }
+      },
+      "required": [
+        "size",
+        "diameter_mm",
+        "pitch_mm",
+        "length_mm",
+        "internal",
+        "modelled"
+      ],
+      "description": "A screw thread, for whoever cuts, taps or measures it."
+    },
+    "PartSketchFrame": {
+      "type": "object",
+      "properties": {
+        "origin_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "x": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "y": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The way an extrusion of it goes: out of the face it lies on, unless it is\nflipped."
+        }
+      },
+      "required": [
+        "origin_mm",
+        "x",
+        "y",
+        "normal"
+      ],
+      "description": "The axes of a sketch in the part's: a place [x, y] of the sketch is\n`origin_mm + x * X + y * Y`. They are of length one and square to each other."
+    },
+    "PartNumbers": {
+      "type": "object",
+      "properties": {
+        "bodies": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many separate bodies it has."
+        },
+        "volume_mm3": {
+          "type": "number",
+          "format": "double"
+        },
+        "area_mm2": {
+          "type": "number",
+          "format": "double"
+        },
+        "center_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Centre of volume."
+        },
+        "min_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "bodies",
+        "volume_mm3",
+        "area_mm2",
+        "center_mm",
+        "min_mm",
+        "max_mm"
+      ],
+      "description": "The finished part in numbers, in its own axes."
+    },
+    "PartBody": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "volume_mm3": {
+          "type": "number",
+          "format": "double"
+        },
+        "area_mm2": {
+          "type": "number",
+          "format": "double"
+        },
+        "center_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "min_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "volume_mm3",
+        "area_mm2",
+        "center_mm",
+        "min_mm",
+        "max_mm"
+      ],
+      "description": "One body in numbers."
+    },
+    "PartFrameOut": {
+      "type": "object",
+      "properties": {
+        "origin_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "x": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "z": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "origin_mm",
+        "x",
+        "z"
+      ],
+      "description": "Where a mate frame is: its origin and two of its axes."
+    },
+    "PartMesh": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string",
+          "description": "blake3 of the file.",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "body",
+        "key",
+        "bytes"
+      ],
+      "description": "The mesh of one body: a file under `.rw/cache/parts/`, named by its bytes."
+    },
+    "PartUpgrade": {
+      "type": "object",
+      "properties": {
+        "built_with": {
+          "type": "string",
+          "description": "The CAD kernel the numbers are from."
+        },
+        "now": {
+          "type": "string",
+          "description": "The CAD kernel of this version."
+        },
+        "result": {
+          "$ref": "#/$defs/PartUpgradeResult",
+          "description": "`agrees`: the same within the tolerance. `waiting`: not looked at yet;\nthe app does so in the background, and `rw part build`. `differs`: `changes` says how, and the op\n`accept_rebuilt` of `part_edit` takes the new numbers. `cannot_build`:\n`changes` says why; the old numbers stay."
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Each thing that is not as it was, in words, new before old."
+        }
+      },
+      "required": [
+        "built_with",
+        "now",
+        "result"
+      ],
+      "description": "A part whose numbers another CAD version worked out, looked at again by this\none. Nothing of the part is written over by that."
+    },
+    "PartUpgradeResult": {
+      "type": "string",
+      "enum": [
+        "agrees",
+        "waiting",
+        "differs",
+        "cannot_build"
+      ],
+      "description": "What this CAD version makes of a part whose numbers are another one's."
+    },
+    "Diagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Stable code, e.g. `RW-E021`.",
+          "pattern": "^RW-[EWI][0-9]{3}$"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "JSON pointer into the source model, e.g. `/c/fins/span`."
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Project-relative file."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "col": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "message": {
+          "type": "string"
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Next action for an agent."
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "message"
+      ],
+      "description": "One finding, phrased for an agent (`hint` says what to do next)."
+    },
+    "Severity": {
+      "type": "string",
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ]
+    }
+  }
+}

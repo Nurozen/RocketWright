@@ -285,5 +285,228 @@
       "The flyout names the part with its size per fin (about 100 × 84 × 3 mm) and volume, offers One and All 3 instances with All 3 chosen, and lists the formats.",
       "It lists the three numbered files (fins-1.stl, fins-2.stl, fins-3.stl) and offers Choose folder… and Options…."
     ]
+  },
+  "s-parts-studio": {
+    "title": "Parts workspace",
+    "boot": "project",
+    "seed": {
+      "fixture": "night-launch-lit",
+      "name": "Night launch",
+      "label": "Night launch",
+      "ops": [],
+      "parts": true,
+      "earlier": {"part": "sled", "upTo": "Rails"},
+      "steps": [
+        {"author": "person", "label": "Standoffs and switch hole", "tool": "part_edit", "arguments": {"part": "sled", "expect": {"bodies": 1}}, "restore": {"features": ["Standoff tops", "Standoff layout", "Standoffs", "Pilot holes", "Switch position", "Switch hole"]}},
+        {"author": "agent", "label": "Battery walls", "tool": "part_edit", "arguments": {"part": "sled", "expect": {"bodies": 1, "volume_mm3": 49000, "volume_within_pct": 1}}, "restore": {"features": ["Battery cradle", "Battery walls"], "params": ["wall_height", "wall_length"]}},
+        {"author": "agent", "label": "Strap slots and rounded tops", "tool": "part_edit", "arguments": {"part": "sled", "expect": {"bodies": 1, "volume_mm3": 48700, "volume_within_pct": 1}}, "restore": {"features": ["Strap slots", "Wall tops, inside", "Fillet edges"]}}
+      ]
+    },
+    "bar": "cad",
+    "prompt": "parts-critic-prompt.md",
+    "existing": "design-assembly.png",
+    "existing2": "design-fins.png",
+    "mockup": "01-part-studio.png",
+    "mockup_differences": [
+      "Values, names and proportions are drawn, not the fixture's: where they differ, the capture is right."
+    ],
+    "thread": "s-parts-studio",
+    "references": [
+      "01-part-studio-window.png",
+      "02-feature-list-rollback-bar.png",
+      "08-edge-selection-highlight.png"
+    ],
+    "ready": "[data-testid=\"parts.view\"][data-state=\"ready\"]",
+    "overlay": null,
+    "pane": "visible",
+    "checks": [
+      "Parts is the active tab under Design, and the electronics sled is the open part.",
+      "The features are listed in order at the left, with an icon and a name each, and the last fillet is below the rollback bar.",
+      "A parameters table under the features gives each parameter's name, value and unit.",
+      "The sled fills the middle, with a labelled view cube at the top right of the view.",
+      "The outer face of the near battery wall is highlighted under the pointer, a tooltip names it in words, and the row of the feature that made it is highlighted too.",
+      "The agent pane shows a conversation about this part, with a card for each step the agent made: its name, and what was expected and measured.",
+      "The design history shows the steps the conversation tells of, and who made each."
+    ]
+  },
+  "s-parts-sketch": {
+    "title": "Sketch mode",
+    "boot": "project",
+    "seed": {
+      "fixture": "night-launch-lit",
+      "name": "Night launch",
+      "label": "Night launch",
+      "ops": [],
+      "parts": true,
+      "steps": [
+        {"author": "person", "label": "Free the strap slots", "tool": "part_edit", "arguments": {"part": "sled", "ops": [{"op": "edit_sketch", "feature": "Battery cradle", "remove": ["d133", "d134"]}]}}
+      ]
+    },
+    "bar": "cad",
+    "prompt": "parts-critic-prompt.md",
+    "existing": "design-assembly.png",
+    "existing2": "design-fins.png",
+    "mockup": "02-sketch-mode.png",
+    "mockup_differences": [
+      "Values, names and proportions are drawn, not the fixture's: where they differ, the capture is right.",
+      "The strap slots are drawn with round ends. The sled's are square.",
+      "The dimension values are not the sled's."
+    ],
+    "references": [
+      "03-sketch-constraint-state-colours.png",
+      "04-sketch-constraints-dimensions-manager.png",
+      "05-sketch-toolbar.png"
+    ],
+    "ready": "[data-testid=\"sketch\"][data-status=\"under\"]",
+    "overlay": null,
+    "pane": "visible",
+    "checks": [
+      "The sketch of the battery walls and strap slots is open, seen square on, with the rest of the part dimmed behind it.",
+      "Fully constrained and under-constrained geometry are different colours, and a legend says which is which.",
+      "The number of remaining degrees of freedom is shown, and is above 0.",
+      "A dimension's field is open with a typed value in it.",
+      "Confirm and Cancel are in view, and the toolbar holds the sketch tools in place of the feature tools."
+    ]
+  },
+  "s-parts-fillet": {
+    "title": "Fillet dialog",
+    "boot": "project",
+    "seed": {
+      "fixture": "night-launch-lit",
+      "name": "Night launch",
+      "label": "Night launch",
+      "ops": [],
+      "parts": true
+    },
+    "bar": "cad",
+    "prompt": "parts-critic-prompt.md",
+    "existing": "design-assembly.png",
+    "existing2": "design-fins.png",
+    "mockup": "03-fillet-dialog.png",
+    "mockup_differences": [
+      "Values, names and proportions are drawn, not the fixture's: where they differ, the capture is right.",
+      "The message names a 1.8 mm wall. The sled's walls are 2 mm, so rounding both edges builds up to 1 mm."
+    ],
+    "references": [
+      "06-extrude-dialog-live-preview.png",
+      "07-fillet-dialog-feature-error.png"
+    ],
+    "ready": "[data-testid=\"parts.dialog\"][data-state=\"failed\"]",
+    "overlay": null,
+    "pane": "visible",
+    "checks": [
+      "The fillet's dialog is docked at the left over the feature list, with a tick and a cross.",
+      "It names the picked edges in words, and the radius reads 1.5 mm.",
+      "A message says the radius is too large for the wall and what would build, with numbers.",
+      "Preview is on, and the view says what it shows is not applied yet."
+    ]
+  },
+  "s-assembly-custom": {
+    "title": "Custom part in the rocket",
+    "boot": "project",
+    "seed": {
+      "fixture": "night-launch-lit",
+      "name": "Night launch",
+      "label": "Night launch",
+      "ops": [],
+      "parts": true
+    },
+    "bar": "cad",
+    "prompt": "parts-critic-prompt.md",
+    "existing": "design-assembly.png",
+    "existing2": "design-fins.png",
+    "mockup": "04-rocket-assembly.png",
+    "mockup_differences": [
+      "Values, names and proportions are drawn, not the fixture's: where they differ, the capture is right.",
+      "The offset, the rotation and the numbers of the status line are not the fixture's.",
+      "Eleven LEDs are drawn on each strip."
+    ],
+    "references": [
+      "10-mate-connector-dialog-face-highlight.png",
+      "11-mate-dialog.png",
+      "12-assembly-instance-tree.png"
+    ],
+    "ready": "[data-testid=\"placement\"]",
+    "overlay": null,
+    "pane": "visible",
+    "checks": [
+      "Assembly is the active tab, with the rocket cut lengthwise.",
+      "The light carrier is selected, in the tree and in the view, and the tree marks custom parts as Custom.",
+      "A placement panel names what the part is placed on and gives its offset and rotation, with a tick and a cross.",
+      "A status line gives the interference result, the mass, the centre of gravity and the stability."
+    ]
+  },
+  "s-parts-agent": {
+    "title": "Agent and person on one part",
+    "boot": "project",
+    "seed": {
+      "fixture": "night-launch-lit",
+      "name": "Night launch",
+      "label": "Night launch",
+      "ops": [],
+      "parts": true,
+      "steps": [
+        {"author": "person", "label": "Take the light strips off", "tool": "model_patch", "arguments": {"ops": [{"op": "remove", "path": "/c/light_strip"}]}},
+        {"author": "person", "label": "Tube without its flats", "tool": "part_edit", "arguments": {"part": "carrier", "ops": [{"op": "delete_feature", "feature": "Strip seat"}, {"op": "delete_feature", "feature": "Flats"}, {"op": "delete_feature", "feature": "First flat"}, {"op": "delete_feature", "feature": "Flat section"}]}},
+        {"author": "person", "label": "Move the wire hole", "tool": "part_edit", "arguments": {"part": "carrier", "ops": [{"op": "edit_sketch", "feature": "Wire hole position", "set": {"Wire hole from end": "23 mm"}}]}},
+        {"author": "agent", "label": "Cut the first flat", "tool": "part_edit", "arguments": {"part": "carrier", "ops": [{"op": "add_feature", "name": "Flat section", "before": "Above the first flat", "feature": {"kind": "sketch", "on": {"plane": "yz"}, "entities": [{"id": "c", "type": "circle", "center": "origin", "radius": 19, "construction": true}, {"id": "p", "type": "point", "at": [-5.2, 18.274572]}, {"id": "q", "type": "point", "at": [5.2, 18.274572]}, {"id": "w", "type": "line", "start": "p", "end": "q", "construction": true}, {"id": "a", "type": "point", "at": [-10, 18.274572]}, {"id": "b", "type": "point", "at": [10, 18.274572]}, {"id": "r", "type": "point", "at": [10, 20]}, {"id": "s", "type": "point", "at": [-10, 20]}, {"id": "ab", "type": "line", "start": "a", "end": "b"}, {"id": "br", "type": "line", "start": "b", "end": "r"}, {"id": "rs", "type": "line", "start": "r", "end": "s"}, {"id": "sa", "type": "line", "start": "s", "end": "a"}], "constraints": [{"type": "coincident", "of": ["p", "c"]}, {"type": "coincident", "of": ["q", "c"]}, {"type": "horizontal", "of": ["w"]}, {"type": "horizontal", "of": ["ab"]}, {"type": "vertical", "of": ["br"]}, {"type": "horizontal", "of": ["rs"]}, {"type": "vertical", "of": ["sa"]}, {"type": "collinear", "of": ["ab", "w"]}, {"type": "symmetric", "of": ["a", "b", "y_axis"]}], "dimensions": [{"name": "Outside diameter", "type": "diameter", "of": ["c"], "value": "38 mm"}, {"name": "Flat width", "type": "length", "of": ["w"], "value": "10.4 mm"}, {"name": "Cut width", "type": "length", "of": ["ab"], "value": "20 mm"}, {"name": "Cut top", "type": "distance", "of": ["r", "x_axis"], "along": "shortest", "value": "20 mm"}]}}, {"op": "add_feature", "name": "First flat", "before": "Above the first flat", "feature": {"kind": "extrude", "profiles": {"sketch": "Flat section", "pick": "material"}, "operation": "remove", "extent": "through_all"}}], "expect": {"bodies": 1, "volume_mm3": 46600, "volume_within_pct": 1}}},
+        {"author": "agent", "label": "Cut four flats", "tool": "part_edit", "arguments": {"part": "carrier", "ops": [{"op": "add_feature", "name": "Flats", "before": "Above the first flat", "feature": {"kind": "circular_pattern", "of": "features", "features": [{"feature": "First flat"}], "axis": {"axis": "x"}, "count": 4, "spread": "full", "turn_copies": true}}], "expect": {"bodies": 1, "volume_mm3": 42400, "volume_within_pct": 1}}}
+      ]
+    },
+    "bar": "cad",
+    "prompt": "parts-critic-prompt.md",
+    "existing": "design-assembly.png",
+    "existing2": "design-fins.png",
+    "mockup": "05-agent-coedit.png",
+    "mockup_differences": [
+      "Values, names and proportions are drawn, not the fixture's: where they differ, the capture is right.",
+      "The carrier's proportions and the 8 mm in the label are not the fixture's.",
+      "Not required: the Pause button, the ring that shows the plan's progress, the dashed marker for the hole's old position, and the \"Agent is working\" chip, which shows only while the agent is writing."
+    ],
+    "thread": "s-parts-agent",
+    "references": [
+      "02-feature-list-rollback-bar.png"
+    ],
+    "ready": "[data-testid=\"parts.agent-picked\"]",
+    "overlay": null,
+    "pane": "visible",
+    "checks": [
+      "The light carrier is the open part.",
+      "The features the agent made carry its mark in the feature list, and the person's do not.",
+      "The history has the person's step that moved the wire hole, then the agent's steps that cut the flats, and says whose each is.",
+      "The agent pane shows a step card with what was expected and what was measured, and a section of the part through what the newest step cut.",
+      "The agent pane says that the agent picked up the person's change, and that change is marked on the model."
+    ]
+  },
+  "s-assembly-night": {
+    "title": "Night look",
+    "boot": "project",
+    "seed": {
+      "fixture": "night-launch-lit",
+      "name": "Night launch",
+      "label": "Night launch",
+      "ops": [],
+      "parts": true
+    },
+    "bar": "cad",
+    "prompt": "parts-critic-prompt.md",
+    "existing": "design-assembly.png",
+    "existing2": "design-fins.png",
+    "mockup": "06-night-look.png",
+    "mockup_differences": [
+      "Values, names and proportions are drawn, not the fixture's: where they differ, the capture is right.",
+      "The motor sticks out further than the fixture's, and the body's proportions differ.",
+      "Not required: the \"parts ready to print\" chip."
+    ],
+    "references": [],
+    "ready": "[data-testid=\"viewport\"][data-look=\"night\"]",
+    "overlay": null,
+    "pane": "visible",
+    "checks": [
+      "Assembly is the active tab, and only the view is dark: the rest of the app looks as usual.",
+      "The clear tube is lit from inside, and single LEDs can be told apart along the strips.",
+      "The body and the fins stay readable.",
+      "A control switches the view between Studio and Night, and Night is on."
+    ]
   }
 }

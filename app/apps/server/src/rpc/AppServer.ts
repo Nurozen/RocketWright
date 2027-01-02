@@ -31,7 +31,8 @@
  * One `ProjectHost` (sidecar, mirror, jobs) per open project. The agent is
  * Lecturn's (B17 removed the old chat engine and its `thread.*` and
  * `approval.*` methods). Test hooks
- * (`test.call`) exist only with `RW_TEST_HOOKS=1` (I12).
+ * (`test.call`) exist only with `RW_TEST_HOOKS=1` (I12), or
+ * `RW_TEST_SEED_THREADS=1` for `app_seed_thread` alone.
  *
  * Lecturn (B8, `lecturn/connection.ts`): with a `lecturn` link, every opened
  * project is registered as a Lecturn workspace by realpath (D13), the
@@ -61,6 +62,7 @@ import {
   type ExportPreview,
   type JsonObject,
   type MutationOut,
+  type ProjectCopy,
   type ProjectInfo,
   type RpcMethod,
   type RpcResult,
@@ -71,7 +73,7 @@ import {
   type schema,
 } from "@rw/contracts";
 import { acceptUpgrade } from "@rw/contracts/ws";
-import { BundleError, bundleThreadIds, completeRunIds, instantiateBundle, linkThreadSteps, parseThreadBundle } from "../lecturn/bundle.ts";
+import { BundleError, SEEDED_PICTURE_KIND, bundleThreadIds, completeRunIds, instantiateBundle, linkThreadSteps, parseThreadBundle, takePictures } from "../lecturn/bundle.ts";
 import { workspaceRootOf, type LecturnLink, type LecturnLinkEvents } from "../lecturn/connection.ts";
 import { RW_APP_ID } from "../lecturn/registration.ts";
 import { BrokerArgsError, ViewportBroker } from "../broker/ViewportBroker.ts";
@@ -86,7 +88,7 @@ import { sidecarBinary, sidecarEnv } from "../sidecar/SidecarClient.ts";
 import type { BackoffOptions, SidecarConnection } from "../sidecar/SidecarSupervisor.ts";
 import { RpcFail, toRpcError } from "./errors.ts";
 import { HostChannel } from "./HostChannel.ts";
-import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
+import { cfdImportArgs, checkFields, componentFacesArgs, componentOutlinesArgs, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, partDraftArgs, partEditArgs, partGetArgs, partHelpArgs, partImportBodyArgs, partMeasureArgs, partNamesArgs, partSketchArgs, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
 
 /** Lecturn `apps.updateHostContext` caps the text at 4 KB. */
 const HOST_CONTEXT_MAX_BYTES = 4096;
@@ -97,6 +99,8 @@ export interface AppServerOptions {
   port?: number;
   /** Accept `test.call` (default: `RW_TEST_HOOKS=1`). */
   testHooks?: boolean;
+  /** Accept `test.call` for `app_seed_thread` alone (default: `RW_TEST_SEED_THREADS=1`). */
+  seedThreads?: boolean;
   /** `hello.coreVersion`; default: `rocketwright --version` of the sidecar binary. */
   coreVersion?: string;
   bin?: string;
@@ -164,11 +168,22 @@ export function allowedOrigin(origin: string | undefined): boolean {
 }
 
 
+/** The CORS grant for the app's own pages on another local origin; none for any other page. */
+function corsFor(req: IncomingMessage): Record<string, string> {
+  const origin = req.headers.origin;
+  return origin !== undefined && allowedOrigin(origin) ? { "access-control-allow-origin": origin, vary: "Origin" } : {};
+}
+
 const RUN_FILE_RE = /^\/api\/projects\/([^/]+)\/runs\/([^/]+)\/([^/]+)\/(series\.csv|events\.json|engine\.json|visual\.json|cfd\.json)$/;
 const RUN_FILE_TYPE: Record<string, string> = { "series.csv": "text/csv; charset=utf-8", "events.json": "application/json", "engine.json": "application/json", "visual.json": "application/json", "cfd.json": "application/json" };
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
 /** PNG only: the drawing's SVG could run script if opened as a page on this origin. */
 const RENDER_FILE_RE = /^\/api\/projects\/([^/]+)\/renders\/([^/]+\.png)$/;
+
+/** A mesh of a custom part, or of a component to pick a face of, named by its hash (`PART_MESH_PATH`). */
+const PART_MESH_RE = /^\/api\/projects\/([^/]+)\/parts\/meshes\/([0-9a-f]{64})$/;
+/** Where the sidecar keeps them (`rw-project`, `cad/meshes.rs`). */
+const PART_MESH_DIR = [".rw", "cache", "parts"] as const;
 
 /** `realpath`, or `path` itself when it cannot be resolved. */
 function realpathOr(path: string): string {
@@ -228,7 +243,7 @@ export class AppServer {
         log: this.log,
       }) ?? null;
     this.testHooks = opts.testHooks ?? process.env.RW_TEST_HOOKS === "1";
-    this.broker = new ViewportBroker({ testHooks: this.testHooks, log: this.log, ...(opts.brokerTimeoutMs === undefined ? {} : { timeoutMs: opts.brokerTimeoutMs }) });
+    this.broker = new ViewportBroker({ testHooks: this.testHooks, log: this.log, ...(opts.seedThreads === undefined ? {} : { seedThreads: opts.seedThreads }), ...(opts.brokerTimeoutMs === undefined ? {} : { timeoutMs: opts.brokerTimeoutMs }) });
     this.coreVersion = coreVersion;
     this.rpcToken = opts.rpcToken ?? randomBytes(32).toString("base64url");
     const projectTools = new ProjectTools({
@@ -371,7 +386,7 @@ export class AppServer {
         ...(this.opts.jobPollMs === undefined ? {} : { jobPollMs: this.opts.jobPollMs }),
         ...(this.opts.connect === undefined ? {} : { connect: this.opts.connect }),
         broker: this.broker,
-        ...(this.testHooks && this.lecturn !== null ? { seedBundle: (args: SeedBundleArgs) => this.seedLecturnBundle(info, args) } : {}),
+        ...(this.broker.seedThreads && this.lecturn !== null ? { seedBundle: (args: SeedBundleArgs) => this.seedLecturnBundle(info, args) } : {}),
       },
       {
         patch: (patch) => {
@@ -410,6 +425,8 @@ export class AppServer {
     if (m !== null && req.method === "GET") return this.runFile(req, res, m[1]!, m[2]!, m[3]!, m[4]!);
     const r = RENDER_FILE_RE.exec(path);
     if (r !== null && req.method === "GET") return this.renderFile(res, r[1]!, r[2]!);
+    const mesh = PART_MESH_RE.exec(path);
+    if (mesh !== null && req.method === "GET") return void this.partMesh(req, res, mesh[1]!, mesh[2]!);
     res.writeHead(404, { "content-type": "text/plain" }).end("not found");
   }
 
@@ -456,10 +473,38 @@ export class AppServer {
       res.writeHead(404, { "content-type": "text/plain" }).end("not found");
       return;
     }
-    const origin = req.headers.origin;
-    const cors: Record<string, string> = origin !== undefined && origin !== "" && allowedOrigin(origin) ? { "access-control-allow-origin": origin, vary: "Origin" } : {};
-    res.writeHead(200, { "content-type": RUN_FILE_TYPE[name]!, "cache-control": "no-store", ...cors });
+    res.writeHead(200, { "content-type": RUN_FILE_TYPE[name]!, "cache-control": "no-store", ...corsFor(req) });
     createReadStream(file).pipe(res);
+  }
+
+  /**
+   * A mesh from the sidecar's cache, as it is on disk. The page checks it
+   * against the hash it asked for, so a damaged file is found there. Where the
+   * sidecar does not use the folder (it is a link), it has the file in memory.
+   */
+  private async partMesh(req: IncomingMessage, res: ServerResponse, rawProject: string, key: string): Promise<void> {
+    const cors = corsFor(req);
+    const notFound = () => void res.writeHead(404, { "content-type": "text/plain", ...cors }).end("not found");
+    let projectId: string;
+    try {
+      projectId = decodeURIComponent(rawProject);
+    } catch {
+      return notFound();
+    }
+    const p = this.projects.get(projectId);
+    if (p === undefined) return notFound();
+    // As for a drawing: a link in the folder does not lead out of it.
+    const real = realpathOr(join(p.info.dir, ...PART_MESH_DIR, `${key}.rwmesh`));
+    const stat = real.startsWith(`${join(realpathOr(p.info.dir), ...PART_MESH_DIR)}${sep}`) ? statSync(real, { throwIfNoEntry: false }) : undefined;
+    const head = (length: number) => ({ "content-type": "application/octet-stream", "content-length": length, "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff", ...cors });
+    if (stat?.isFile() !== true) {
+      const held = await p.sidecar.readMesh(key).catch(() => undefined);
+      return held === undefined ? notFound() : void res.writeHead(200, head(held.length)).end(held);
+    }
+    res.writeHead(200, head(stat.size));
+    createReadStream(real)
+      .on("error", () => res.destroy())
+      .pipe(res);
   }
 
   // ---- WebSocket RPC ----
@@ -498,10 +543,11 @@ export class AppServer {
   }
 
   /**
-   * `app_seed_thread` with a Lecturn bundle (B13, RW_TEST_HOOKS only): the
+   * `app_seed_thread` with a Lecturn bundle (B13, RW_TEST_HOOKS or RW_TEST_SEED_THREADS only): the
    * bundle for this project (its realpath and name, timestamps at `now`,
    * `{runId:<sim>}` as the sim's complete run, B14, and each thread's step
-   * links in its appData for the pane strip's thread history),
+   * links in its appData for the pane strip's thread history; its pictures
+   * go to the project),
    * imported through the link; resolves with the imported threads' ids in
    * bundle order once the project's thread list shows them.
    */
@@ -517,7 +563,9 @@ export class AppServer {
     }
     if (bundle.appId !== RW_APP_ID) throw new BrokerArgsError(`app_seed_thread: the bundle belongs to ${bundle.appId}, not ${RW_APP_ID}`);
     if (bundle.projects.length !== 1) throw new BrokerArgsError("app_seed_thread: a fixture bundle holds exactly one project");
-    await link.importThreads(info.projectId, bundle);
+    const { bundle: threads, pictures } = takePictures(bundle);
+    for (const p of pictures) await this.projects.get(info.projectId)?.storePicture(SEEDED_PICTURE_KIND, p.dataBase64);
+    await link.importThreads(info.projectId, threads);
     return link.waitForThreads(info.projectId, bundleThreadIds(bundle));
   }
 
@@ -543,6 +591,7 @@ export class AppServer {
     for (const id of [...conn.subs]) this.dropSub(id);
     this.broker.dropOwner(conn);
     this.hostChannel.dropOwner(conn);
+    for (const host of this.projects.values()) void host.setDrafts(conn, []).catch(() => undefined);
   }
 
   private async receive(conn: Conn, raw: string): Promise<void> {
@@ -590,8 +639,13 @@ export class AppServer {
   }
 
   private dropSub(id: string): void {
-    this.subs.get(id)?.conn.subs.delete(id);
+    const sub = this.subs.get(id);
+    if (sub === undefined) return;
+    sub.conn.subs.delete(id);
     this.subs.delete(id);
+    // A window that has left a project keeps no drafts there, and says so nowhere: its socket is the app's and stays open.
+    const stays = [...sub.conn.subs].some((other) => this.subs.get(other)?.projectId === sub.projectId);
+    if (!stays) void this.projects.get(sub.projectId)?.setDrafts(sub.conn, []).catch(() => undefined);
   }
 
   private hostOf(params: JsonObject): ProjectHost {
@@ -660,7 +714,7 @@ export class AppServer {
       return {};
     },
 
-    "model.patch": (_c, params) => this.hostOf(params).patchModel(patchOps(params), optBool(params, "dry_run") ?? false, optStr(params, "label")),
+    "model.patch": (_c, params) => this.hostOf(params).patchModel(patchOps(params), { dry_run: optBool(params, "dry_run") ?? false, solids: optBool(params, "solids") }, optStr(params, "label")),
 
     "model.get": (_c, params) => this.hostOf(params).modelAt(optStr(params, "version"), optStr(params, "config")),
 
@@ -710,6 +764,39 @@ export class AppServer {
     "motor.thrustcurveFetch": (_c, params) => this.hostOf(params).thrustcurveFetch(thrustcurveFetchQuery(params)),
 
     "component.remove": (_c, params) => this.hostOf(params).tool<MutationOut>("component_remove", { ...componentRemoveArgs(params) }, optStr(params, "label")),
+
+    "part.list": (_c, params) => this.hostOf(params).tool<schema.PartListOut>("part_list", {}),
+
+    "part.get": (_c, params) => this.hostOf(params).tool<schema.PartGetOut>("part_get", { ...partGetArgs(params) }),
+
+    "part.edit": (_c, params) => this.hostOf(params).tool<schema.PartEditOut>("part_edit", { ...partEditArgs(params) }),
+
+    "part.measure": (_c, params) => this.hostOf(params).tool<schema.PartMeasureOut>("part_measure", { ...partMeasureArgs(params) }),
+
+    "part.names": (_c, params) => this.hostOf(params).tool<schema.PartNamesOut>("part_names", { ...partNamesArgs(params) }),
+
+    "component.faces": (_c, params) => this.hostOf(params).tool<schema.ComponentFacesOut>("component_faces", { ...componentFacesArgs(params) }),
+    "component.outlines": (_c, params) => this.hostOf(params).tool<schema.ComponentOutlinesOut>("component_outlines", { ...componentOutlinesArgs(params) }),
+
+    "part.importBody": (_c, params) => {
+      const args = partImportBodyArgs(params);
+      return this.hostOf(params).tool<schema.PartImportBodyOut>("part_import_body", { ...args, path: expandHome(args.path) });
+    },
+
+    "part.sketch": (_c, params) => this.hostOf(params).tool<schema.PartSketchOut>("part_sketch", { ...partSketchArgs(params) }),
+
+    "part.help": (_c, params) => this.hostOf(params).tool<schema.PartHelpOut>("part_help", { ...partHelpArgs(params) }),
+
+    "part.draft": async (conn, params) => {
+      const { parts } = partDraftArgs(params);
+      await this.hostOf(params).setDrafts(conn, parts);
+      return {};
+    },
+
+    // Neither is a tool an agent is told of: a person's way back from an agent's turn (R12.1).
+    "snapshot.list": (_c, params) => this.hostOf(params).tool<{ snapshots: ProjectCopy[] }>("snapshot_list", {}),
+
+    "snapshot.restore": (_c, params) => this.hostOf(params).tool<MutationOut>("snapshot_restore", { id: str(params, "id")!, dry_run: optBool(params, "dry_run") ?? false }),
 
     // Browser mode types the path (D18), and the sidecar reads a leading `~` as a folder in the project.
     "import.file": (_c, params) => {
@@ -827,10 +914,12 @@ export class AppServer {
     },
 
     "test.call": async (_c, params) => {
-      if (!this.testHooks) throw new RpcFail("hooks_disabled", "test hooks need RW_TEST_HOOKS=1");
+      const hooks = this.broker.hookOps();
+      if (hooks.length === 0) throw new RpcFail("hooks_disabled", "test hooks need RW_TEST_HOOKS=1");
       const p = this.hostOf(params);
       const op = params.op;
       if (typeof op !== "string" || !(TEST_HOOK_OPS as readonly string[]).includes(op)) throw new RpcFail("invalid_params", "op: not a test hook");
+      if (!(hooks as readonly string[]).includes(op)) throw new RpcFail("hooks_disabled", `${op} needs RW_TEST_HOOKS=1; this server serves ${hooks.join(", ")} alone`);
       if (!isObject(params.args)) throw new RpcFail("invalid_params", "args: expected an object");
       const r = await this.requestBroker(p.info.projectId, op as BrokerOp, params.args as never, null);
       if (!r.ok) throw new RpcFail(r.error.code === "no_host" ? "not_found" : "internal", `${r.error.code}: ${r.error.message}`);

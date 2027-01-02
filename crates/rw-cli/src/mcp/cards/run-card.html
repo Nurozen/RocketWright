@@ -487,12 +487,12 @@
     root.replaceChildren();
     if (st.visual) {
       renderVisual(root);
-      reportSize();
+      report();
       return;
     }
     if (st.started) {
       renderStarted(root, form);
-      reportSize();
+      report();
       return;
     }
     const s = statusText();
@@ -618,13 +618,22 @@
       e.textContent = st.error;
       root.appendChild(e);
     }
-    reportSize();
+    report();
   }
 
-  function reportSize() {
-    const r = document.documentElement.getBoundingClientRect();
-    // The content height: the root's scrollHeight never drops below the host frame's (initially 320 px).
-    notify("ui/notifications/size-changed", { width: Math.ceil(r.width), height: Math.ceil(document.body.getBoundingClientRect().height || r.height) });
+  // The content height, the body's: the root's scrollHeight never drops below the
+  // host frame's (initially 320 px).
+  let told = "";
+  function report(again) {
+    const { width, height } = document.body.getBoundingClientRect();
+    // A frame that is not laid out measures 0, and a host that is told so cuts
+    // the card at its minimum. The observer reports when there is a size.
+    if (!(height > 0)) return;
+    const size = { width: Math.ceil(width), height: Math.ceil(height) };
+    const key = `${size.width}x${size.height}`;
+    if (key === told && !again) return;
+    told = key;
+    notify("ui/notifications/size-changed", size);
   }
 
   function openRun() {
@@ -922,7 +931,13 @@
   });
   window.addEventListener("resize", render);
 
+  // A host may listen for the size only once the card is initialized.
+  const ready = () => {
+    notify("ui/notifications/initialized", {});
+    report(true);
+  };
   render();
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => report()).observe(document.body);
   request("ui/initialize", {
     protocolVersion: "2026-01-26",
     appInfo: { name: "rocketwright-run-card", version: "1" },
@@ -931,9 +946,9 @@
     (r) => {
       applyContext(r && r.hostContext);
       render();
-      notify("ui/notifications/initialized", {});
+      ready();
     },
-    () => notify("ui/notifications/initialized", {}),
+    ready,
   );
 })();
 </script>

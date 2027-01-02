@@ -7,7 +7,7 @@
 import { PART_EXPORT_FORMATS, type ExportPartOptions, type schema } from "@rw/contracts";
 import type { AppStore } from "../../state/store.ts";
 import type { DeepReadonly } from "../../state/types.ts";
-import { DEFAULT_PANEL, fmtMm, fmtSize, fmtVolume, formatDescription, isFlatFile, partRequest, type ExportOut, type PartFormat } from "../fabricate/model.ts";
+import { DEFAULT_PANEL, fmtMm, fmtSize, fmtVolume, formatDescription, isFlatFile, ofPart, partRequest, partSettings, type ExportOut, type PartFormat } from "../fabricate/model.ts";
 
 /** What the flyout lets a person set. Null instances: the sidecar's default. */
 export interface QuickChoice {
@@ -17,9 +17,9 @@ export interface QuickChoice {
 
 export const QUICK_DEFAULT: QuickChoice = { format: "stl", instances: null };
 
-/** The flyout's `export_file` request for the part: the choice, defaults for the rest. */
-export function quickRequest(id: string, choice: QuickChoice): ExportPartOptions & { format: PartFormat } {
-  return partRequest([id], { ...DEFAULT_PANEL, format: choice.format, instances: choice.instances }) as ExportPartOptions & { format: PartFormat };
+/** The flyout's `export_file` request for the component: the choice, defaults for the rest. `part` is the custom part it places, when it places one; `own`, that it gives the part values of its own, which the file then has. */
+export function quickRequest(id: string, choice: QuickChoice, part: string | null = null, own = false): ExportPartOptions & { format: PartFormat } {
+  return partRequest([id], { ...DEFAULT_PANEL, format: choice.format, instances: choice.instances }, part, own ? id : null) as ExportPartOptions & { format: PartFormat };
 }
 
 /** R7.4's format names: `EXPORT_FILE_TYPES` labels, the same words Fabricate's cards use. */
@@ -29,8 +29,9 @@ export const QUICK_FORMAT_DESCRIPTION: Record<PartFormat, string> = Object.fromE
 
 export const QUICK_FORMATS: readonly { format: PartFormat; label: string }[] = PART_EXPORT_FORMATS;
 
-/** How many instances the model gives the part (a fin set's fins); 1 for a part placed once. */
+/** How many instances the model gives the part (a fin set's fins); 1 for a part placed once, and for a custom part, whose file holds it once however often it is placed. */
 export function instanceCount(component: DeepReadonly<schema.EvalComponent> | undefined): number {
+  if (component?.shape.type === "part") return 1;
   return Math.max(1, component?.instances?.length ?? 0);
 }
 
@@ -58,7 +59,8 @@ export function quickSummary(out: ExportOut | null): readonly [string, string] |
 /** The defaults the export will use, in words: `Print orientation · Tolerance 0.01 mm`. */
 export function quickSettings(out: ExportOut | null): string | null {
   const o = out?.options;
-  if (o === null || o === undefined) return null;
+  if (out === null || o === null || o === undefined) return null;
+  if (ofPart(out)) return partSettings(out);
   return `${o.placement === "print" ? "Print orientation" : "Design position"} · Tolerance ${fmtMm(o.tolerance_mm)} mm`;
 }
 

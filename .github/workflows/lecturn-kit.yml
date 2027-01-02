@@ -12,6 +12,11 @@
 # to other bytes (another Node/zlib), so RW_VENDOR_REHASH=1 lets the build
 # through and setup-app re-records the two integrity values before a frozen
 # install. macOS arm64 keeps the natives the kit smoke checks.
+#
+# A cached kit is handed on from a Linux runner, and the macOS job runs only
+# to build one. Hosted macOS runners are scarce: a job no runner picks up in
+# about fifteen minutes is cancelled, and when that job was this one the
+# TypeScript and e2e jobs behind it never ran.
 name: Lecturn kit
 
 on:
@@ -21,8 +26,51 @@ permissions:
   contents: read
 
 jobs:
+  cached:
+    name: Lecturn kit (cached)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      hit: ${{ steps.cache.outputs.cache-hit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          path: rocketwright
+
+      - name: Resolve the pin
+        id: pin
+        working-directory: rocketwright
+        run: |
+          pin=$(grep -v '^[[:space:]]*#' vendor/lecturn/PIN | tr -d '[:space:]')
+          [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { echo "vendor/lecturn/PIN is not a full commit sha: '$pin'" >&2; exit 1; }
+          echo "sha=$pin" >> "$GITHUB_OUTPUT"
+
+      # The same key and paths as the macOS job below, which saves the entry.
+      - name: Restore the kit
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            rocketwright/vendor/lecturn/*.tgz
+            rocketwright/vendor/lecturn/patches
+          key: lecturn-kit-v1-${{ steps.pin.outputs.sha }}-${{ hashFiles('rocketwright/scripts/vendor-lecturn.sh', 'rocketwright/scripts/vendor/lecturn-kit.ts', 'rocketwright/vendor/lecturn/lecturn-pack.json', 'rocketwright/app/packages/ui/generated/lecturn-theme.json', 'rocketwright/app/pnpm-workspace.yaml') }}
+
+      - name: Upload the kit
+        if: steps.cache.outputs.cache-hit == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: lecturn-kit
+          path: |
+            rocketwright/vendor/lecturn/*.tgz
+            rocketwright/vendor/lecturn/patches/
+          if-no-files-found: error
+          retention-days: 3
+
   kit:
     name: Lecturn kit
+    needs: cached
+    if: needs.cached.outputs.hit != 'true'
     runs-on: macos-15
     timeout-minutes: 45
     steps:

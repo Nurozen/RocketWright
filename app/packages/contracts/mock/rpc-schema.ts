@@ -43,11 +43,14 @@ const snapshotProps: { [k: string]: S } = {
   history: reg("tools/history_list.output"),
   runs: reg("tools/run_list.output"),
   jobs: { type: "array", items: reg("job-info") },
+  writing: reg("parts-writing"),
 };
+/** All but `writing`: a session of an older sidecar does not say. */
+const always = Object.keys(snapshotProps).filter((k) => k !== "writing");
 
 const $defs: { [k: string]: S } = {
   ProjectInfo: obj({ projectId: str, dir: str, name: str }),
-  ProjectSnapshot: obj({ project: def("ProjectInfo"), ...snapshotProps }),
+  ProjectSnapshot: obj({ project: def("ProjectInfo"), ...snapshotProps }, ["project", ...always]),
   ProjectPatch: obj({ projectId: str, ...snapshotProps }, ["projectId"]),
   JobInfo: reg("job-info"),
   EmbedTarget: obj({ url: str, token: str, expiresAt: str }),
@@ -149,6 +152,19 @@ export const RESULT_SCHEMAS: { [M in RpcMethod]: S } = {
   "motor.thrustcurveSearch": reg("tools/thrustcurve_search.output"),
   "motor.thrustcurveFetch": reg("tools/thrustcurve_fetch.output"),
   "component.remove": reg("tools/component_remove.output"),
+  "part.list": reg("tools/part_list.output"),
+  "part.get": reg("tools/part_get.output"),
+  "part.edit": reg("tools/part_edit.output"),
+  "part.measure": reg("tools/part_measure.output"),
+  "part.names": reg("tools/part_names.output"),
+  "component.outlines": obj({ component: str, part: str, feature: str, frame: jsonObject, rocket: jsonObject, outlines: { type: "array", items: jsonObject }, left: { type: "array", items: jsonObject } }, ["component", "part", "feature", "frame", "rocket", "outlines"]),
+  "component.faces": obj({ component: str, faces: { type: "array", items: jsonObject }, measured: { type: "array", items: jsonObject }, mesh: jsonObject, note: str }, ["component", "faces"]),
+  "part.importBody": reg("tools/part_import_body.output"),
+  "part.sketch": obj({ part: str, feature: str, drawing: str, solved: jsonObject, frame: jsonObject, change: jsonObject }, ["part", "feature", "solved"]),
+  "part.help": reg("tools/part_help.output"),
+  "part.draft": empty,
+  "snapshot.list": obj({ snapshots: { type: "array", items: obj({ id: str, ts: str, thread: { type: ["string", "null"] }, step: { type: ["integer", "null"] } }, ["id", "ts"]) } }),
+  "snapshot.restore": reg("tools/history_restore.output"),
   "import.file": reg("tools/import_file.output"),
   "export.file": reg("tools/export_file.output"),
   "export.preview": def("ExportPreview"),

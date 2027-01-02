@@ -168,6 +168,7 @@ impl OrkImport {
                     .map(|(k, v)| (k.to_string(), v.to_string()))
                     .collect(),
                 lib: None,
+                cad: None,
             }),
         );
         docs.insert(

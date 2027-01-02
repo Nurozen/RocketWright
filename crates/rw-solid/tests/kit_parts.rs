@@ -126,7 +126,9 @@ fn plan_kit_fin_goes_through_the_stl_writer_whole() {
     assert_eq!(file.bytes.len(), 84 + 28 * 50);
     // The lowest z written is exactly zero: the fin lies on the bed.
     let min_z = file.bytes[84..]
-        .chunks_exact(50)
+        .as_chunks::<50>()
+        .0
+        .iter()
         .flat_map(|t| (1..4).map(move |v| &t[12 * v + 8..12 * v + 12]))
         .map(|z| f32::from_le_bytes(z.try_into().unwrap()))
         .fold(f32::INFINITY, f32::min);
@@ -600,6 +602,31 @@ fn produce_a_kind_with_no_solid_says_so() {
     let e = produce(&ctx, component(&model, "chute")).unwrap_err();
     assert_eq!(e.kind, SolidErrorKind::NotExportable);
     assert_eq!(e.to_string(), "chute: a parachute has no solid to export");
+}
+
+/// A custom part is not made here: every message says how it is exported, and
+/// spells its document as the project does.
+#[test]
+fn produce_a_custom_part_points_to_its_document() {
+    let mut model = kit();
+    component_mut(&mut model, "chute").shape = serde_json::from_value(serde_json::json!({
+        "type": "part", "document": "rail_strip", "status": "pending"
+    }))
+    .unwrap();
+    let said =
+        "a custom part is exported by itself (`rw export <format> <path> --part rail_strip`)";
+    let e = produce(&ctx(&model), component(&model, "chute")).unwrap_err();
+    assert_eq!(e.kind, SolidErrorKind::NotExportable);
+    assert_eq!(e.to_string(), format!("chute: {said}"));
+    let p = planned(
+        &model,
+        &PartRequest {
+            include_children: true,
+            ..request("body")
+        },
+    );
+    let skipped = p.skipped.iter().find(|s| s.id == "chute").unwrap();
+    assert_eq!(skipped.reason, format!("A{}.", &said[1..]));
 }
 
 #[test]

@@ -1,0 +1,133 @@
+{
+  "request": {
+    "id": 7,
+    "kind": "build_part",
+    "key": "5555555555555555555555555555555555555555555555555555555555555555",
+    "part": {
+      "id": "spacer",
+      "document": "format = 1\nname = \"Spacer\"\ndescription = \"\"\nnext_id = 8\n\n[params.length]\nvalue = \"= rocket.params.gap\"\nkind = \"length\"\ndescription = \"\"\n\n[[features]]\nid = \"f1\"\nname = \"Ring\"\nkind = \"sketch\"\nsuppressed = false\non = { plane = \"yz\" }\nflip = false\nturn = \"0 deg\"\nentities = [\n  { id = \"c2\", type = \"circle\", center = \"origin\", radius = 3 },\n  { id = \"c3\", type = \"circle\", center = \"origin\", radius = 1.5 },\n]\nconstraints = []\ndimensions = [\n  { id = \"d4\", name = \"\", type = \"diameter\", of = [\"c2\"], value = \"6 mm\" },\n  { id = \"d5\", name = \"\", type = \"diameter\", of = [\"c3\"], value = \"3 mm\" },\n]\nshapes = []\n\n[[features]]\nid = \"f6\"\nname = \"Tube\"\nkind = \"extrude\"\nsuppressed = false\nprofiles = { sketch = \"f1\", pick = \"material\" }\noperation = \"new_body\"\nextent = \"blind\"\ndistance = \"= params.length\"\nflip = false\nstart_offset = \"0 mm\"\n\n[[features]]\nid = \"f7\"\nname = \"Rounded\"\nkind = \"fillet\"\nsuppressed = false\nedges = [\n  { edge = \"gone\", label = \"An edge that is no longer there\" },\n]\nradius = \"0.5 mm\"\ntangent_chain = true\noverflow = \"keep_edges\"\n",
+      "values": {
+        "/params/length/value": 10.0,
+        "/features/0/turn": 0.0,
+        "/features/0/dimensions/0/value": 6.0,
+        "/features/0/dimensions/1/value": 3.0,
+        "/features/1/distance": 10.0,
+        "/features/1/start_offset": 0.0,
+        "/features/2/radius": 0.5
+      }
+    }
+  },
+  "reply": {
+    "id": 7,
+    "result": {
+      "kind": "part_built",
+      "summary": {
+        "bodies": 1,
+        "volume": 212.05750411731103,
+        "area": 325.15483964654356,
+        "center": [
+          5.0,
+          0.0,
+          0.0
+        ],
+        "inertia": [
+          1192.8234606598746,
+          2363.5575979741957,
+          2363.5575979741957,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "min": [
+          0.0,
+          -3.0,
+          -3.0
+        ],
+        "max": [
+          10.0,
+          3.0,
+          3.0
+        ],
+        "names": {
+          "count": 10,
+          "hash": "6666666666666666666666666666666666666666666666666666666666666666"
+        }
+      },
+      "features": [
+        {
+          "id": "f1",
+          "status": "ok",
+          "ms": 2,
+          "sketch": {
+            "frame": {
+              "origin": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "x": [
+                0.0,
+                1.0,
+                0.0
+              ],
+              "z": [
+                1.0,
+                0.0,
+                0.0
+              ]
+            },
+            "status": "full",
+            "freedom": 0,
+            "points": {
+              "origin": [
+                0.0,
+                0.0
+              ]
+            },
+            "radii": {
+              "c2": 3.0,
+              "c3": 1.5
+            },
+            "rules": {
+              "d4": "satisfied",
+              "d5": "satisfied"
+            }
+          }
+        },
+        {
+          "id": "f6",
+          "status": "ok",
+          "ms": 14
+        },
+        {
+          "id": "f7",
+          "status": "failed",
+          "code": "reference_lost",
+          "message": "reference lost, 1 missing",
+          "ms": 1
+        }
+      ],
+      "records": {
+        "f6": {
+          "faces": [
+            "f6/side/c2",
+            "f6/side/c3"
+          ]
+        }
+      },
+      "meshes": [
+        {
+          "body": "f6",
+          "key": "7777777777777777777777777777777777777777777777777777777777777777",
+          "bytes": 4096
+        }
+      ],
+      "warnings": [
+        {
+          "feature": "f7",
+          "message": "the part is built without it"
+        }
+      ]
+    }
+  }
+}

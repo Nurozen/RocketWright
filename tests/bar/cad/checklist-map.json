@@ -1,0 +1,39 @@
+{
+  "about": "The one step that builds the last control each checklist item needs. The item is asserted whole by a page test of that step, not before. `spec` is the one in app/e2e that holds it in the browser to a session with the real CAD worker (RW_CAD_WORKER).",
+  "items": [
+    {"item": "K01", "step": "6.2", "spec": "parts-sketch", "last_control": "the plane choice that opens a sketch"},
+    {"item": "K02", "step": "6.2", "spec": "parts-sketch", "last_control": "the sketch's Confirm, Cancel and Restore"},
+    {"item": "K03", "step": "6.2", "spec": "parts-sketch", "last_control": "the size fields beside a shape being drawn"},
+    {"item": "K04", "step": "6.2", "spec": "parts-sketch", "last_control": "the state colours, their legend and the count"},
+    {"item": "K05", "step": "6.2", "spec": "parts-sketch", "last_control": "the constraint glyphs and Show constraints"},
+    {"item": "K06", "step": "6.2", "spec": "parts-sketch", "last_control": "the constraint tools of the sketch toolbar"},
+    {"item": "K07", "step": "6.2", "spec": "parts-sketch", "last_control": "the inference glyph by the cursor"},
+    {"item": "K08", "step": "6.2", "spec": "parts-sketch", "last_control": "the Dimension tool, driven dimensions included"},
+    {"item": "K09", "step": "6.2", "spec": "parts-sketch", "last_control": "the conflict list"},
+    {"item": "K10", "step": "5.2", "spec": "parts-pick", "last_control": "click selection in the viewport"},
+    {"item": "K11", "step": "5.2", "spec": "parts-pick", "last_control": "Clear selection in the viewport's context menu"},
+    {"item": "K12", "step": "5.2", "spec": "parts-pick", "last_control": "the two selection boxes"},
+    {"item": "K13", "step": "5.2", "spec": "parts-pick", "last_control": "the key that steps through what lies behind the cursor"},
+    {"item": "K14", "step": "5.3", "spec": "parts-checklist", "last_control": "the feature's own menu, whose actions open its dialog and move the rollback bar"},
+    {"item": "K15", "step": "5.3", "spec": "parts-features", "last_control": "the feature dialog and rename in place"},
+    {"item": "K16", "step": "5.3", "spec": "parts-features", "last_control": "the rollback bar"},
+    {"item": "K17", "step": "5.3", "spec": "parts-features", "last_control": "drag to reorder"},
+    {"item": "K18", "step": "5.2", "spec": "parts-pick", "last_control": "selection of a face or a body, linked both ways to the feature list"},
+    {"item": "K19", "step": "5.3", "spec": "parts-features", "last_control": "the feature dialog's preview, tick and drag handles"},
+    {"item": "K20", "step": "5.3", "spec": "parts-features", "last_control": "the failed-feature count and filter"},
+    {"item": "K21", "step": "5.3", "spec": "parts-features", "last_control": "the message in a feature dialog and in the list"},
+    {"item": "K22", "step": "6.2", "spec": "parts-checklist", "last_control": "the sketch's dimension fields, the last fields that take an expression"},
+    {"item": "K23", "step": "6.2", "spec": "parts-checklist", "last_control": "the sketch tools' shortcuts and their rows in the sheet"},
+    {"item": "K24", "step": "5.2", "spec": "parts-pick", "last_control": "the Measure tool"},
+    {"item": "K25", "step": "5.1", "spec": "parts-view", "last_control": "the section plane's position control, for a part and for the rocket"},
+    {"item": "K26", "step": "7.1", "spec": "assembly-custom", "last_control": "the placement panel, whose commit is the last kind of step"},
+    {"item": "K27", "step": "7.1", "spec": "assembly-custom", "last_control": "the placement panel and the tree's Custom mark"},
+    {"item": "K28", "step": "5.4", "spec": "parts-agent", "last_control": "the expected and measured rows of the step card"},
+    {"item": "K29", "step": "6.2", "spec": "parts-checklist", "last_control": "the sketch, the second of the two drafts an agent's change can meet"},
+    {"item": "K30", "step": "7.3", "spec": "parts-keyboard", "last_control": "the keyboard audit over every control of the workspace"}
+  ],
+  "added_later": [
+    {"item": "K22", "step": "4.1", "control": "the parameters table's override column"},
+    {"item": "K14", "step": "4.3", "control": "the appearance actions of the picking menus"}
+  ]
+}

@@ -30,7 +30,10 @@ use rw_sim::{RunSummary, SimError, SimInput};
 use super::phases::{golden_phases, phase_rows, run_phases};
 use super::{Session, SessionEvent, URI_RUNS, err, io_err, with_hint};
 use crate::jobs::{JobFailure, JobOutcome, JobQueue, JobSpec};
+use crate::layout::resolve_inside;
 use crate::runs::{CORE_VERSION, RunKey, RunStore, flight_core_version, status_of, stored_summary};
+use crate::session::parts::WhatIf;
+use crate::store::TomlStore;
 use crate::{clock, fsutil};
 
 /// Test hook (I12): with `RW_TEST_HOOKS=1`, a simulation job first waits
@@ -263,6 +266,15 @@ fn quantity<D: rw_units::UnitDim>(
     }
 }
 
+/// The rocket a design check is of.
+pub(super) fn check_options(i: &DesignCheckIn) -> EvalOptions {
+    EvalOptions {
+        config: i.config.clone(),
+        variant: i.variant.clone(),
+        set: i.set.clone(),
+    }
+}
+
 impl Session {
     /// The simulation job queue.
     pub fn jobs(&self) -> &JobQueue {
@@ -351,6 +363,31 @@ impl Session {
         prefix: &str,
         keep: usize,
     ) -> Result<Vec<String>, ApiError> {
+        if prefix.is_empty() || prefix.contains(['/', '\\']) {
+            return Err(err(
+                ApiErrorCode::InvalidInput,
+                format!("`{prefix}` is not the start of a file name"),
+            ));
+        }
+        self.keep_newest(dir, keep, |name| name.starts_with(prefix))
+    }
+
+    /// [`Session::prune_outputs`] for the pictures the engine names by what is
+    /// in them (`<what>.<16 hex>.png`), whatever they are of. A file that
+    /// somebody put beside them has another name and stays.
+    pub fn prune_pictures(&mut self, dir: &str, keep: usize) -> Result<Vec<String>, ApiError> {
+        self.keep_newest(dir, keep, |name| {
+            (name.strip_suffix(".png").and_then(|n| n.rsplit_once('.')))
+                .is_some_and(|(_, h)| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+    }
+
+    fn keep_newest(
+        &mut self,
+        dir: &str,
+        keep: usize,
+        ours: impl Fn(&str) -> bool,
+    ) -> Result<Vec<String>, ApiError> {
         if !self.writable {
             return Err(with_hint(
                 err(ApiErrorCode::Locked, "this session is read-only"),
@@ -361,11 +398,15 @@ impl Session {
             && !dir
                 .split('/')
                 .any(|s| s.is_empty() || s == ".." || s == ".");
-        if !ok || prefix.is_empty() || prefix.contains(['/', '\\']) {
+        if !ok {
             return Err(err(
                 ApiErrorCode::InvalidInput,
-                format!("`{dir}/{prefix}*` is not a file pattern under renders/"),
+                format!("`{dir}` is not a folder under renders/"),
             ));
+        }
+        // One that leads out of the project holds what is not the engine's.
+        if resolve_inside(&self.root, Path::new(dir)).is_none() {
+            return Ok(Vec::new());
         }
         let abs = self.root.join(dir);
         let entries = match std::fs::read_dir(&abs) {
@@ -379,7 +420,7 @@ impl Session {
                 continue;
             };
             let Ok(meta) = entry.metadata() else { continue };
-            if name.starts_with(prefix) && meta.is_file() {
+            if ours(&name) && meta.is_file() {
                 let at = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
                 files.push((at, name));
             }
@@ -415,7 +456,7 @@ impl Session {
     pub(super) fn quick_check(
         &self,
         model: &EvaluatedModel,
-        overrides: &EvalOptions,
+        what: Option<&WhatIf>,
         report: CheckReport,
     ) -> Result<CheckReport, ApiError> {
         let Some(mut sim) = self.quick_sim_for(model) else {
@@ -432,7 +473,10 @@ impl Session {
         }
         // Fly the checked model: the variant and `--set` overrides as well as
         // the configuration (B3 round 10: a what-if must not fly the file).
-        let plan = self.plan(&sim, overrides, None)?;
+        let plan = match what {
+            Some(w) => self.plan(&sim, &w.store, &w.options, None)?,
+            None => self.plan(&sim, &self.store, &EvalOptions::default(), None)?,
+        };
         let result = fly(&plan.input, &mut |_| true).map_err(|e| {
             err(
                 ApiErrorCode::Conflict,
@@ -446,28 +490,18 @@ impl Session {
         ))
     }
 
-    pub(super) fn design_check_sim(&self, i: &DesignCheckIn) -> Result<CheckReport, ApiError> {
-        let opts = EvalOptions {
-            config: i.config.clone(),
-            variant: i.variant.clone(),
-            set: i.set.clone(),
-        };
-        let default = opts == EvalOptions::default();
-        if i.sim.is_none() && default {
-            return Ok(self.report.clone());
-        }
-        let model = if default {
-            self.model.clone()
-        } else {
-            self.evaluate(&self.store, &opts)
-        };
-        let report = if default {
-            self.report.clone()
-        } else {
-            self.check(&model, &self.known)
+    /// The report of the project, or of the rocket `what`.
+    pub(super) fn design_check_sim(
+        &self,
+        i: &DesignCheckIn,
+        what: Option<&WhatIf>,
+    ) -> Result<CheckReport, ApiError> {
+        let (model, report) = match what {
+            Some(w) => (&w.model, self.check_what_if(w)),
+            None => (&self.model, self.report.clone()),
         };
         match i.sim {
-            Some(CheckSimMode::Quick) => self.quick_check(&model, &opts, report),
+            Some(CheckSimMode::Quick) => self.quick_check(model, what, report),
             None => Ok(report),
         }
     }
@@ -507,7 +541,7 @@ impl Session {
         }
     }
 
-    /// Resolves a flight: the model in the sim's configuration (with the
+    /// Resolves a flight: the model of `store` in the sim's configuration (with the
     /// variant and `set` overrides of `overrides`; its `config` is ignored),
     /// its motors, the run key, and the manifest (without wall-clock fields).
     /// With overrides the run key hashes the overridden model, so a what-if
@@ -515,6 +549,7 @@ impl Session {
     fn plan(
         &self,
         sim: &EvalSim,
+        store: &TomlStore,
         overrides: &EvalOptions,
         thread: Option<&str>,
     ) -> Result<SimPlan, ApiError> {
@@ -524,7 +559,7 @@ impl Session {
             set: overrides.set.clone(),
         };
         let overridden = opts.variant.is_some() || !opts.set.is_empty();
-        let model = self.evaluate(&self.store, &opts);
+        let model = self.evaluate(store, &opts);
         let model_hash = if overridden {
             model.model_hash.clone()
         } else {
@@ -644,7 +679,12 @@ impl Session {
         if let Some(c) = &i.config {
             sim.config = c.clone();
         }
-        let plan = self.plan(&sim, &EvalOptions::default(), ctx.thread.as_deref())?;
+        let plan = self.plan(
+            &sim,
+            &self.store,
+            &EvalOptions::default(),
+            ctx.thread.as_deref(),
+        )?;
         let run_id = plan.manifest.run_id.clone();
         if !i.force && self.runs.has(&sim.id, &run_id) {
             let summary = self
@@ -929,6 +969,9 @@ impl Session {
             dry_run: i.dry_run,
             files,
             delta: CheckDelta::between(&self.report, &self.report, None),
+            warnings: Vec::new(),
+            solids: None,
+            diagnostics: None,
         })
     }
 
@@ -1240,7 +1283,7 @@ impl Session {
         let mut next = self.store.clone();
         let mut writes = Vec::new();
         let mut changed = Vec::new();
-        for (p, text) in &self.known {
+        for (p, text) in self.known.iter() {
             if !wanted.is_empty() && !wanted.contains(p.as_str()) {
                 continue;
             }

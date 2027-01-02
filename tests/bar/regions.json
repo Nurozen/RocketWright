@@ -9,7 +9,7 @@
     "agent-pane": { "selector": "[data-rw-region=\"agent-pane\"]", "desc": "About 25% (380 px), full height below the header: thread header, messages, composer", "source": "C§2 layout, C§3 Agent pane" },
     "history-strip": { "selector": "[data-rw-region=\"history-strip\"]", "desc": "Bottom strip under rail and workspace: Design history steps, Compare, menu (04: plus the run snapshot row)", "source": "C§3 Design history strip" },
     "viewport-toolbar": { "selector": "[data-rw-region=\"viewport-toolbar\"]", "desc": "Toolbar row above the history strip: View chips, page controls, Units", "source": "C§3 Viewport toolbar, C§4.1 Toolbar, C§4.3 Toolbar" },
-    "local-tabs": { "selector": "[data-rw-region=\"local-tabs\"]", "desc": "Design local tabs Assembly | Components | Configurations", "source": "C§3 Local tabs" },
+    "local-tabs": { "selector": "[data-rw-region=\"local-tabs\"]", "desc": "Design local tabs Assembly | Components | Parts | Configurations | Fabricate", "source": "C§3 Local tabs" },
     "viewport": { "selector": "[data-rw-region=\"viewport\"]", "desc": "The 3D or 2D model view", "source": "C§4.1-§4.2, §4.5-§4.6" },
     "inspector": { "selector": "[data-rw-region=\"inspector\"]", "desc": "Collapsible inspector strip at the right edge of the 01 workspace, about 225 px", "source": "C§4.1 Regions" },
     "composer": { "selector": "[data-rw-region=\"composer\"]", "embed": "[data-slot=\"composer-shell\"]", "desc": "Composer pinned to the bottom of the agent pane (embedded: Lecturn's composer shell, with a pending approval card inside it on 01 and 06; 02-05 carry no mention chip, so their embed box is the mockup composer less its 34 px chip row)", "source": "C§3 Agent pane; D31" },

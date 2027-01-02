@@ -17,11 +17,17 @@ say so before breaking it.
 - `crates/`: the Rust workspace. Pure crates (`rw-model`, `rw-units`,
   `rw-geom`, `rw-solid`, `rw-mass`, `rw-aero`, `rw-atmos`, `rw-motor`,
   `rw-sim`, `rw-thermo`, `rw-liquid`, `rw-check`, `rw-draw`, `rw-ork`,
-  `rw-api`, `rw-wasm`) do no I/O; native crates (`rw-project`, `rw-cli`,
-  `rw-cea-sys`, `xtask`) own files, processes, and NASA CEA. `rw-cli` is the
-  CLI, MCP server, and app sidecar. `rw-solid` builds exportable parts as
-  closed solids; it alone depends on the mesh boolean kernel, and `rw-api`
-  and `rw-wasm` never reach it.
+  `rw-part`, `rw-api`, `rw-wasm`) do no I/O; native crates (`rw-project`,
+  `rw-cli`, `rw-cea-sys`, `xtask`) own files, processes, and NASA CEA.
+  `rw-cli` is the CLI, MCP server, and app sidecar. `rw-solid` builds
+  exportable parts as closed solids; it alone depends on the mesh boolean
+  kernel, and `rw-api` and `rw-wasm` never reach it. `rw-part` holds the
+  part document (`docs/dev/part-documents.md`), the CAD worker's messages and
+  the mesh file; the kernel is never linked here.
+- `cad/`: a second cargo workspace, the CAD worker (`rw-cad`, the only crate
+  that names the kernel, and the `rw-cad-worker` program). Its source is fetched
+  at the pin in `third_party/solidcraft/`, and its first build takes hours:
+  [environment.md](docs/dev/environment.md), The CAD worker.
 - `app/`: the pnpm workspace. `apps/desktop` (Electron main), `apps/server`
   (app server child, Lecturn connection), `apps/web` (UI), `packages/`
   (contracts, UI tokens, rw-wasm, the bar-only `bar-agent`), `e2e/`

@@ -51,6 +51,37 @@ pub struct ProjectManifest {
     pub display_units: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lib: Option<LibManifest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cad: Option<CadSettings>,
+}
+
+/// `[cad]`: what the check holds the solids of custom parts to, and how much
+/// the CAD worker may take. Quantities here are written out, not computed.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct CadSettings {
+    /// The least room between a custom part and any wall around it in its tube
+    /// (`RW-W154`). Absent or 0: any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clearance: Option<QLength>,
+    /// Two solids interfere when they share more than this (`RW-E158`); 0.01
+    /// mm^3 unless set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interference: Option<QVolume>,
+    /// The thinnest wall the printer makes (`RW-W156`); 0.8 mm unless set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_wall: Option<QLength>,
+    /// The size of the printer bed and its height (`RW-W157`); 256 mm each way
+    /// unless set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bed: Option<[QLength; 3]>,
+    /// How long the CAD worker may take over one part, or one question about
+    /// parts; 120 s unless set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<QTime>,
+    /// How much memory the CAD worker may use, in MB; 4096 unless set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 256))]
+    pub memory_mb: Option<u32>,
 }
 
 /// `[lib]`: project library paths and the sha256 of every file under `lib/`.

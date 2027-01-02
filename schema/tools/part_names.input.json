@@ -1,0 +1,80 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "part": {
+      "type": "string"
+    },
+    "kind": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartNameKind"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Only `face`, `edge`, `vertex`, `body`, `profile` (what a sketch\noutlines) or `frame` (a mate frame)."
+    },
+    "feature": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Only what this feature made, by its id or name."
+    },
+    "body": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Only what is on this body."
+    },
+    "text": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Only labels that contain this text, in any case."
+    },
+    "offset": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0,
+      "description": "How many to skip: `next_offset` of the page before."
+    },
+    "limit": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 1,
+      "description": "At most this many. Default 100.",
+      "maximum": 1000
+    }
+  },
+  "required": [
+    "part"
+  ],
+  "title": "PartNamesIn",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rocketwright.dev/schema/1/tools/part_names.input.json",
+  "$defs": {
+    "PartNameKind": {
+      "type": "string",
+      "enum": [
+        "face",
+        "edge",
+        "vertex",
+        "body",
+        "profile",
+        "frame"
+      ],
+      "description": "What `part_names` lists."
+    }
+  }
+}

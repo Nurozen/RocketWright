@@ -4,7 +4,7 @@ import type { ProjectSnapshot } from "@rw/contracts";
 import { MockRpc } from "@rw/contracts/mock";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterAll, afterEach, expect, it } from "vitest";
+import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { createStore } from "zustand/vanilla";
 import { componentRef } from "../../state/index.ts";
 import type { RpcLike } from "../../state/rpc.ts";
@@ -63,4 +63,40 @@ it("Apply preset records the answered hash", async () => {
   await act(async () => el.querySelector<HTMLButtonElement>('[data-testid="editor.library-item"]')!.click());
   expect(patches).toHaveLength(1);
   await expect(store.getState().draft.settled()).resolves.toBe("h-after");
+});
+
+vi.mock("@rw/rw-wasm", () => ({ loadRwWasm: () => Promise.resolve({ applyAndEval: () => Promise.reject(new Error("no wasm in tests")) }) }));
+
+it("compares the steps of a project anew when another of the same name had as many", async () => {
+  const snap = structuredClone(mock.snapshot());
+  const id = snap.evaluated!.components.find((c) => c.shape.type === "body_tube")!.id;
+  const asked: unknown[] = [];
+  const client = {
+    call: (method: string, params: unknown) => {
+      if (method !== "history.compare") return Promise.resolve({});
+      asked.push(params);
+      return Promise.resolve({ model: { added: [], removed: [], changed: [] } });
+    },
+    on: () => () => undefined,
+    onClose: () => () => undefined,
+  } as unknown as RpcLike;
+  const show = async (commit: string) => {
+    const store = appStore({ ...snap, history: { ...snap.history, steps: [{ ...snap.history.steps[0]!, seq: 1, id: "first" }, { ...snap.history.steps[0]!, seq: 2, id: commit }] } }, id);
+    store.setState((s) => ({ ...s, draft: { ...s.draft, engine: { ...s.draft.engine, state: "ready" } } }) as AppState);
+    const el = document.createElement("div");
+    document.body.append(el);
+    root = createRoot(el);
+    const ui = createComponentsUi();
+    const { content } = componentsSlots(store, client, {} as GlbDeps, ui);
+    await act(async () => root!.render(<>{content}</>));
+    await act(async () => vi.waitFor(() => expect(ui.getState().proposal).toMatchObject({ key: expect.stringContaining(commit), state: "ready" })));
+    await act(async () => root!.unmount());
+    root = null;
+  };
+  await show("one");
+  expect(asked).toEqual([{ projectId: "research-vehicle", a: "step:1", b: "step:2" }]);
+  await show("one");
+  expect(asked).toHaveLength(1);
+  await show("two");
+  expect(asked).toHaveLength(2);
 });

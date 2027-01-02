@@ -1,0 +1,306 @@
+{
+ "id": "channel",
+ "title": "A cable channel",
+ "kind": "new",
+ "part": "channel",
+ "params": [
+  "channel_length"
+ ],
+ "follow_up": {
+  "channel_length": "115 mm"
+ },
+ "prompt": "Add a custom part to this project; it stays out of the rocket for now. A cable channel, open at the top: 24 mm across and 18 mm high on the outside, 80 mm long, 3 mm thick in the floor and both legs. I may cut it longer, so give the length the name `channel_length`.",
+ "picks": false,
+ "replay": [
+  {
+   "tool": "part_list",
+   "args": {}
+  },
+  {
+   "tool": "part_edit",
+   "args": {
+    "part": "channel",
+    "ops": [
+     {
+      "op": "create_part",
+      "name": "Cable channel",
+      "description": "Keeps a cable against the wall."
+     },
+     {
+      "op": "set_param",
+      "name": "channel_length",
+      "value": "80 mm"
+     },
+     {
+      "op": "add_feature",
+      "name": "Profile",
+      "feature": {
+       "kind": "sketch",
+       "on": {
+        "plane": "yz"
+       },
+       "entities": [
+        {
+         "id": "a",
+         "type": "point",
+         "at": [
+          -12,
+          0
+         ]
+        },
+        {
+         "id": "b",
+         "type": "point",
+         "at": [
+          12,
+          0
+         ]
+        },
+        {
+         "id": "c",
+         "type": "point",
+         "at": [
+          12,
+          18
+         ]
+        },
+        {
+         "id": "d",
+         "type": "point",
+         "at": [
+          9,
+          18
+         ]
+        },
+        {
+         "id": "e",
+         "type": "point",
+         "at": [
+          9,
+          3
+         ]
+        },
+        {
+         "id": "f",
+         "type": "point",
+         "at": [
+          -9,
+          3
+         ]
+        },
+        {
+         "id": "g",
+         "type": "point",
+         "at": [
+          -9,
+          18
+         ]
+        },
+        {
+         "id": "h",
+         "type": "point",
+         "at": [
+          -12,
+          18
+         ]
+        },
+        {
+         "id": "under",
+         "type": "line",
+         "start": "a",
+         "end": "b"
+        },
+        {
+         "id": "outer_right",
+         "type": "line",
+         "start": "b",
+         "end": "c"
+        },
+        {
+         "id": "rim_right",
+         "type": "line",
+         "start": "c",
+         "end": "d"
+        },
+        {
+         "id": "inner_right",
+         "type": "line",
+         "start": "d",
+         "end": "e"
+        },
+        {
+         "id": "floor",
+         "type": "line",
+         "start": "e",
+         "end": "f"
+        },
+        {
+         "id": "inner_left",
+         "type": "line",
+         "start": "f",
+         "end": "g"
+        },
+        {
+         "id": "rim_left",
+         "type": "line",
+         "start": "g",
+         "end": "h"
+        },
+        {
+         "id": "outer_left",
+         "type": "line",
+         "start": "h",
+         "end": "a"
+        }
+       ],
+       "constraints": [
+        {
+         "type": "horizontal",
+         "of": [
+          "under"
+         ]
+        },
+        {
+         "type": "horizontal",
+         "of": [
+          "rim_right"
+         ]
+        },
+        {
+         "type": "horizontal",
+         "of": [
+          "floor"
+         ]
+        },
+        {
+         "type": "horizontal",
+         "of": [
+          "rim_left"
+         ]
+        },
+        {
+         "type": "vertical",
+         "of": [
+          "outer_right"
+         ]
+        },
+        {
+         "type": "vertical",
+         "of": [
+          "inner_right"
+         ]
+        },
+        {
+         "type": "vertical",
+         "of": [
+          "inner_left"
+         ]
+        },
+        {
+         "type": "vertical",
+         "of": [
+          "outer_left"
+         ]
+        },
+        {
+         "type": "midpoint",
+         "of": [
+          "origin",
+          "under"
+         ]
+        },
+        {
+         "type": "equal",
+         "of": [
+          "outer_right",
+          "outer_left"
+         ]
+        },
+        {
+         "type": "equal",
+         "of": [
+          "rim_right",
+          "rim_left"
+         ]
+        }
+       ],
+       "dimensions": [
+        {
+         "name": "Across",
+         "type": "length",
+         "of": [
+          "under"
+         ],
+         "value": "24 mm"
+        },
+        {
+         "name": "Leg height",
+         "type": "length",
+         "of": [
+          "outer_right"
+         ],
+         "value": "18 mm"
+        },
+        {
+         "name": "Leg thickness",
+         "type": "length",
+         "of": [
+          "rim_right"
+         ],
+         "value": "3 mm"
+        },
+        {
+         "name": "Floor thickness",
+         "type": "distance",
+         "of": [
+          "e",
+          "x_axis"
+         ],
+         "value": "3 mm",
+         "along": "shortest"
+        }
+       ]
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Channel",
+      "feature": {
+       "kind": "extrude",
+       "profiles": {
+        "sketch": "Profile"
+       },
+       "distance": "= params.channel_length"
+      }
+     }
+    ],
+    "expect": {
+     "bodies": 1,
+     "volume_mm3": 12960.0,
+     "volume_within_pct": 0.01
+    },
+    "label": "A cable channel"
+   }
+  },
+  {
+   "tool": "part_get",
+   "args": {
+    "part": "channel",
+    "outline": true
+   }
+  },
+  {
+   "tool": "design_check",
+   "args": {}
+  },
+  {
+   "tool": "export_file",
+   "args": {
+    "format": "step",
+    "part": "channel",
+    "path": "out/channel.step"
+   }
+  }
+ ],
+ "said": "channel: done"
+}

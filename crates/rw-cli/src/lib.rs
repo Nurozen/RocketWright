@@ -7,6 +7,7 @@
 
 pub mod cmd;
 pub mod display;
+pub mod draw3d;
 pub mod forward;
 pub mod legend;
 pub mod mcp;
@@ -14,6 +15,7 @@ pub mod render;
 pub mod render2d;
 pub mod render3d;
 pub mod thrustcurve;
+pub mod userdata;
 
 /// Build provenance: the features this binary was compiled with, sorted,
 /// handed to `$m` as a bracketed list of literals (`concat!` takes literals

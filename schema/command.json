@@ -515,6 +515,295 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_list"
+        },
+        "input": {
+          "$ref": "#/$defs/PartListIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "List the custom parts and where each stands (rw part list)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_get"
+        },
+        "input": {
+          "$ref": "#/$defs/PartGetIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "One custom part: parameters, features with their status, bodies (rw part get)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_names"
+        },
+        "input": {
+          "$ref": "#/$defs/PartNamesIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "The faces, edges, corners, bodies, profiles and frames of a part (rw part names)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_edit"
+        },
+        "input": {
+          "$ref": "#/$defs/PartEditIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Edit a custom part with a batch of ops, all or none (rw part edit)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_measure"
+        },
+        "input": {
+          "$ref": "#/$defs/PartMeasureIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Distances, angles, sizes and mass of a custom part (rw part measure)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_sketch"
+        },
+        "input": {
+          "$ref": "#/$defs/PartSketchIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "How a sketch of a custom part solves, saved or not, also while something in it is dragged, and what a tool makes of it; the app's, for no agent."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "component_faces"
+        },
+        "input": {
+          "$ref": "#/$defs/ComponentFacesIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "The faces of one of the rocket's own components and a mesh to pick them on; the app's, for no agent."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "component_outlines"
+        },
+        "input": {
+          "$ref": "#/$defs/ComponentOutlinesIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "The edges and flat faces of one of the rocket's own components as a sketch of a custom part would project them; the app's, for no agent."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_render"
+        },
+        "input": {
+          "$ref": "#/$defs/PartRenderIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Draw a custom part to an image, whole or cut open (rw part render)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_place"
+        },
+        "input": {
+          "$ref": "#/$defs/PartPlaceIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Put a custom part into the rocket, or put it elsewhere (rw part place)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_import_body"
+        },
+        "input": {
+          "$ref": "#/$defs/PartImportBodyIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Take a STEP file into the project as a fixed body for custom parts (rw part import-body)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_help"
+        },
+        "input": {
+          "$ref": "#/$defs/PartHelpIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "What a feature or a part_edit op takes, with an example (rw part help)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_build"
+        },
+        "input": {
+          "$ref": "#/$defs/PartBuildIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Build every custom part that is pending and keep what came out (rw part build); CLI only, an open project does it by itself."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_draft"
+        },
+        "input": {
+          "$ref": "#/$defs/PartDraftIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Say which parts a person has open with changes of their own; the app's, for no agent."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "snapshot_list"
+        },
+        "input": {
+          "$ref": "#/$defs/SnapshotListIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "The copies of the project from before an agent's turns (rw snapshot list); for a person, not for an agent."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "snapshot_restore"
+        },
+        "input": {
+          "$ref": "#/$defs/SnapshotRestoreIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Put the project back as a copy has it, as one step (rw snapshot restore); for a person, not for an agent."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "cad_doctor"
+        },
+        "input": {
+          "$ref": "#/$defs/CadDoctorIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Check the CAD worker that custom parts need (rw cad doctor)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "engine_design"
         },
         "input": {
@@ -723,6 +1012,10 @@
         "dry_run": {
           "type": "boolean",
           "default": false
+        },
+        "solids": {
+          "type": "boolean",
+          "description": "With `dry_run`: wait until the solids are checked as they would be, and\nreturn what is found in `solids`, and in `diagnostics` all the checks\nwould say. Every new place takes seconds, so ask\nwhere a part comes to rest and not while it moves."
         },
         "label": {
           "type": [
@@ -1332,6 +1625,25 @@
             "inner",
             "outlet"
           ]
+        },
+        {
+          "$ref": "#/$defs/CustomPart",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "part"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "x-anchors": [
+            "fore",
+            "aft",
+            "mid",
+            "cg"
+          ]
         }
       ],
       "description": "One `[c.<id>]` table. Common fields first; the `type` key selects the kind."
@@ -1692,6 +2004,41 @@
           "format": "double",
           "minimum": 0.0,
           "maximum": 1.0
+        },
+        "refractive_index": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How strongly a clear part bends light: 1 for air, about 1.5 for plastic.",
+          "minimum": 1.0,
+          "maximum": 3.0
+        },
+        "tint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`#rrggbb`: the colour light takes on inside a clear part.",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "emission": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`#rrggbb`: the colour it gives off.",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "emission_strength": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How strongly it glows, 1 (the default with `emission`) being as bright\nas white paper in daylight.",
+          "minimum": 0.0
         }
       },
       "description": "Renderer appearance (R2.5). Presets map to PBR materials."
@@ -3621,6 +3968,239 @@
       "description": "A propellant tank (inner component) used by liquid engines (R2.5, R2.7).",
       "x-ui-group": "Tank"
     },
+    "ParamValue": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "A param value: a number, a bool, or a string (`\"140 mm\"`, `\"= expr\"`, or a choice)."
+    },
+    "Mount": {
+      "type": "object",
+      "properties": {
+        "frame": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The part's side: the id of a mate frame of the document, or `fore`,\n`mid`, `aft` or `axis`. By default the point `attach.at`, with the\npart's own axes; with `on` and no `attach.at`, `fore`."
+        },
+        "on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MountTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The other side. By default the anchor `attach.to` names."
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MountOffset"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Moves the part along the axes of the other frame."
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "angle",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Turns the part about the z axis of the other frame."
+        },
+        "flip": {
+          "type": "boolean",
+          "description": "Turns the part half round about its frame's x axis, so that the two z\naxes point against each other: two faces that touch."
+        }
+      },
+      "description": "`mount = { frame = \"f7\", on = \"carrier.f9\", offset = { z = \"0.2 mm\" }, turn,\nflip }`: the part's frame comes to lie on the other one, then is moved,\nturned and flipped in it. The patterns of `instances` and `attach.spin` then\nturn the whole about the rocket's axis.\n\nThe x axis of a component's own frames points aft. The z axis points up for\n`fore`, `mid`, `aft` and `axis`, which are on the component's axis, out of\nthe surface for `outer`, and towards the axis for `bore`."
+    },
+    "MountTarget": {
+      "anyOf": [
+        {
+          "type": "string",
+          "description": "`<id>.<frame>`: `fore`, `mid`, `aft`, `axis`, `bore` or `outer`, or the\nid of a mate frame of another custom part.",
+          "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+        },
+        {
+          "$ref": "#/$defs/MountFace"
+        }
+      ]
+    },
+    "MountFace": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "face": {
+          "type": "string",
+          "description": "Its lasting name."
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The face in words, as it was when it was picked."
+        }
+      },
+      "required": [
+        "component",
+        "face"
+      ],
+      "description": "A face of a component that is no custom part."
+    },
+    "MountOffset": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "y": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "z": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "CustomPart": {
+      "type": "object",
+      "properties": {
+        "document": {
+          "type": "string",
+          "description": "The part document's id.",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ParamValue"
+          },
+          "description": "Values for the document's parameters, in place of its defaults: a\nnumber, a quantity, or an expression over the rocket."
+        },
+        "mass": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "mass",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Mass of one copy, in place of volume times density. (`override.mass`\nis the mass of all copies together.)",
+          "x-ui-group": "Mass"
+        },
+        "mount": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mount"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Joins a frame of the part to a frame of what it sits on. `attach` still\nsays which tube the part is in.",
+          "x-ui-group": "Attachment"
+        }
+      },
+      "required": [
+        "document"
+      ],
+      "description": "A custom part: a part document of the project (`parts/<document>.part.toml`)\nplaced in the rocket. Its shape, volume and centre of mass come from the CAD\nbuild recorded in `parts/parts.lock.toml`; its own +X points aft, and its\nown X axis lies on the component's axis. It never takes part in\naerodynamics and cannot be a `cut`.",
+      "x-ui-group": "Geometry"
+    },
     "ComponentRemoveIn": {
       "type": "object",
       "additionalProperties": false,
@@ -3705,6 +4285,20 @@
               "type": "null"
             }
           ]
+        },
+        "part": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The id of a custom part: only its own problems and, when it is placed,\nthe checks that involve it."
+        },
+        "openings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Holes of `part` to look at from both ends, each the id of the feature that\nmakes it or the name of its round face: whether anything is in the way\nwithin 5 mm of a mouth. Holes marked `keep_clear` are always looked at."
         }
       }
     },
@@ -3768,6 +4362,59 @@
               "type": "null"
             }
           ]
+        },
+        "camera": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PictureFrom"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Another direction than the view's, or a closer look, in the rocket's\naxes: x aft from the nose tip, z up. With this or any field below, and\nfor a rocket with custom parts, the engine draws the picture itself\n(`backend` is `cpu`) to a file of its own under `renders/views/`."
+        },
+        "section": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SectionCut"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "isolate": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Draw only these components, by id. What sits in or on one is not drawn\nwith it."
+        },
+        "hide": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Leave these components out."
+        },
+        "clear": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Draw these components as clear, to see what is behind them."
+        },
+        "look": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PictureLook"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`night` draws the rocket in the dark, lit by those of its parts\nthat have an `emission`. Left out: `studio`."
         }
       },
       "required": [
@@ -3805,6 +4452,100 @@
           "description": "Flat check materials (default for headless and goldens)."
         }
       ]
+    },
+    "PictureFrom": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction from the thing to the eye."
+        },
+        "up": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction that is up in the picture."
+        },
+        "center_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The point in the middle of the picture."
+        },
+        "height_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How much the picture shows from its lower to its upper edge: a small\none is a close look."
+        }
+      },
+      "description": "Where a picture is taken from. What is left out comes from the view and\nfrom what is drawn. There is no perspective: every place has one scale."
+    },
+    "SectionCut": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "through_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "A point the plane goes through; the middle when it is left out."
+        }
+      },
+      "required": [
+        "normal"
+      ],
+      "description": "A cut through what is drawn. The side `normal` points to is taken away and\nthe cut faces are filled."
+    },
+    "PictureLook": {
+      "type": "string",
+      "enum": [
+        "studio",
+        "night"
+      ],
+      "description": "The light a picture is drawn in."
     },
     "LibrarySearchIn": {
       "type": "object",
@@ -3864,7 +4605,8 @@
         "component",
         "material",
         "preset",
-        "motor"
+        "motor",
+        "font"
       ]
     },
     "LibraryShowIn": {
@@ -4197,6 +4939,10 @@
         "dry_run": {
           "type": "boolean",
           "default": false
+        },
+        "confirm_delete": {
+          "type": "boolean",
+          "description": "A person agreed to lose the custom parts, or the most of one, that the\nversion does not have. Needed only where RocketWright cannot ask them."
         }
       },
       "required": [
@@ -4268,6 +5014,17 @@
           },
           "description": "Component ids to export as parts (`stl`, `3mf`, `step`, `dxf`, `svg`),\neach as its own closed solid in millimetres. Empty means the whole\nrocket, which only `ork`, `rasp`, `glb`, `stl`, `3mf` and `csv` hold.\n`include_children`, `merge`, `instances`, `placement` and `bed` choose\nor place parts and need `components`; `tolerance`, `tab_slots`,\n`slot_clearance` and `min_wall` also apply to the whole rocket as\n`stl` or `3mf`; `dry_run` and `approved` apply to every export."
         },
+        "part": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A custom part of the project (`part_list`) to export by itself, whether\nor not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when\nit is flat. It has the values of its document; with the id of one component\nthat places it in `components`, those the component gives it. It is\nwritten where it was drawn unless `placement` is `print`. A STEP file has the part's exact surfaces,\nalso where this build cannot write STEP for components."
+        },
+        "assembly": {
+          "type": "boolean",
+          "description": "One `step` file of all the selected components, or of the whole rocket\nwithout `components`: every copy of each a solid of its own, where the\nrocket has it, named as in `solids` of the result. The one way to export\ncustom parts together with what is around them; it needs the CAD worker.\n`include_children`, `tab_slots` and `slot_clearance` apply."
+        },
         "include_children": {
           "type": "boolean",
           "description": "Also export the parts mounted on and inside each selected component."
@@ -4285,7 +5042,7 @@
               "type": "null"
             }
           ],
-          "description": "Default `one`."
+          "description": "Default `one`. A custom part (`part`) is one."
         },
         "placement": {
           "anyOf": [
@@ -4296,7 +5053,7 @@
               "type": "null"
             }
           ],
-          "description": "Default `print`."
+          "description": "Default `print` for components, `design` for a custom part (`part`):\nwhere it was drawn. `print` lays each body of a custom part on the bed\nwith the side down that is down (-Z) in the drawing, in an `stl` or a\n`3mf`; its `step` file is always `design`."
         },
         "tolerance": {
           "anyOf": [
@@ -4317,7 +5074,7 @@
               "type": "null"
             }
           ],
-          "description": "Largest distance between a curved surface and its facets, e.g.\n`\"0.01 mm\"` (the default); `\"0.001 mm\"` to `\"1 mm\"`."
+          "description": "Largest distance between a curved surface and its facets, e.g.\n`\"0.01 mm\"` (the default; `\"0.02 mm\"` for a custom part);\n`\"0.001 mm\"` to `\"1 mm\"`."
         },
         "tab_slots": {
           "type": [
@@ -4388,7 +5145,7 @@
           },
           "minItems": 3,
           "maxItems": 3,
-          "description": "Printer bed `[x, y, z]`; a solid larger than it in `print` placement\nis reported as a warning. Default `\"256 mm\"` each way."
+          "description": "Printer bed `[x, y, z]`; a solid larger than it in `print` placement\nis reported as a warning. Default `\"256 mm\"` each way; for a custom part\n(`part`) `bed` of `[cad]` in `rocketwright.toml`, when it is there."
         },
         "dry_run": {
           "type": "boolean",
@@ -4481,6 +5238,1194 @@
           "description": "Registry name (`check-report`); absent = list names."
         }
       }
+    },
+    "PartListIn": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "PartGetIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "type": "string",
+          "description": "The part's id (see `part_list`)."
+        },
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only this feature, by id or name."
+        },
+        "outline": {
+          "type": "boolean",
+          "description": "The short form: of each feature its status and, in `values`, the sizes\nthat can be changed, and nothing else of what it holds."
+        },
+        "meshes": {
+          "type": "boolean",
+          "description": "For a program that draws the part: when it is built and its mesh files\nare gone from this computer, they are made again first."
+        }
+      },
+      "required": [
+        "part"
+      ]
+    },
+    "PartNamesIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartNameKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only `face`, `edge`, `vertex`, `body`, `profile` (what a sketch\noutlines) or `frame` (a mate frame)."
+        },
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only what this feature made, by its id or name."
+        },
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only what is on this body."
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only labels that contain this text, in any case."
+        },
+        "offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many to skip: `next_offset` of the page before."
+        },
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1,
+          "description": "At most this many. Default 100.",
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "part"
+      ]
+    },
+    "PartNameKind": {
+      "type": "string",
+      "enum": [
+        "face",
+        "edge",
+        "vertex",
+        "body",
+        "profile",
+        "frame"
+      ],
+      "description": "What `part_names` lists."
+    },
+    "PartEditIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "type": "string",
+          "description": "The part to edit, or with a first op `create_part` the id of a new one:\nlower-case letters, digits and `_`."
+        },
+        "ops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartOp"
+          },
+          "description": "Applied in order, all or none. An op may use what the ones before it\nmade."
+        },
+        "if_revision": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Refuse the call unless the part still has this `revision`\n(`part_get`)."
+        },
+        "expect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartExpect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the result has to be. Nothing is written when it is not."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Build the result and report it, and write nothing.",
+          "default": false
+        },
+        "allow_errors": {
+          "type": "boolean",
+          "description": "Write the result even when it leaves a feature in error that was not\nbefore.",
+          "default": false
+        },
+        "confirm_delete": {
+          "type": "boolean",
+          "description": "A person agreed to lose what this call deletes: the part, or more than\nhalf of its features. Needed only where RocketWright cannot ask them."
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the history step is called."
+        }
+      },
+      "required": [
+        "part",
+        "ops"
+      ]
+    },
+    "PartOp": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "create_part"
+            },
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "description": "Makes the part. Has to come first."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "describe_part"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "description": "Changes the part's name or description."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "delete_part"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "description": "Deletes the part and its file. The only op of its call."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "add_feature"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Left out: its kind and a number."
+            },
+            "after": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Put it after this feature. Left out: at the end."
+            },
+            "before": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Put it before this feature."
+            },
+            "feature": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "Its `kind` and that kind's fields: `part_help` with the kind as the\ntopic gives them and an example. A face, edge, corner or body is\n`{\"face\": \"<name>\"}`, or `{\"face\": \"<label>\"}`, or\n`{\"face\": [x, y, z]}` with a point on it in mm. Items of a sketch\nmay have ids of your own; the reply's `ids` says what they became."
+            }
+          },
+          "required": [
+            "op",
+            "feature"
+          ],
+          "description": "Adds a feature. It gets its id from RocketWright; `ids` of the reply\nsays which."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "change_feature"
+            },
+            "feature": {
+              "type": "string"
+            },
+            "set": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "The fields to change, as in `add_feature`."
+            }
+          },
+          "required": [
+            "op",
+            "feature",
+            "set"
+          ],
+          "description": "Changes some fields of a feature and leaves the others."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "move_feature"
+            },
+            "feature": {
+              "type": "string"
+            },
+            "after": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "before": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "feature"
+          ],
+          "description": "Puts a feature elsewhere in the order. Give `after` or `before`."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "suppress_feature"
+            },
+            "feature": {
+              "type": "string"
+            },
+            "suppressed": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          "required": [
+            "op",
+            "feature"
+          ],
+          "description": "Switches a feature off, or on again with `suppressed: false`."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "delete_feature"
+            },
+            "feature": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "feature"
+          ],
+          "description": "Deletes a feature. One that uses it is then in error."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "rename_feature"
+            },
+            "feature": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "feature",
+            "name"
+          ],
+          "description": "Gives a feature another name. What refers to it stays."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "set_param"
+            },
+            "name": {
+              "type": "string"
+            },
+            "value": true,
+            "kind": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "What it measures: `length`, `angle`, `count` or `ratio`. Needed for\na new one whose value does not tell."
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "add": {
+              "type": "boolean",
+              "description": "Add it although nothing uses it yet."
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "description": "Sets a parameter of the part. `value` is `\"20 mm\"`, a plain number for a\ncount, or an expression. A name the part does not have adds one, when\nsomething in the same call uses it (`\"= params.<name>\"`) or `add` is\ntrue; otherwise the call is refused with the names there are."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "delete_param"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "description": "Deletes a parameter nothing uses."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "edit_sketch"
+            },
+            "feature": {
+              "type": "string"
+            },
+            "entities": {
+              "type": "array",
+              "items": true,
+              "description": "Points, lines, circles and the other things a sketch holds\n(`part_help` topic `sketch`). Each may have an id of your own, which\nlater items and ops can use."
+            },
+            "constraints": {
+              "type": "array",
+              "items": true
+            },
+            "dimensions": {
+              "type": "array",
+              "items": true
+            },
+            "shapes": {
+              "type": "array",
+              "items": true
+            },
+            "remove": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Ids of items to take out."
+            },
+            "set": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "New values of dimensions, by id or name."
+            }
+          },
+          "required": [
+            "op",
+            "feature"
+          ],
+          "description": "Draws in a sketch: removes, then adds, then changes sizes."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "sketch_tool"
+            },
+            "feature": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "`{\"do\": \"trim\", \"of\": \"l3\", \"at\": [10, 0]}`. `part_help` topic\n`sketch_tool` has what each takes."
+            }
+          },
+          "required": [
+            "op",
+            "feature",
+            "tool"
+          ],
+          "description": "Draws a shape in a sketch, or the curves of a DXF or SVG file (import), or\nchanges its curves: trim, split, extend, fillet, chamfer, offset, mirror,\nlinear_pattern, circular_pattern."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "set_appearance"
+            },
+            "on": {
+              "type": "array",
+              "items": true,
+              "description": "What it is for: `[{\"body\": \"<name or label>\"}, {\"face\": ...}]`."
+            },
+            "look": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "`color` (`\"#rrggbb\"`), `roughness`, `metalness`, `transmission`,\n`refractive_index`, `tint`, `emission`, `emission_strength`."
+            }
+          },
+          "required": [
+            "op",
+            "on"
+          ],
+          "description": "Sets how bodies or faces look, and with them the copies a pattern makes\nof them. With `on` alone it takes their look away."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "accept_rebuilt"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "description": "Takes what this CAD version makes of a part whose state is `differs`.\nThe only op of its call."
+        }
+      ],
+      "description": "One change to a part. Features are named by id or by name. A length or\nangle is written with its unit (`\"54 mm\"`) or as an expression\n(`\"= params.width / 2\"`)."
+    },
+    "PartExpect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bodies": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many bodies."
+        },
+        "volume_mm3": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "volume_within_pct": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How far off the volume may be, in percent. Default 1."
+        },
+        "size_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The bounding box's size."
+        },
+        "min_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "within_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How far off the box may be. Default 0.1."
+        },
+        "features": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PartFeatureStatus"
+          },
+          "description": "Status by feature id or name."
+        }
+      },
+      "description": "What an edit has to come to. Leave out what does not matter."
+    },
+    "PartFeatureStatus": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "suppressed",
+        "failed",
+        "unknown"
+      ],
+      "description": "How one feature came out."
+    },
+    "PartMeasureIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "a": {
+          "description": "What to measure, as a reference: `{\"face\": \"<name>\"}`, or its label, or\na point on it (`{\"edge\": [x, y, z]}`, in mm). Left out: the whole part."
+        },
+        "b": {
+          "description": "The distance and angle from `a` to this. Two bodies give their\nclearance."
+        },
+        "density_kg_m3": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "A material's density in kg/m^3, for the mass."
+        }
+      },
+      "required": [
+        "part"
+      ]
+    },
+    "PartSketchIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The sketch, by its id or name. Left out: `sketch` is a new one, which the\npart does not have."
+        },
+        "sketch": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "description": "All of the sketch's fields as the window has them, in the form\n`change_feature` takes; of a new one also `on`, as `part_get` names\nthings. Left out: as the part has them."
+        },
+        "drawing": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only with `drag`, and in place of all else but `part`: the name an\nearlier answer gave its sketch. The session keeps the last few; of one it\ndoes not have it answers `not_found`, and the frame is to be sent whole.\nThe answer to such a frame leaves out `free`, `rules` and `frame`, which\nno drag changes."
+        },
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where a new sketch goes in the feature list, as in `add_feature`: after\nthis feature. The last place when neither is given."
+        },
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tool": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "description": "A tool to use on it, as in `sketch_tool`. `change` of the answer then has\nthe sketch it makes, and `solved` is of that one. Not with `drag`."
+        },
+        "drag": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchDrag"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "place": {
+          "type": "boolean",
+          "description": "Have `frame` worked out also where the part before the sketch must be\nbuilt for it, which takes as long as an edit does, once. What keeps it\nfrom being worked out is then an error. Solving never waits for it\notherwise."
+        }
+      },
+      "required": [
+        "part"
+      ],
+      "description": "Asks how a sketch solves, or what a tool makes of it. Nothing is written.\n\nA request is whole, and its answer names what it was about in `drawing`. The\nframes of a drag then send that name and `drag` and nothing of the sketch:\nonly the first is solved from nothing. The same whole request over and over\nwith another `drag.to` comes to the same, at a higher cost.\n\nTwo lines of `sketch` that are to be perpendicular and are drawn along each\nother are solved from a start where one is turned by a right angle."
+    },
+    "PartSketchDrag": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "of": {
+          "type": "string",
+          "description": "The id of a point or a curve."
+        },
+        "from": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Where a curve was taken hold of. A point is held at itself."
+        },
+        "to": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Where the pointer is."
+        }
+      },
+      "required": [
+        "of",
+        "to"
+      ],
+      "description": "Something held by the pointer. A drag goes on from the last answer as long\nas `of` and `from` stay the same."
+    },
+    "ComponentFacesIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "component": {
+          "type": "string",
+          "description": "The component's id. For one that is a custom part, `part_get` and\n`part_names` have this.",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        }
+      },
+      "required": [
+        "component"
+      ]
+    },
+    "ComponentOutlinesIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "component": {
+          "type": "string",
+          "description": "The component's id. Not one that is a custom part.",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "part": {
+          "type": "string"
+        },
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "These four say which sketch, and where it lies, as in `part_sketch`. What\nis drawn in `sketch` is not looked at."
+        },
+        "sketch": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "component",
+        "part"
+      ],
+      "description": "Asks what of a component can be projected into a sketch. Nothing is written."
+    },
+    "PartRenderIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Left out: `iso`."
+        },
+        "camera": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PictureFrom"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Another direction than the view's, or a closer look, in the part's own\naxes."
+        },
+        "section": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SectionCut"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "isolate": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Draw only these bodies, by name or label."
+        },
+        "hide": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Leave these bodies out."
+        },
+        "clear": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Draw these bodies as clear, to see what is behind them."
+        },
+        "look": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PictureLook"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`night` draws it in the dark, lit by its own faces and bodies with an\n`emission`. Left out: `studio`."
+        },
+        "width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Pixels; 1200 by 800 when both are left out.",
+          "maximum": 4096
+        },
+        "height": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 4096
+        }
+      },
+      "required": [
+        "part"
+      ]
+    },
+    "PartView": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "iso",
+          "description": "From +x, -y and +z."
+        },
+        {
+          "type": "string",
+          "const": "top",
+          "description": "From +z, +y up."
+        },
+        {
+          "type": "string",
+          "const": "bottom",
+          "description": "From -z, +y up."
+        },
+        {
+          "type": "string",
+          "const": "side",
+          "description": "From -y, +z up."
+        },
+        {
+          "type": "string",
+          "const": "front",
+          "description": "From -x, +z up."
+        },
+        {
+          "type": "string",
+          "const": "rear",
+          "description": "From +x, +z up."
+        }
+      ],
+      "description": "The side a picture is taken from."
+    },
+    "PartPlaceIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "type": "string",
+          "description": "The part, as part_list names it.",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The component's id; the part's own when it is left out. When there is\nsuch a component it is changed: what is given here replaces what it\nhas, and the rest of it stays.",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "attach": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Attach"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tube the part is in and where along it. A new component needs it.\n`at` or `radial` for one that is mounted takes its mount away."
+        },
+        "mount": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mount"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Joins a frame of the part to one of what it sits on, for a part that is\nnot simply on the axis of its tube. With a `frame` it takes the `at` of\n`attach` away."
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ParamValue"
+          },
+          "description": "Values for the part's parameters here, by name; those not named keep\nwhat they have, but for a name the part does not have, which goes."
+        },
+        "instances": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Instances"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Several of it, round the axis or along it."
+        },
+        "material": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The mass is the volume times the density of this."
+        },
+        "mass": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "mass",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mass of one, in place of that."
+        },
+        "appearance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Appearance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How it looks, where the part does not say."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "default": false
+        },
+        "solids": {
+          "type": "boolean",
+          "description": "With `dry_run`: wait until the solids are checked with the part there,\nand return in `solids` how it would fit its tube and meet what is near\nit, and in `diagnostics` all the checks would say of the rocket."
+        }
+      },
+      "required": [
+        "part"
+      ]
+    },
+    "PartImportBodyIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The STEP file: absolute, or relative to the project. It is only read."
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What parts call it. Without it, the file's name in lower case with `_`\nfor whatever an id cannot have.",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "replace": {
+          "type": "boolean",
+          "description": "Puts the file in the place of another one the project has under this id.\nThe parts made with that one are then built again.",
+          "default": false
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Read the file and say what is in it, and write nothing.",
+          "default": false
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "PartHelpIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "topic": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A kind of feature (`extrude`), an op of `part_edit` (`add_feature`), or\nanother topic of the list. Left out: the list."
+        },
+        "topics": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Several of them in one call: `[\"sketch\", \"extrude\", \"hole\"]`."
+        },
+        "schema": {
+          "type": "boolean",
+          "description": "Adds the JSON Schema of the kind or op. It is long and says nothing\nthat `fields` does not; it is for programs that make forms of it."
+        }
+      }
+    },
+    "PartBuildIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Answered with the list, as it is afterwards."
+    },
+    "PartDraftIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "parts"
+      ],
+      "description": "The parts a person has open with changes of their own, all of them: the\nlist takes the place of the one before."
+    },
+    "SnapshotListIn": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "SnapshotRestoreIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "As `snapshot_list` has it."
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "confirm_delete": {
+          "type": "boolean",
+          "description": "Somebody agreed that parts the copy does not have are deleted, where\nnobody can be asked."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "CadDoctorIn": {
+      "type": "object"
     },
     "EngineDesignIn": {
       "type": "object",

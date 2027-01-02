@@ -86,6 +86,13 @@
       },
       "description": "Liquid engines and their feed systems (`engines/<id>.rw.toml`), SI,\nwith tank nodes resolved against their `tank` components (M4.4)."
     },
+    "parts": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/EvalPart"
+      },
+      "description": "The project's custom parts by document id, each at its default values,\nplaced or not. Not part of `model_hash`: a part that is not in the\nrocket does not change it. What a placed one comes to is in its\ncomponent's `shape`."
+    },
     "units": {
       "type": "object",
       "additionalProperties": {
@@ -616,6 +623,41 @@
           "format": "double",
           "minimum": 0.0,
           "maximum": 1.0
+        },
+        "refractive_index": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How strongly a clear part bends light: 1 for air, about 1.5 for plastic.",
+          "minimum": 1.0,
+          "maximum": 3.0
+        },
+        "tint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`#rrggbb`: the colour light takes on inside a clear part.",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "emission": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`#rrggbb`: the colour it gives off.",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "emission_strength": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How strongly it glows, 1 (the default with `emission`) being as bright\nas white paper in daylight.",
+          "minimum": 0.0
         }
       },
       "description": "Renderer appearance (R2.5). Presets map to PBR materials."
@@ -1542,6 +1584,20 @@
             "volume",
             "propellant_mass"
           ]
+        },
+        {
+          "$ref": "#/$defs/PlacedPart",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "part"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "A custom part, as far as the part lock knows it."
         }
       ],
       "description": "Shape parameters in SI, tagged by `type` (same spelling as\n[`super::ComponentType`]). Hollow parts carry `id`; solid parts have `id = 0`."
@@ -1640,6 +1696,372 @@
         "hemispherical",
         "ellipsoidal"
       ]
+    },
+    "PartStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "current",
+          "description": "`row` was built from exactly what the project says now."
+        },
+        {
+          "type": "string",
+          "const": "pending",
+          "description": "Something the part is made from has changed since it was last built.\nNo older number is shown in its place."
+        },
+        {
+          "type": "string",
+          "const": "cyclic",
+          "description": "The part uses itself, through the parts it is made with."
+        }
+      ]
+    },
+    "PartSolid": {
+      "type": "object",
+      "properties": {
+        "bodies": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "volume": {
+          "type": "number",
+          "format": "double",
+          "x-unit-dimension": "volume"
+        },
+        "area": {
+          "type": "number",
+          "format": "double",
+          "x-unit-dimension": "area"
+        },
+        "center": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Centre of mass at one density throughout.",
+          "x-unit-dimension": "length"
+        },
+        "inertia": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6,
+          "description": "Inertia tensor about `center` for a density of 1 kg/m^3, in kg*m^2:\nxx, yy, zz, xy, xz, yz, as in the part lock."
+        },
+        "min": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Corners of the bounding box.",
+          "x-unit-dimension": "length"
+        },
+        "max": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "x-unit-dimension": "length"
+        },
+        "frames": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PartFrame"
+          },
+          "description": "Mate frames by the id of their feature."
+        },
+        "looks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartLook"
+          },
+          "description": "Bodies and faces that do not look as the component does."
+        }
+      },
+      "required": [
+        "bodies",
+        "volume",
+        "area",
+        "center",
+        "inertia",
+        "min",
+        "max"
+      ],
+      "description": "The numbers of a built part that a rocket is worked out from: a [`PartRow`]\nwithout what says who built it, so that the same numbers from another CAD\nversion are the same rocket."
+    },
+    "PartFrame": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "x-unit-dimension": "length"
+        },
+        "x": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "z": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "origin",
+        "x",
+        "z"
+      ],
+      "description": "A mate frame. Its y axis is `z` cross `x`."
+    },
+    "PartLook": {
+      "type": "object",
+      "properties": {
+        "bodies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "By the names they have in `part_get`."
+        },
+        "faces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "By their lasting names, as in the mesh files. The copies a pattern made\nof a face are named too."
+        },
+        "look": {
+          "$ref": "#/$defs/Appearance"
+        }
+      },
+      "required": [
+        "look"
+      ],
+      "description": "How some bodies or faces of a built part look. A face looks as the entry\nthat names it says; else as the entry of its body; and what that leaves out,\nor a face with no entry, as the `appearance` of the component."
+    },
+    "PartBox": {
+      "type": "object",
+      "properties": {
+        "min": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "x-unit-dimension": "length"
+        },
+        "max": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "x-unit-dimension": "length"
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "description": "Corners in the part's own axes."
+    },
+    "EvalMount": {
+      "type": "object",
+      "properties": {
+        "on": {
+          "type": "string",
+          "description": "The component the part sits on."
+        },
+        "at": {
+          "type": "string",
+          "description": "The frame there, or the lasting name of the face."
+        },
+        "face": {
+          "type": "boolean",
+          "description": "True when `at` names a face."
+        },
+        "status": {
+          "$ref": "#/$defs/MountStatus"
+        },
+        "pose": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartPose"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Takes a point of the part to where it is before the component's own\nroll and its copies. Only while `status` is `current`; without it the\npart sits where `attach` alone puts it."
+        }
+      },
+      "required": [
+        "on",
+        "at",
+        "status"
+      ],
+      "description": "What a frame of the part is joined to, and where that puts the part."
+    },
+    "MountStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "current"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "pending",
+          "description": "The part, the part it sits on, or the face it sits on is not worked out\nfor what the project says now."
+        },
+        {
+          "type": "string",
+          "const": "invalid",
+          "description": "The mount names what is not there."
+        }
+      ]
+    },
+    "PartPose": {
+      "type": "object",
+      "properties": {
+        "turn": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Row by row."
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "x-unit-dimension": "length"
+        }
+      },
+      "required": [
+        "turn",
+        "at"
+      ],
+      "description": "A rigid turn and move: a point `p` goes to `turn` times `p`, plus `at`."
+    },
+    "PlacedPart": {
+      "type": "object",
+      "properties": {
+        "document": {
+          "type": "string",
+          "description": "The part document's id."
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/EvalParam"
+          },
+          "description": "The parameters the component gives a value of its own."
+        },
+        "status": {
+          "$ref": "#/$defs/PartStatus",
+          "description": "Whether `solid` is there, and why not."
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Names the row of the part lock that is, or would be, current. Absent\nwhen the document or a value cannot be read, or the part is `cyclic`."
+        },
+        "mass": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "Stated mass of one copy.",
+          "x-unit-dimension": "mass"
+        },
+        "solid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSolid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What was built, only when it is current. No older number is ever shown\nin its place."
+        },
+        "last_box": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartBox"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How big it was when it was last built, only while it is `pending`: for\na box to stand in its place on a screen. Nothing is worked out from it,\nand `model_hash` leaves it out."
+        },
+        "mount": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalMount"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where `mount` puts it, for a component that has one."
+        }
+      },
+      "required": [
+        "document",
+        "status"
+      ],
+      "description": "A custom part as one component places it (`type = \"part\"`). In SI and the\npart's own axes: +X aft, with the X axis on the component's axis."
     },
     "EvalStage": {
       "type": "object",
@@ -2722,6 +3144,162 @@
         "radial",
         "depth"
       ]
+    },
+    "EvalPart": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/PartStatus"
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Names the row that would be current: a hash of everything the part is\nmade from. Absent when that cannot be worked out (`cyclic`)."
+        },
+        "row": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartRow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What was built; only when it is current."
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "description": "One custom part at one set of values."
+    },
+    "PartRow": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "The key of the inputs it was built from."
+        },
+        "pin": {
+          "type": "string",
+          "description": "The kernel source that built it."
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Every value and outside shape that went into the key.",
+          "default": {}
+        },
+        "bodies": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "volume": {
+          "type": "number",
+          "format": "double",
+          "x-unit-dimension": "volume"
+        },
+        "area": {
+          "type": "number",
+          "format": "double",
+          "x-unit-dimension": "area"
+        },
+        "center": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Centre of mass at one density throughout.",
+          "x-unit-dimension": "length"
+        },
+        "inertia": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6,
+          "description": "Inertia tensor about `center` for a density of 1 kg/m^3, in kg*m^2:\nxx, yy, zz, xy, xz, yz. The last three are tensor elements, so they\ncarry the minus sign of the products of inertia."
+        },
+        "min": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Corners of the bounding box; both zero for a part with no body.",
+          "x-unit-dimension": "length"
+        },
+        "max": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "x-unit-dimension": "length"
+        },
+        "frames": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PartFrame"
+          },
+          "description": "Mate frames by the id of their feature."
+        },
+        "looks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartLook"
+          },
+          "description": "Bodies and faces that do not look as the component does."
+        },
+        "names": {
+          "$ref": "#/$defs/PartNames"
+        }
+      },
+      "required": [
+        "key",
+        "pin",
+        "bodies",
+        "volume",
+        "area",
+        "center",
+        "inertia",
+        "min",
+        "max",
+        "names"
+      ],
+      "description": "What a custom part came out as: one row of the part lock. In SI units and\nthe part's own axes, rounded when written."
+    },
+    "PartNames": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "hash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "count",
+        "hash"
+      ],
+      "description": "The persistent names of a part's faces, edges and corners, in short: two\nbuilds with the same count and hash have the same set."
     },
     "Diagnostic": {
       "type": "object",

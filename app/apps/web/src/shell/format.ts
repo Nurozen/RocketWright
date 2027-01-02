@@ -27,11 +27,11 @@ export function savedAgo(ms: number | null, now: number): string {
   return `Saved ${d} ${d === 1 ? "day" : "days"} ago`;
 }
 
-/** `Apr 12, 2026` (UTC, so captures are deterministic). */
+/** `Apr 12, 2026`, the day by the person's own clock. A test with a fixed day pins the time zone it runs in. */
 export function formatDate(iso: string | number): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 }
 
 /** Two-digit step number (`Step 04`). */

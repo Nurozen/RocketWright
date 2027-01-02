@@ -18,6 +18,14 @@
 //! When none exists the render fails with an I/O error (exit 2) and a hint.
 //! A render on WebGL2 or a fallback (software) adapter is rejected (I11)
 //! unless `RW_RENDER_ALLOW_SOFTWARE=1`.
+//!
+//! A picture of a custom part ([`part`]), and one of the rocket with custom
+//! parts in it or with something cut, clear or left out ([`rocket`]), asks none
+//! of that. The session makes
+//! a request that stands by itself (S6, C9) and [`crate::draw3d`] draws it in
+//! this process, so an agent has it with no app and no window, and a person's
+//! window is left alone. Its file is named by the request's hash: two pictures
+//! are two files, and the same one again is the same file.
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
@@ -27,10 +35,15 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use rw_api::{
-    ApiError, ApiErrorCode, Camera, RenderBackend, RenderIn, RenderRequest, RenderResult,
-    RenderScheme, View,
+    ApiError, ApiErrorCode, CallCtx, Camera, PartEditOut, PartRenderIn, PartRenderOut,
+    PartStepPicture, PictureFrom, PictureLook, RenderBackend, RenderIn, RenderRequest,
+    RenderResult, RenderScheme, SceneCamera, SectionCut, View,
 };
-use rw_project::Session;
+use rw_model::{EvalShape, EvaluatedModel};
+use rw_project::session::{
+    PartPicture, RocketLook, RocketPicture, Scene, part_picture_shared, rocket_look_shared,
+};
+use rw_project::{Session, SharedSession};
 use serde::{Deserialize, Serialize};
 
 use crate::render::{MAX_EDGE, ManifestEntry, RENDERS_DIR, err, sha256_hex, view_name};
@@ -438,6 +451,224 @@ pub fn run_renderer(
     }
 }
 
+/// Where pictures of custom parts are kept.
+pub const PARTS_DIR: &str = "renders/parts";
+/// The most of them. An agent looks at a part many times before it is right.
+const KEEP: usize = 200;
+
+/// Draws a custom part (`part_render`) and stores the picture.
+pub fn part(s: &mut Session, i: &PartRenderIn, ctx: &CallCtx) -> Result<PartRenderOut, ApiError> {
+    let (out, png) = drawn(s.part_picture(i, ctx)?)?;
+    stored(s, PARTS_DIR, &out.path, png)?;
+    Ok(out)
+}
+
+/// [`part`] on a shared session, its lock free while the part is built and
+/// while it is drawn.
+pub fn part_shared(
+    session: &SharedSession,
+    i: &PartRenderIn,
+    ctx: &CallCtx,
+) -> Result<PartRenderOut, ApiError> {
+    let (out, png) = drawn(part_picture_shared(session, i, ctx)?)?;
+    let mut s = session.lock().unwrap_or_else(|e| e.into_inner());
+    stored(&mut s, PARTS_DIR, &out.path, png)?;
+    Ok(out)
+}
+
+fn drawn(p: PartPicture) -> Result<(PartRenderOut, Vec<u8>), ApiError> {
+    let png = picture(&p.scene)?;
+    let r = p.scene.request;
+    let out = PartRenderOut {
+        path: format!("{PARTS_DIR}/{}.{}.png", p.part, r.name()),
+        part: p.part,
+        revision: p.revision,
+        png_sha256: sha256_hex(&png),
+        width: r.width,
+        height: r.height,
+        camera: taken_from(&r.camera),
+        bodies: p.bodies,
+        notes: p.scene.notes,
+    };
+    Ok((out, png))
+}
+
+/// Where the pictures edits answer with are kept.
+pub const STEPS_DIR: &str = "renders/steps";
+
+/// Puts the picture of the part after the step in what a `part_edit` answers.
+/// Without one the edit is as good, so nothing here fails it.
+pub fn step(s: &mut Session, out: &mut PartEditOut) {
+    if let Some((visual, png)) = s.step_picture(out).and_then(drawn_step)
+        && stored(s, STEPS_DIR, &visual.path, png).is_ok()
+    {
+        out.visual = Some(visual);
+    }
+}
+
+/// [`step`] on a shared session, its lock free while the picture is drawn.
+pub fn step_shared(session: &SharedSession, out: &mut PartEditOut) {
+    let lock = || session.lock().unwrap_or_else(|e| e.into_inner());
+    let picture = lock().step_picture(out);
+    if let Some((visual, png)) = picture.and_then(drawn_step)
+        && stored(&mut lock(), STEPS_DIR, &visual.path, png).is_ok()
+    {
+        out.visual = Some(visual);
+    }
+}
+
+fn drawn_step(p: PartPicture) -> Option<(PartStepPicture, Vec<u8>)> {
+    let png = picture(&p.scene).ok()?;
+    let r = p.scene.request;
+    let cut = r.section.as_ref()?;
+    let visual = PartStepPicture {
+        path: format!("{STEPS_DIR}/{}.{}.png", p.part, r.name()),
+        width: r.width,
+        height: r.height,
+        section: SectionCut {
+            normal: cut.normal,
+            through_mm: Some(cut.normal.map(|n| n * cut.at + 0.0)),
+        },
+        camera: taken_from(&r.camera),
+        marked: r.items.iter().any(|i| !i.marked.is_empty()),
+    };
+    Some((visual, png))
+}
+
+/// The camera as a caller gives it.
+fn taken_from(c: &SceneCamera) -> PictureFrom {
+    PictureFrom {
+        from: Some(c.from),
+        up: Some(c.up),
+        center_mm: Some(c.center),
+        height_mm: Some(c.height),
+    }
+}
+
+/// The PNG of a scene.
+fn picture(scene: &Scene) -> Result<Vec<u8>, ApiError> {
+    let failed = |e: String| err(ApiErrorCode::Internal, format!("drawing: {e}"), None);
+    let raster = crate::draw3d::draw(&scene.request, &scene.meshes).map_err(failed)?;
+    crate::render2d::encode_png(&raster).map_err(|e| failed(e.to_string()))
+}
+
+/// Writes a picture named by its request, and lets the oldest go.
+fn stored(s: &mut Session, dir: &str, path: &str, png: Vec<u8>) -> Result<(), ApiError> {
+    s.write_outputs(&[(path.to_owned(), png)])?;
+    s.prune_pictures(dir, KEEP)?;
+    Ok(())
+}
+
+/// Where pictures of the rocket that the engine draws are kept.
+pub const VIEWS_DIR: &str = "renders/views";
+
+/// Whether [`rocket`] draws what is asked for, and not `rocketwright-render`:
+/// when the picture is to show something of the rocket only the scene can, or
+/// custom parts, which that one does not have.
+pub fn draws_itself(s: &mut Session, i: &RenderIn) -> Result<bool, ApiError> {
+    let asked = i.camera.is_some()
+        || i.section.is_some()
+        || i.look == Some(PictureLook::Night)
+        || [&i.isolate, &i.hide, &i.clear]
+            .iter()
+            .any(|v| !v.is_empty());
+    if i.compare.is_some() {
+        return match asked {
+            false => Ok(false),
+            true => Err(err(
+                ApiErrorCode::InvalidInput,
+                "compare shows the whole rocket from one of the views",
+                Some("leave out camera, section, isolate, hide, clear and look, or compare"),
+            )),
+        };
+    }
+    if asked || !is_3d_view(i.view) {
+        return Ok(asked);
+    }
+    s.catch_up();
+    let (model, _) = s.evaluated(i.config.as_deref())?;
+    Ok(!placed_parts(&model).is_empty())
+}
+
+/// The components that are custom parts.
+fn placed_parts(model: &EvaluatedModel) -> Vec<&str> {
+    (model.components.iter())
+        .filter(|c| !c.cut && matches!(c.shape, EvalShape::Part(_)))
+        .map(|c| c.id.as_str())
+        .collect()
+}
+
+/// Draws the rocket with its custom parts, whole or not (`render`).
+pub fn rocket(s: &mut Session, i: &RenderIn, ctx: &CallCtx) -> Result<RenderResult, ApiError> {
+    let size = image_size(i.width, i.height)?;
+    let (out, png) = drawn_rocket(i.view, s.rocket_look(i, size, ctx)?)?;
+    stored(s, VIEWS_DIR, &out.path, png)?;
+    Ok(out)
+}
+
+/// [`rocket`] on a shared session, its lock free while parts are built and
+/// while it is drawn.
+pub fn rocket_shared(
+    session: &SharedSession,
+    i: &RenderIn,
+    ctx: &CallCtx,
+) -> Result<RenderResult, ApiError> {
+    let size = image_size(i.width, i.height)?;
+    let (out, png) = drawn_rocket(i.view, rocket_look_shared(session, i, size, ctx)?)?;
+    let mut s = session.lock().unwrap_or_else(|e| e.into_inner());
+    stored(&mut s, VIEWS_DIR, &out.path, png)?;
+    Ok(out)
+}
+
+fn drawn_rocket(view: View, look: RocketLook) -> Result<(RenderResult, Vec<u8>), ApiError> {
+    let RocketPicture {
+        scene,
+        model,
+        geometry,
+        drawn,
+        reach,
+    } = look.picture()?;
+    let png = picture(&scene)?;
+    let r = scene.request;
+    // The legend tells of what is in the picture and nothing else.
+    let mut legend = crate::legend::legend(&model, &geometry, view, true);
+    legend.components.retain(|c| drawn.contains(&c.id));
+    for c in &mut legend.components {
+        if let Some(r) = reach.get(&c.id) {
+            [c.r_inner, c.r_outer] = r.map(crate::legend::clean);
+        }
+    }
+    let there = |id: &String| drawn.contains(id);
+    (legend.relations).retain(|r| there(&r.component) && there(&r.other));
+    let config = model.config.clone().unwrap_or_else(|| "default".into());
+    let c = &r.camera;
+    let away = 2.0 * c.height;
+    let metres = |v: [f64; 3]| v.map(|x| x / 1000.0);
+    let out = RenderResult {
+        view,
+        path: format!("{VIEWS_DIR}/{config}.{}.{}.png", view_name(view), r.name()),
+        svg_path: None,
+        png_sha256: sha256_hex(&png),
+        width: r.width,
+        height: r.height,
+        camera: Camera {
+            position: metres([0, 1, 2].map(|k| c.center[k] + away * c.from[k])),
+            target: metres(c.center),
+            up: c.up,
+            orthographic: true,
+            fov_deg: None,
+            ortho_height: Some(c.height / 1000.0),
+        },
+        backend: RenderBackend::Cpu,
+        adapter: None,
+        model_hash: model.model_hash,
+        legend: Some(legend),
+        taken_from: Some(taken_from(c)),
+        notes: scene.notes,
+    };
+    Ok((out, png))
+}
+
 fn timeout_from_env() -> Duration {
     std::env::var(ENV_TIMEOUT)
         .ok()
@@ -475,6 +706,13 @@ pub fn render(s: &mut Session, i: &RenderIn) -> Result<RenderResult, ApiError> {
         None => (None, Vec::new()),
     };
     let legend = crate::legend::legend(&model, &rw_geom::build(&model), i.view, explode > 0.0);
+    let notes = match placed_parts(&model) {
+        parts if parts.is_empty() => Vec::new(),
+        parts => vec![format!(
+            "the custom parts are not in this picture ({}): a comparison has none",
+            parts.join(", ")
+        )],
+    };
     let config = model.config.clone().unwrap_or_else(|| "default".into());
     let suffix = if i.compare.is_some() { ".compare" } else { "" };
     let path = format!("{RENDERS_DIR}/{config}.{}{suffix}.png", view_name(i.view));
@@ -521,11 +759,19 @@ pub fn render(s: &mut Session, i: &RenderIn) -> Result<RenderResult, ApiError> {
         adapter: Some(r.adapter),
         model_hash,
         legend: Some(legend),
+        taken_from: None,
+        notes,
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use rw_api::{SceneItem, ScenePaper, ScenePlane, ScenePose, SceneRequest, SceneStyle};
+    use rw_model::components::appearance::resolve;
+    use rw_part::mesh::{Face, MeshFile};
+
     use super::*;
 
     const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -660,6 +906,66 @@ mod tests {
         let out = format!("noise\n{{not json\n{line}\n\n");
         assert_eq!(parse_reply(&out), Some(r));
         assert_eq!(parse_reply("nothing"), None);
+    }
+
+    /// Whoever explains the colour of what changed has to know whether the
+    /// picture has any.
+    #[test]
+    fn a_step_picture_says_whether_it_marks_anything() {
+        let sheet = MeshFile {
+            positions: vec![[-4.0, 0.0, -4.0], [4.0, 0.0, -4.0], [0.0, 0.0, 4.0]],
+            normals: vec![[0.0, -1.0, 0.0]; 3],
+            triangles: vec![[0, 1, 2]],
+            faces: vec![Face {
+                triangles: 0..1,
+                name: "cut".into(),
+                label: String::new(),
+            }],
+            ..MeshFile::default()
+        };
+        let drawn = |marked: &[&str]| {
+            let request = SceneRequest {
+                schema: Default::default(),
+                width: 64,
+                height: 64,
+                camera: SceneCamera {
+                    from: [0.0, -1.0, 0.0],
+                    up: [0.0, 0.0, 1.0],
+                    center: [0.0; 3],
+                    height: 12.0,
+                },
+                section: Some(ScenePlane {
+                    normal: [0.0, -1.0, 0.0],
+                    at: 1.0,
+                }),
+                items: vec![SceneItem {
+                    name: "sheet".into(),
+                    mesh: "sheet".into(),
+                    pose: ScenePose::HERE,
+                    look: resolve(None),
+                    faces: BTreeMap::new(),
+                    marked: marked.iter().map(|m| (*m).to_owned()).collect(),
+                    style: SceneStyle::Solid,
+                }],
+                look: PictureLook::Studio,
+                paper: ScenePaper::Dark,
+            };
+            let meshes = BTreeMap::from([("sheet".to_owned(), sheet.clone())]);
+            let scene = Scene {
+                request,
+                meshes,
+                notes: Vec::new(),
+            };
+            let picture = PartPicture {
+                scene,
+                part: "p".into(),
+                revision: String::new(),
+                bodies: Vec::new(),
+            };
+            drawn_step(picture).unwrap().0.marked
+        };
+        assert!(drawn(&["cut"]));
+        assert!(!drawn(&[]));
     }
 
     #[test]

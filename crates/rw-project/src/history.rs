@@ -7,7 +7,8 @@
 //! - **A step per snapshot-tree change** (D3): [`History::record`] returns
 //!   `None` when the tree equals the head's tree, so a no-op mutation, a
 //!   forwarded CLI write and the watcher event it triggers, and a replayed
-//!   FSEvents notification all collapse into at most one step.
+//!   FSEvents notification all collapse into at most one step. A restore that
+//!   moves the history asks for its step all the same ([`StepMeta::same`]).
 //! - **CAS**: every step is a `commit_as` on `refs/rw/history` whose first
 //!   parent must be the current head (`ExistingMustMatch`); a lost race
 //!   re-reads the head and retries, so concurrent writers never lose or
@@ -30,8 +31,10 @@ use std::path::{Path, PathBuf};
 use gix::ObjectId;
 use gix::objs::{Tree, tree};
 use gix::refs::transaction::PreviousValue;
-use rw_api::{FileChange, FileStatus, HistoryStep, Origin, Revision, StepMetrics};
+use rw_api::{FileChange, FileStatus, HistoryStep, Origin, PartStepRecord, Revision, StepMetrics};
 use serde::{Deserialize, Serialize};
+
+use crate::text;
 
 /// The linear step ref.
 pub const HISTORY_REF: &str = "refs/rw/history";
@@ -44,9 +47,12 @@ pub const STEPS_JSONL: &str = ".rw/history/steps.jsonl";
 
 const STEP_TRAILER: &str = "Rw-Step: ";
 const REV_TRAILER: &str = "Rw-Rev: ";
+/// The files [`StepMeta::unread`] names, as a JSON list; absent when none.
+const UNREAD_TRAILER: &str = "Rw-Unread: ";
 const CAS_ATTEMPTS: u32 = 50;
 
-/// A snapshot: project-relative path → file text.
+/// A snapshot: project-relative path → file text ([`crate::text`]; the blobs
+/// are the files byte for byte).
 pub type Snapshot = BTreeMap<String, String>;
 
 #[derive(Debug, thiserror::Error)]
@@ -72,9 +78,18 @@ pub struct StepMeta {
     pub thread: Option<String>,
     pub tool: Option<String>,
     pub tool_call: Option<String>,
+    pub kind: Option<String>,
     pub title: String,
+    pub parts: Vec<PartStepRecord>,
+    /// [`HistoryStep::copied_after`].
+    pub copied_after: Option<u32>,
     pub model_hash: String,
     pub metrics: StepMetrics,
+    /// Files that were there and are not in the step, since they did not parse
+    /// and no step before it has them.
+    pub unread: Vec<String>,
+    /// Record it although the files are the head's.
+    pub same: bool,
     /// Unix seconds and the RFC 3339 form ([`crate::clock`]).
     pub time: (i64, String),
 }
@@ -180,6 +195,16 @@ impl History {
         Ok(step)
     }
 
+    /// The files that were there at commit `id` and are not in it
+    /// ([`StepMeta::unread`]).
+    pub fn unread(&self, id: ObjectId) -> Result<Vec<String>, HistoryError> {
+        let msg = self.commit_message(id)?;
+        let line = (msg.lines().skip(1)).find_map(|l| l.strip_prefix(UNREAD_TRAILER));
+        Ok(line
+            .and_then(|l| serde_json::from_str(l).ok())
+            .unwrap_or_default())
+    }
+
     // ---- trees ------------------------------------------------------------------
 
     fn write_tree(&self, files: &Snapshot) -> Result<ObjectId, HistoryError> {
@@ -195,7 +220,7 @@ impl History {
                         .insert(rest.to_string(), text.clone());
                 }
                 None => {
-                    let id = repo.write_blob(text.as_bytes()).map_err(git)?.detach();
+                    let id = repo.write_blob(text::bytes(text)).map_err(git)?.detach();
                     blobs.insert(path.clone(), id);
                 }
             }
@@ -273,7 +298,7 @@ impl History {
         let mut out = Snapshot::new();
         for (path, oid) in self.tree_blobs(tree)? {
             let blob = repo.find_blob(oid).map_err(git)?;
-            out.insert(path, String::from_utf8_lossy(&blob.data).into_owned());
+            out.insert(path, text::decode(&blob.data));
         }
         Ok(out)
     }
@@ -294,7 +319,8 @@ impl History {
 
     // ---- recording --------------------------------------------------------------
 
-    /// Records `files` as a new step unless the tree equals the head's (D3).
+    /// Records `files` as a new step unless the tree equals the head's (D3) and
+    /// `meta` does not ask for one all the same.
     pub fn record(
         &self,
         files: &Snapshot,
@@ -307,7 +333,7 @@ impl History {
             let head = self.head()?;
             let (seq, prev_blobs) = match head {
                 Some(h) => {
-                    if self.commit_tree(h)? == tree {
+                    if !meta.same && self.commit_tree(h)? == tree {
                         return Ok(None);
                     }
                     let prev = self.step_of(h)?;
@@ -347,15 +373,27 @@ impl History {
                 thread: meta.thread.clone(),
                 tool: meta.tool.clone(),
                 tool_call: meta.tool_call.clone(),
+                kind: meta.kind.clone(),
                 title: meta.title.clone(),
                 files: changes,
+                parts: meta.parts.clone(),
+                copied_after: meta.copied_after,
                 model_hash: meta.model_hash.clone(),
                 metrics: meta.metrics.clone(),
                 rev: None,
             };
             let record =
                 serde_json::to_string(&step).map_err(|e| HistoryError::Invalid(e.to_string()))?;
-            let message = format!("{}\n\n{STEP_TRAILER}{record}\n", one_line(&meta.title));
+            let unread = match meta.unread.is_empty() {
+                true => String::new(),
+                false => serde_json::to_string(&meta.unread)
+                    .map(|l| format!("{UNREAD_TRAILER}{l}\n"))
+                    .map_err(|e| HistoryError::Invalid(e.to_string()))?,
+            };
+            let message = format!(
+                "{}\n\n{unread}{STEP_TRAILER}{record}\n",
+                one_line(&meta.title)
+            );
             let sig = signature_time(meta.time.0);
             let mut buf = gix::date::parse::TimeBuf::default();
             let sref = sig.to_ref(&mut buf);
@@ -376,6 +414,56 @@ impl History {
                 Err(e) => return Err(git(e)),
             }
         }
+    }
+
+    /// Waits until the head step is on the disk itself: its commit, its
+    /// trees, the files it changed, and the ref. gix leaves that to the
+    /// system, which may lose the last few seconds in a power cut; a
+    /// journaled commit drops its own copy of the text only after this.
+    pub(crate) fn sync_head(&self) -> Result<(), HistoryError> {
+        let Some(head) = self.head()? else {
+            return Ok(());
+        };
+        let tree = self.commit_tree(head)?;
+        let before = match self.commit_first_parent(head)? {
+            Some(p) => self.tree_blobs(self.commit_tree(p)?)?,
+            None => BTreeMap::new(),
+        };
+        let mut ids = vec![head];
+        self.tree_ids(tree, &mut ids)?;
+        for (path, id) in self.tree_blobs(tree)? {
+            if before.get(&path) != Some(&id) {
+                ids.push(id);
+            }
+        }
+        let git_dir = self.repo().git_dir().to_path_buf();
+        let mut dirs = std::collections::BTreeSet::new();
+        for id in ids {
+            let hex = id.to_string();
+            let dir = git_dir.join("objects").join(&hex[..2]);
+            sync_file(&dir.join(&hex[2..]))?;
+            dirs.insert(dir);
+        }
+        let r = git_dir.join(HISTORY_REF);
+        sync_file(&r)?;
+        dirs.extend(r.parent().map(Path::to_path_buf));
+        dirs.insert(git_dir.join("objects"));
+        for d in &dirs {
+            crate::fsutil::sync_dir(d);
+        }
+        Ok(())
+    }
+
+    /// The ids of `tree` and every tree in it.
+    fn tree_ids(&self, tree: ObjectId, out: &mut Vec<ObjectId>) -> Result<(), HistoryError> {
+        out.push(tree);
+        let repo = self.repo();
+        let t = repo.find_tree(tree).map_err(git)?;
+        let decoded = t.decode().map_err(git)?;
+        for e in decoded.entries.iter().filter(|e| e.mode.is_tree()) {
+            self.tree_ids(e.oid.to_owned(), out)?;
+        }
+        Ok(())
     }
 
     fn append_step(&self, step: &HistoryStep) -> Result<(), HistoryError> {
@@ -615,6 +703,15 @@ impl History {
 }
 
 pub mod compare;
+
+/// Syncs a file's content; one that is not there (packed) is passed over.
+fn sync_file(path: &Path) -> std::io::Result<()> {
+    match std::fs::File::open(path) {
+        Ok(f) => f.sync_all(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
 
 fn one_line(s: &str) -> String {
     s.lines().next().unwrap_or("").trim().to_string()

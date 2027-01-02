@@ -53,16 +53,43 @@ export interface SidecarStartOptions {
  * The SDK's per-request timeout is 60 s. A part export, or the preview of
  * one, can take longer (ten solids at up to 5 s each, plus STEP's mesh
  * pass; R3.5), and the sidecar keeps computing after the client gives up,
- * so the caller would see a timeout for work that then lands. Those tools
- * get 300 s; every other call keeps the SDK default.
+ * so the caller would see a timeout for work that then lands. A tool that may
+ * have custom parts built first, or ask how they fit (`builds_parts` in
+ * `rw-project`), waits for the CAD worker, up to 120 s a part. Those tools get
+ * 300 s; every other call keeps the SDK default.
  */
 export const LONG_TOOL_TIMEOUT_MS = 300_000;
-const LONG_TOOLS: ReadonlySet<string> = new Set(["export_file", "export_preview"]);
+const LONG_TOOLS: ReadonlySet<string> = new Set([
+  "design_check",
+  "export_file",
+  "export_preview",
+  "part_edit",
+  "part_get",
+  "part_names",
+  "component_faces",
+  "component_outlines",
+  "part_measure",
+  "part_sketch",
+  "part_render",
+  "part_place",
+  "part_import_body",
+  "render",
+  "model_patch",
+  "project_rename",
+  "component_add",
+  "component_remove",
+  "component_move",
+  "history_restore",
+  "snapshot_restore",
+]);
 
 /** The SDK request options for one tool call, chosen by tool name (`undefined`: the SDK default). */
 export function toolRequestOptions(name: string): { timeout: number } | undefined {
   return LONG_TOOLS.has(name) ? { timeout: LONG_TOOL_TIMEOUT_MS } : undefined;
 }
+
+/** `MESH_PIECE` in `crates/rw-cli/src/mcp/server.rs`. */
+const MESH_PIECE = 6 << 20;
 
 /** Narrow surface the HTTP MCP proxy needs (lets tests wrap or count calls). */
 export interface SidecarLike {
@@ -165,6 +192,21 @@ export class SidecarClient implements SidecarLike {
     const first = r.contents[0];
     if (first === undefined || !("text" in first)) throw new Error(`${uri}: no text contents`);
     return JSON.parse(first.text) as unknown;
+  }
+
+  /** A mesh file the sidecar holds only in memory, piece by piece (`mesh_piece` in `rw-cli`); `undefined` when it has none. */
+  async readMesh(key: string): Promise<Buffer | undefined> {
+    const pieces: Buffer[] = [];
+    for (let from = 0; ; ) {
+      const uri = `rw://internal/part-mesh/${key}/${from}`;
+      const r = await this.c.readResource({ uri }, { cacheMode: "bypass" }).catch(() => undefined);
+      const first = r?.contents[0];
+      if (first === undefined || !("blob" in first)) return undefined;
+      const piece = Buffer.from(first.blob, "base64");
+      pieces.push(piece);
+      from += piece.length;
+      if (piece.length < MESH_PIECE) return Buffer.concat(pieces);
+    }
   }
 
   /** `notifications/resources/updated` from the sidecar; returns an unsubscribe. */

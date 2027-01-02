@@ -17,6 +17,9 @@
 //!   lines kept (runs of blank lines collapse to one), trailing comments as
 //!   ` # ...`, one-line arrays and inline tables re-spaced, TOML 1.0 output.
 //!
+//! A part document has one text for what it says, written by
+//! `rw_part::document`; the part lock is left as it is.
+//!
 //! Formatting is idempotent (`tests/fmt_idempotent.rs`) and never changes the
 //! model: the output is re-parsed and compared before it is returned.
 
@@ -24,9 +27,9 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use rw_model::diag::{self, Diagnostic};
-use rw_model::source::{DocKind, doc_kind, parse_source};
+use rw_model::source::{DocKind, SourceKind, doc_kind, parse_lock, parse_source, source_kind};
 use rw_model::{ConfigDoc, EngineDoc, ProjectManifest, RocketDoc, SimDoc, SourceDoc};
-use rw_units::{Parsed, lookup, parse_parts, parse_unit};
+pub use rw_units::normalize_quantity;
 use serde_json::{Map, Value as Json};
 use toml_edit::{Array, DocumentMut, Formatted, Item, KeyMut, Table, Value};
 
@@ -38,6 +41,16 @@ use crate::tomlpatch::to_toml10_string;
 /// Formats one source file (TOML or its JSON twin). Files that do not parse
 /// are not formatted; their diagnostics are returned.
 pub fn format_text(path: &str, text: &str) -> Result<String, Vec<Diagnostic>> {
+    match source_kind(path) {
+        Some(SourceKind::Part) => return rw_part::document::format_text(path, text),
+        // Written by RocketWright alone, in its own order.
+        Some(SourceKind::PartLock) => {
+            return parse_lock(path, text).map(|_| text.to_owned());
+        }
+        // Another program's file.
+        Some(SourceKind::Body) => return Ok(text.to_owned()),
+        Some(SourceKind::Rocket(..)) | None => {}
+    }
     let before = parse_source(path, text)?;
     let Some(kind) = doc_kind(path) else {
         return Err(vec![internal(path, "not a source file")]);
@@ -113,71 +126,6 @@ fn split_head(prefix: &str) -> (String, String) {
 pub fn format_json(kind: DocKind, v: &mut Json) {
     let f = Fmt { root: schema(kind) };
     f.json(v, Some(f.root));
-}
-
-/// The canonical spelling of a quantity string (`"54mm"` → `"54 mm"`), or
-/// `None` when it is already canonical, an expression, or not a quantity
-/// with a unit. The result parses to exactly the same number and unit.
-pub fn normalize_quantity(s: &str) -> Option<String> {
-    let t = s.trim();
-    if t.starts_with('=') {
-        return None;
-    }
-    let parsed = parse_parts(t).ok()?;
-    parsed.unit?;
-    // The longest prefix that is a bare number, with a unit after it.
-    let split = t
-        .char_indices()
-        .rev()
-        .map(|(i, _)| i)
-        .filter(|&i| i > 0)
-        .find(|&i| {
-            let (num, unit) = t.split_at(i);
-            !unit.trim().is_empty()
-                && parse_unit(unit).is_ok()
-                && matches!(parse_parts(num), Ok(Parsed { unit: None, .. }))
-        });
-    let (num, unit) = t.split_at(split?);
-    let num = num.split_whitespace().collect::<Vec<_>>().join(" ");
-    let out = format!("{num} {}", canonical_unit(unit)?);
-    (out != s && parse_parts(&out).ok()? == parsed).then_some(out)
-}
-
-// ---- units ----------------------------------------------------------------------
-
-/// Characters of a unit symbol (as in the `rw-units` parser).
-fn is_symbol_char(c: char) -> bool {
-    c.is_alphabetic() || matches!(c, '%' | '°' | 'µ' | 'μ' | '_')
-}
-
-/// Rewrites a unit expression with canonical symbols and ASCII operators,
-/// without spaces (`kg / m³` → `kg/m^3`).
-fn canonical_unit(u: &str) -> Option<String> {
-    fn flush(sym: &mut String, out: &mut String) -> Option<()> {
-        if !sym.is_empty() {
-            out.push_str(lookup(sym)?.symbol);
-            sym.clear();
-        }
-        Some(())
-    }
-    let mut out = String::new();
-    let mut sym = String::new();
-    for c in u.chars() {
-        if is_symbol_char(c) {
-            sym.push(c);
-            continue;
-        }
-        flush(&mut sym, &mut out)?;
-        match c {
-            '·' => out.push('*'),
-            '²' => out.push_str("^2"),
-            '³' => out.push_str("^3"),
-            c if c.is_whitespace() => {}
-            c => out.push(c),
-        }
-    }
-    flush(&mut sym, &mut out)?;
-    Some(out)
 }
 
 /// The typed JSON of a document with every quantity string in canonical

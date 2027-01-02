@@ -6,6 +6,7 @@ fn ctx(origin: Origin) -> CallCtx {
     CallCtx {
         origin,
         thread: Some("t1".into()),
+        turn: None,
         tool_call: Some("tc1".into()),
         label: None,
     }
@@ -301,7 +302,7 @@ fn open_records_an_initial_snapshot_once() {
     let s = Session::open(d.path(), SessionOptions::writer()).unwrap();
     let steps = s.steps().unwrap();
     assert_eq!(steps.len(), 1);
-    assert_eq!(steps[0].title, "Initial snapshot");
+    assert_eq!(steps[0].title, "Project opened");
     assert_eq!(steps[0].origin, Origin::Watcher);
     assert_eq!(steps[0].files.len(), 5);
     assert_eq!(steps[0].model_hash, s.model().model_hash);
@@ -943,6 +944,35 @@ fn validate_and_design_check() {
     );
 }
 
+/// The name of a copy of a component is made from its id, and no other component
+/// can have it, as long as every id is one.
+#[test]
+fn an_id_written_by_hand_has_to_be_one() {
+    let d = project("sess-id");
+    let rocket = d.path().join("rocket.rw.toml");
+    let text = std::fs::read_to_string(&rocket).unwrap();
+    let more = "\n[c.fins-2]\ntype = \"mass_component\"\nmass = \"1 g\"\nlength = \"5 mm\"\n\
+                od = \"5 mm\"\nattach = { to = \"body.fore\", at = \"fore\" }\n";
+    std::fs::write(&rocket, format!("{text}{more}")).unwrap();
+    let mut s = Session::open(d.path(), SessionOptions::read_only()).unwrap();
+    let c = ctx(Origin::Cli);
+    let validate = Command::ProjectValidate(ProjectValidateIn::default());
+    let Response::ProjectValidate(v) = s.execute(&validate, &c).unwrap() else {
+        panic!()
+    };
+    assert!(!v.ok);
+    for found in [&v.diagnostics, &s.report().diagnostics] {
+        let of = found.iter().filter(|d| d.code == "RW-E009");
+        let [d] = &of.collect::<Vec<_>>()[..] else {
+            panic!("{found:?}")
+        };
+        assert_eq!(
+            (d.path.as_deref(), d.file.as_deref()),
+            (Some("/c/fins-2"), Some("rocket.rw.toml"))
+        );
+    }
+}
+
 // ---- REV-core (final review) -------------------------------------------------
 
 /// Item 1: an editor undo back to tool-written content is adopted, not
@@ -1182,6 +1212,46 @@ fn prune_outputs_keeps_the_newest_per_prefix() {
         .prune_outputs("renders/window", "plot_render.", 0)
         .unwrap_err();
     assert_eq!(e.code, ApiErrorCode::Locked);
+}
+
+#[test]
+fn prune_pictures_leaves_what_the_engine_did_not_name() {
+    let d = project("prune-pictures");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let dir = "renders/parts";
+    let names = [
+        "rail.0123456789abcdef.png",
+        "tip.fedcba9876543210.png",
+        "photo.png",
+        "rail.of-the-bench.png",
+    ];
+    let files: Vec<(String, Vec<u8>)> = names
+        .iter()
+        .map(|n| (format!("{dir}/{n}"), n.as_bytes().to_vec()))
+        .collect();
+    s.write_outputs(&files).unwrap();
+    assert_eq!(s.prune_pictures(dir, 1).unwrap().len(), 1);
+    assert_eq!(s.prune_pictures(dir, 0).unwrap().len(), 1);
+    for n in &names[2..] {
+        assert!(d.path().join(dir).join(n).is_file(), "{n}");
+    }
+}
+
+/// A project may come with a link in it, to a folder of the user's own.
+#[cfg(unix)]
+#[test]
+fn nothing_outside_the_project_is_pruned() {
+    let d = project("prune-link");
+    let theirs = TempDir::new("prune-theirs");
+    let old = theirs.path().join("plot.0123456789abcdef.png");
+    std::fs::write(&old, "theirs").unwrap();
+    std::fs::create_dir_all(d.path().join("renders")).unwrap();
+    std::os::unix::fs::symlink(theirs.path(), d.path().join("renders/parts")).unwrap();
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    assert_eq!(s.prune_pictures("renders/parts", 0).unwrap(), [""; 0]);
+    let same = s.prune_outputs("renders/parts", "plot.", 0).unwrap();
+    assert_eq!(same, [""; 0]);
+    assert!(old.exists());
 }
 
 // ---- run_delete -------------------------------------------------------------

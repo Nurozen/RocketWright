@@ -1,0 +1,108 @@
+Let the caller name the system a STEP file comes from.
+
+Upstream writes its product name into every STEP header: as the originating
+system, as the preprocessor version, and as the description when none is
+given. RocketWright's files are not SolidCraft's, and LICENSE-BRAND does not
+let another product go out under that name.
+
+- StepHeader gains `originating_system`, written as given.
+- The preprocessor version, which names the program that wrote the file,
+  becomes the writer's own crate name, `solidcore-step`.
+- An empty description is written empty, as the other empty fields are.
+
+The preprocessor version is also how the reader knows a file this kernel
+wrote (a surface model of closed shells is then a surface, not the solid it
+encloses), so it stays a constant, and the reader still knows the files
+SolidCraft itself writes by their old name.
+
+diff --git a/crates/kernel-api/src/step_export.rs b/crates/kernel-api/src/step_export.rs
+index 12be232..f938475 100644
+--- a/crates/kernel-api/src/step_export.rs
++++ b/crates/kernel-api/src/step_export.rs
+@@ -71,8 +71,10 @@ pub struct StepHeader {
+     pub author: String,
+     /// FILE_NAME organization.
+     pub organization: String,
+-    /// FILE_DESCRIPTION text; `SolidCraft model` when empty.
++    /// FILE_DESCRIPTION text.
+     pub description: String,
++    /// FILE_NAME originating system: the program the model comes from, empty when not stated.
++    pub originating_system: String,
+     /// The AP242 edition a STEP file declares (IGES has none).
+     pub edition: Ap242Edition,
+ }
+diff --git a/crates/kernel-solidcore/src/step_out.rs b/crates/kernel-solidcore/src/step_out.rs
+index cc0f546..8435349 100644
+--- a/crates/kernel-solidcore/src/step_out.rs
++++ b/crates/kernel-solidcore/src/step_out.rs
+@@ -21,7 +21,8 @@ pub type ExportBody<'a> = solidcraft_kernel_api::step_export::ExportBody<'a, Bod
+ pub type ExportProduct<'a> = solidcraft_kernel_api::step_export::ExportProduct<'a, Body>;
+ pub use solidcraft_kernel_api::step_export::{Ap242Edition, CurveSet, SetCurve, StepExport, StepHeader};
+ 
+-/// The header solidcore-step writes: SolidCraft as the program and system that wrote the file.
++/// The header solidcore-step writes: the caller's, with the writer's own name as the program that
++/// wrote the file.
+ fn product_header(h: &StepHeader) -> product::Header {
+     product::Header {
+         part_number: h.part_number.clone(),
+@@ -30,9 +31,9 @@ fn product_header(h: &StepHeader) -> product::Header {
+         time_stamp: h.time_stamp.clone(),
+         author: h.author.clone(),
+         organization: h.organization.clone(),
+-        description: if h.description.is_empty() { "SolidCraft model".into() } else { h.description.clone() },
++        description: h.description.clone(),
+         preprocessor_version: product::PREPROCESSOR.into(),
+-        originating_system: "SolidCraft".into(),
++        originating_system: h.originating_system.clone(),
+         edition: h.edition,
+     }
+ }
+@@ -1359,8 +1360,8 @@ mod tests {
+         assert!((area - want).abs() < 1e-6 * want, "{area} vs {want}");
+         // The same surface model in another system's file is the solid it encloses, as other
+         // systems read a closed shell: pi r^2 h.
+-        assert_eq!(text.matches("'SolidCraft','SolidCraft'").count(), 1, "{text}");
+-        let foreign = text.replacen("'SolidCraft','SolidCraft'", "'Other','Other'", 1);
++        assert_eq!(text.matches("'solidcore-step',''").count(), 1, "{text}");
++        let foreign = text.replacen("'solidcore-step',''", "'Other','Other'", 1);
+         let read = crate::step_import(&foreign).unwrap();
+         assert_eq!(read.bodies.len(), 1, "{:?}", read.warnings);
+         assert!(!read.bodies[0].body.is_surface(), "another system's closed shell is a solid");
+diff --git a/solidcore/crates/solidcore-step/src/topology.rs b/solidcore/crates/solidcore-step/src/topology.rs
+index 4836a99..ac7dba6 100644
+--- a/solidcore/crates/solidcore-step/src/topology.rs
++++ b/solidcore/crates/solidcore-step/src/topology.rs
+@@ -1120,9 +1120,10 @@ pub fn items(ex: &Exchange, item: u64) -> Vec<u64> {
+     closed.into_iter().chain(if open.len() == 1 { vec![item] } else { open }).collect()
+ }
+ 
+-/// Whether SolidCraft wrote the file, by its FILE_NAME preprocessor version.
++/// Whether this kernel wrote the file, by its FILE_NAME preprocessor version.
+ fn own_file(ex: &Exchange) -> bool {
+-    ex.preprocessor.trim() == crate::write::product::PREPROCESSOR
++    use crate::write::product::{PREPROCESSOR, UPSTREAM_PREPROCESSOR};
++    [PREPROCESSOR, UPSTREAM_PREPROCESSOR].contains(&ex.preprocessor.trim())
+ }
+ 
+ /// The shells of a solid item (the outer shell first, then its voids), and what kind it is.
+diff --git a/solidcore/crates/solidcore-step/src/write/product.rs b/solidcore/crates/solidcore-step/src/write/product.rs
+index 66b2c6d..e3e45b7 100644
+--- a/solidcore/crates/solidcore-step/src/write/product.rs
++++ b/solidcore/crates/solidcore-step/src/write/product.rs
+@@ -119,10 +119,14 @@ pub struct Exported {
+     pub vertex_ids: Vec<Vec<Vec<u64>>>,
+ }
+ 
+-/// The FILE_NAME preprocessor version SolidCraft's exports write. The reader knows its own files
++/// The FILE_NAME preprocessor version this kernel's exports write. The reader knows its own files
+ /// by it: a surface model of closed shells only, in such a file, is a closed surface
+ /// (`crate::topology`), where in another system's file it is taken as the solid it encloses.
+-pub const PREPROCESSOR: &str = "SolidCraft";
++pub const PREPROCESSOR: &str = "solidcore-step";
++
++/// The preprocessor version upstream's own application writes: its files are read as this
++/// kernel's own too.
++pub const UPSTREAM_PREPROCESSOR: &str = "SolidCraft";
+ 
+ /// Header fields. Each is written as given; an empty field is written as an empty string.
+ #[derive(Clone, Debug, Default)]

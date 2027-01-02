@@ -96,10 +96,10 @@ pub fn hex(bytes: &[u8]) -> String {
     message.extend_from_slice(&(bytes.len() as u64).wrapping_mul(8).to_be_bytes());
 
     let mut h = H0;
-    for block in message.chunks_exact(64) {
+    for block in message.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
-        for (word, four) in w.iter_mut().zip(block.chunks_exact(4)) {
-            *word = u32::from_be_bytes([four[0], four[1], four[2], four[3]]);
+        for (word, four) in w.iter_mut().zip(block.as_chunks::<4>().0) {
+            *word = u32::from_be_bytes(*four);
         }
         for t in 16..64 {
             let s0 = w[t - 15].rotate_right(7) ^ w[t - 15].rotate_right(18) ^ (w[t - 15] >> 3);

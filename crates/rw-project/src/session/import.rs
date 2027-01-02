@@ -109,16 +109,18 @@ impl Session {
 
         if !dry_run {
             self.require_writable()?;
+            // The commit comes after the file, and says so if there is none.
+            let _ = self.copy_before_turn(ctx);
             if existing.is_none() {
                 fsutil::write_atomic(&dest, &bytes).map_err(|e| io_err(&plan.path, e))?;
             }
         }
-        let before = std::mem::replace(&mut self.library, next_library);
+        let before = self.library.replace(next_library);
         let result = self.patch(&ops, dry_run, ctx, "import_file", title);
         match &result {
             Ok(_) if !dry_run => self.lib_hashes = lib_hash_map(&disk_lib),
             _ => {
-                self.library = before;
+                self.library.replace(before);
                 if !dry_run && existing.is_none() {
                     let _ = fsutil::remove_if_exists(&dest);
                 }

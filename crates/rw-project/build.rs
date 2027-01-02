@@ -2,7 +2,12 @@
 //! M1.54c) so `project_create` needs no files beside the binary.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
+#[path = "../../cad/identity.rs"]
+mod identity;
+
 use std::path::{Path, PathBuf};
+
+use identity::Identity;
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -52,10 +57,27 @@ fn step_link_args() {
     }
 }
 
+/// What a CAD worker must be built from (`cad/identity.rs`), for the handshake
+/// with it and for the name a built part is kept under.
+fn cad_pin(root: &Path) {
+    // Built away from the repository there is no kernel to name.
+    let by = if root.join("third_party/solidcraft/PIN").exists() {
+        Some(Identity::read(root).unwrap_or_else(|e| panic!("{e}")))
+    } else {
+        None
+    };
+    for path in by.iter().flat_map(|by| &by.from) {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    let name = by.map_or_else(|| "unpinned".to_owned(), |by| by.name());
+    println!("cargo:rustc-env=RW_CAD_PIN={name}");
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     step_link_args();
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
+    cad_pin(&manifest.join("../.."));
     let dir = manifest.join("../../templates");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut src = String::from(

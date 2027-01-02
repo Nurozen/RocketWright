@@ -36,7 +36,9 @@ pub use types::*;
 
 use std::f64::consts::TAU;
 
-use rw_model::{ComponentType, EvalComponent, EvalFinCommon, EvalShape, EvaluatedModel, SchemaTag};
+use rw_model::{
+    ComponentType, EvalComponent, EvalFinCommon, EvalShape, EvaluatedModel, PlacedPart, SchemaTag,
+};
 
 use crate::area::{RevMetrics, polyline_metrics};
 use crate::fins::{
@@ -312,6 +314,41 @@ fn fin_set(
     }
 }
 
+/// A custom part: the volume and the box it was built with. It has no
+/// meridian and no fin, so nothing is drawn or meshed from it here, and no
+/// surface the air flows over. Nothing at all until it is built.
+fn part_geometry(c: &EvalComponent, p: &PlacedPart) -> ComponentGeometry {
+    let insts = model_instances(c, c.radial);
+    let pose = p.pose(c.x_fore);
+    let corners: Vec<[f64; 3]> = (p.solid.iter())
+        .flat_map(|s| s.corners())
+        .map(|q| pose.apply(q))
+        .collect();
+    let bbox = bbox_of(insts.iter().flat_map(|i| {
+        corners.iter().map(|q| {
+            let q = roll_about_x(*q, i.roll);
+            [0, 1, 2].map(|k| q[k] + i.offset[k])
+        })
+    }));
+    let (outer, inner) = (Vec::new(), Vec::new());
+    ComponentGeometry {
+        id: c.id.clone(),
+        kind: c.component_type(),
+        aero: c.aero,
+        cut: c.cut,
+        x_fore: c.x_fore,
+        x_aft: c.x_aft,
+        bbox: bbox.unwrap_or_else(|| revolved_bbox(&outer, &insts, c)),
+        outer,
+        inner,
+        fins: None,
+        volume: p.solid.as_ref().map_or(0.0, |s| s.volume) * insts.len() as f64,
+        instances: insts,
+        wetted_area: 0.0,
+        planform_area: 0.0,
+    }
+}
+
 /// Root LE and TE stations of a planform polygon (points on y = 0, to
 /// within [`contours::ROOT_TOL`]); infinite, and so a NaN middle, when no
 /// point is on the root.
@@ -435,6 +472,7 @@ fn component(c: &EvalComponent, built: &[ComponentGeometry]) -> ComponentGeometr
             model_instances(c, c.radial),
             0.0,
         ),
+        EvalShape::Part(p) => part_geometry(c, p),
         EvalShape::Tank {
             length,
             od,

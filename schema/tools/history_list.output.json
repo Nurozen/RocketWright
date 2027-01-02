@@ -69,6 +69,13 @@
             "null"
           ]
         },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What sort of change the step is, when its writer says; absent for an\nordinary edit. `fill`: built results for custom parts changed in an\nearlier step, which undo and redo pass over."
+        },
         "title": {
           "type": "string",
           "description": "Short human title, e.g. `Exploded assembly`."
@@ -78,6 +85,22 @@
           "items": {
             "$ref": "#/$defs/FileChange"
           }
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartStepRecord"
+          },
+          "description": "What the step did to the custom parts it changed. Not in the answer of\n`history_list`, which names their files; `history_show` has it."
+        },
+        "copied_after": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Of a step that puts back the copy from before an agent's turn: the step\nafter which the copy was taken. The files are as that step left them, but\nfor those the restore warned of. Absent when the copy does not say, or\nwhen that step is not in this history."
         },
         "model_hash": {
           "type": "string",
@@ -138,6 +161,371 @@
         "A",
         "M",
         "D"
+      ]
+    },
+    "PartStepRecord": {
+      "type": "object",
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartStepFeature"
+          },
+          "description": "Empty for a step that changed only a parameter, an order, or a look."
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartStepSize"
+          },
+          "description": "The parameters the step set to other values. What is made with one is not\nin `features` for that."
+        },
+        "numbers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartNumbers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The part once the step was written. Absent when it was not built then,\nor is gone."
+        },
+        "expect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartExpect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the call expected of the part, as it said it."
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "description": "Problems of the part's document that were not there before, where the\nstep is a `part_edit`."
+        }
+      },
+      "required": [
+        "part",
+        "features"
+      ],
+      "description": "What one step of the history did to one custom part."
+    },
+    "PartStepFeature": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "change": {
+          "$ref": "#/$defs/PartFeatureChangeKind",
+          "description": "`added`, `changed` or `deleted`: what was done to it, not what it only\ncame out as."
+        },
+        "sizes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartStepSize"
+          },
+          "description": "The sizes the step set to others, of a changed feature. Steps recorded\nbefore these were kept have none."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "change"
+      ],
+      "description": "A feature a step of the history changed."
+    },
+    "PartFeatureChangeKind": {
+      "type": "string",
+      "enum": [
+        "added",
+        "changed",
+        "rebuilt",
+        "moved",
+        "deleted"
+      ],
+      "description": "What became of a feature."
+    },
+    "PartStepSize": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Of a parameter its name, of a feature the name of the field, and in a\nsketch that of the dimension, or its id when it has none."
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "In a sketch, the id of the dimension or the text it is the size of."
+        },
+        "kind": {
+          "type": "string",
+          "description": "`length`, `angle`, `count` or `ratio`."
+        },
+        "from": {
+          "$ref": "#/$defs/PartStepValue"
+        },
+        "to": {
+          "$ref": "#/$defs/PartStepValue"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "from",
+        "to"
+      ],
+      "description": "A size a step of the history set to another."
+    },
+    "PartStepValue": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "In mm, degrees or as a plain number. Absent for an expression that came\nto nothing."
+        },
+        "expression": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The expression it came from, when it is one: `\"= params.width / 2\"`."
+        }
+      },
+      "description": "What a size is set to."
+    },
+    "PartNumbers": {
+      "type": "object",
+      "properties": {
+        "bodies": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many separate bodies it has."
+        },
+        "volume_mm3": {
+          "type": "number",
+          "format": "double"
+        },
+        "area_mm2": {
+          "type": "number",
+          "format": "double"
+        },
+        "center_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Centre of volume."
+        },
+        "min_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "bodies",
+        "volume_mm3",
+        "area_mm2",
+        "center_mm",
+        "min_mm",
+        "max_mm"
+      ],
+      "description": "The finished part in numbers, in its own axes."
+    },
+    "PartExpect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bodies": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many bodies."
+        },
+        "volume_mm3": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "volume_within_pct": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How far off the volume may be, in percent. Default 1."
+        },
+        "size_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The bounding box's size."
+        },
+        "min_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "within_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How far off the box may be. Default 0.1."
+        },
+        "features": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PartFeatureStatus"
+          },
+          "description": "Status by feature id or name."
+        }
+      },
+      "description": "What an edit has to come to. Leave out what does not matter."
+    },
+    "PartFeatureStatus": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "suppressed",
+        "failed",
+        "unknown"
+      ],
+      "description": "How one feature came out."
+    },
+    "Diagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Stable code, e.g. `RW-E021`.",
+          "pattern": "^RW-[EWI][0-9]{3}$"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "JSON pointer into the source model, e.g. `/c/fins/span`."
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Project-relative file."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "col": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "message": {
+          "type": "string"
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Next action for an agent."
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "message"
+      ],
+      "description": "One finding, phrased for an agent (`hint` says what to do next)."
+    },
+    "Severity": {
+      "type": "string",
+      "enum": [
+        "error",
+        "warning",
+        "info"
       ]
     },
     "StepMetrics": {

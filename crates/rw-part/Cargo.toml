@@ -1,0 +1,28 @@
+[package]
+name = "rw-part"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Worker requests that misbehave on purpose (sleep, panic, garbage), for the
+# stand-in worker the supervisor is tested with. Test builds only: `xtask
+# audit` fails if a non-test build turns it on.
+doubles = []
+
+[dependencies]
+blake3.workspace = true
+rw-model.workspace = true
+rw-units.workspace = true
+serde.workspace = true
+# Not the workspace's, whose `preserve_order` feature the CAD workspace would
+# inherit: there it would reach the kernel's own use of serde_json.
+serde_json = "1"
+thiserror.workspace = true
+toml_edit.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+rw-part = { path = ".", features = ["doubles"] }

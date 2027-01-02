@@ -1,21 +1,21 @@
 /**
  * The web window as the project's viewport host (IF11, R6.10, R6.11). On
  * connect it calls `broker.hostRegister`; the server then forwards the
- * agent's `viewport_render`, `viewport_select`, `viewport_set_camera` and
- * `plot_render` calls (and the `app_*` test hooks when it runs with
+ * agent's `viewport_render`, `viewport_select`, `viewport_set_camera`,
+ * `viewport_show` and `plot_render` calls (and the `app_*` test hooks when it runs with
  * `RW_TEST_HOOKS=1`) as `broker.request` pushes, answered with
  * `broker.respond`. Every op acts through the store or the mounted viewport,
  * exactly as a user's click would; `plot_render` draws the Results plot
  * off-screen (`./plot.ts`), so it works from any page. The host answers every
  * op the server advertises (`AGENT_OPS` and `TEST_HOOK_OPS`; host.test.ts).
  */
-import type { BrokerArgs, BrokerCapabilities, BrokerOp, BrokerRequest, BrokerResponse, RwRef } from "@rw/contracts";
+import type { BrokerArgs, BrokerCapabilities, BrokerOp, BrokerRequest, BrokerResponse, PageId, RwRef } from "@rw/contracts";
 import type { RpcLike } from "../state/rpc.ts";
 import { parseRef } from "../state/slices/selection.ts";
 import type { AppStore } from "../state/store.ts";
 import { settle, waitForViewport, type ViewportController } from "../viewport/registry.ts";
 import { hookHandlers } from "../state/brokerHost.ts";
-import { hasUnsavedWork } from "../state/dirtyFields.ts";
+import { hasUnsavedOnPage } from "../state/dirtyFields.ts";
 import { renderPlotImage } from "../plots/plotImage.ts";
 import type { RunDataSource } from "../pages/results/source.ts";
 import { PlotRenderError, renderPlot, type PlotDeps } from "./plot.ts";
@@ -25,6 +25,7 @@ export const HOST_OPS = [
   "viewport_render",
   "viewport_select",
   "viewport_set_camera",
+  "viewport_show",
   "plot_render",
   "app_navigate",
   "app_select",
@@ -63,11 +64,24 @@ function refs(v: unknown): RwRef[] {
  * must not commit half-typed text, and leaving would lose it.
  */
 async function assemblyViewport(store: AppStore, deps: BrokerHostDeps): Promise<ViewportController> {
-  if (store.getState().ui.page !== "assembly") {
-    if (hasUnsavedWork(store.getState())) throw new Error("The person has an unsaved edit open on another page, so the viewport cannot be shown yet. Try again once they have finished it.");
-    store.getState().ui.navigate("assembly");
-  }
+  goTo(store, "assembly");
   return deps.viewport();
+}
+
+function goTo(store: AppStore, page: PageId): void {
+  if (store.getState().ui.page === page) return;
+  if (hasUnsavedOnPage(store.getState())) throw new Error("The person has an unsaved edit open on another page, so the viewport cannot be shown yet. Try again once they have finished it.");
+  store.getState().ui.navigate(page);
+}
+
+/** Opens a custom part, placed or not, on the Parts page. */
+async function showPart(store: AppStore, part: string): Promise<void> {
+  const st = () => store.getState();
+  if (!st().ui.partsWorkspace) throw new Error("The Parts page is turned off in this window. Show the part in the rocket with ref, or describe it.");
+  await st().parts.refresh();
+  if (!st().parts.list?.some((p) => p.id === part)) throw new InvalidArgs(`part: there is no part ${part}`);
+  goTo(store, "parts");
+  st().parts.show(part);
 }
 
 type Answer = { [O in BrokerOp]?: (args: BrokerArgs[O]) => Promise<unknown> };
@@ -93,6 +107,23 @@ function handlers(store: AppStore, deps: BrokerHostDeps): Answer {
       }
       await deps.settle();
       return {};
+    },
+    async viewport_show({ ref, part, view, explode, section }) {
+      if (explode !== undefined && !(explode >= 0 && explode <= 1)) throw new InvalidArgs("explode: expected 0..1");
+      if (part !== undefined) {
+        if (ref !== undefined || view !== undefined || explode !== undefined || section !== undefined) throw new InvalidArgs("part: goes alone; ref, view, explode and section are for the rocket");
+        await showPart(store, part);
+        return { page: "parts", selected: [] };
+      }
+      const chosen = ref === undefined ? [] : refs([ref]);
+      const id = chosen.length === 0 ? undefined : parseRef(chosen[0]!);
+      if (id != null && id.kind !== "c") throw new InvalidArgs("ref: expected a component, rw:c/<id>");
+      await assemblyViewport(store, deps);
+      if (id != null && st().ui.hidden.includes(id.id)) st().ui.toggleHidden(id.id);
+      st().selection.select(chosen, "agent");
+      st().ui.setView({ ...(view === undefined ? {} : { view }), ...(explode === undefined ? {} : { explode }), ...(section === undefined ? {} : { section }) });
+      await deps.settle();
+      return { page: "assembly", selected: [...st().selection.refs] };
     },
     async viewport_render({ view, width, height }) {
       const vp = await assemblyViewport(store, deps);

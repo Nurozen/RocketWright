@@ -134,7 +134,7 @@ test("a long Recent path keeps a gutter before the time and the status, and Miss
         removeRecent: done(undefined),
         setActiveProject: done(undefined),
         setDirty: done(undefined),
-        prefs: done({ window: null, view: {}, lastTab: null, defaultDisplayUnits: null }),
+        prefs: done({ window: null, view: {}, lastTab: null, defaultDisplayUnits: null, partsWorkspace: true }),
         setPrefs: done(undefined),
         openProviders: done(undefined),
         onCommand: () => () => {},

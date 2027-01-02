@@ -8,18 +8,19 @@
  * `rw-draw` SVG stays the CLI and golden path.
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import * as THREE from "three/webgpu";
-import type { CheckReport, EvaluatedModel } from "@rw/contracts";
+import type { CheckReport, EvaluatedModel, schema } from "@rw/contracts";
 import { formatLength } from "../assembly/inspector-model.ts";
 import { ADD_FIRST_PART, FIRST_PART_HINT, type DeepReadonly, type Units } from "../../state/index.ts";
-import { applyDetail, defaultDetailRegistry } from "../../detail/registry.ts";
-import { applyCuts, cutAttrs, type CutReport } from "../../viewport/cuts.ts";
-import { glbModelHash, loadAssemblyGlb, type GlbDeps } from "../../viewport/glb-source.ts";
+import { loadAssembly, PART_PATIENCE_MS, type UndrawnPart } from "../../viewport/assembly-model.ts";
+import { cutAttrs, type CutReport } from "../../viewport/cuts.ts";
+import { type GlbDeps } from "../../viewport/glb-source.ts";
 import { loadStudioEnvironment, STUDIO } from "../../viewport/lighting.ts";
-import { AssemblyModel, pickPart, type PartMeta } from "../../viewport/scene.ts";
+import { UndrawnParts, undrawnAttrs } from "../../viewport/UndrawnParts.tsx";
+import { pickPart, type AssemblyModel } from "../../viewport/scene.ts";
 import { cameraBasis, viewPose } from "../../viewport/views.ts";
+import { partOutlines } from "./part-outline.ts";
 import {
   fitFrame,
   isFinSet,
@@ -220,6 +221,8 @@ export function ProfileView({ evaluated, check, base, selected, view, units, hid
   const [glbHash, setGlbHash] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cutReport, setCutReport] = useState<CutReport | null>(null);
+  const [undrawn, setUndrawn] = useState<UndrawnPart[]>([]);
+  const [reload, setReload] = useState(0);
   const live = useRef({ evaluated, onPick });
   live.current = { evaluated, onPick };
 
@@ -256,23 +259,16 @@ export function ProfileView({ evaluated, check, base, selected, view, units, hid
     if (ev === null) return;
     void (async () => {
       try {
-        const glb = await loadAssemblyGlb(ev as EvaluatedModel, glbDeps);
-        const ab = glb.bytes.buffer.slice(glb.bytes.byteOffset, glb.bytes.byteOffset + glb.bytes.byteLength) as ArrayBuffer;
-        const gltf = await new GLTFLoader().parseAsync(ab, "");
-        const cuts = await applyCuts(gltf.scene);
-        if (!alive) return;
-        const meta: Record<string, PartMeta> = {};
-        for (const c of ev.components) meta[c.id] = { name: c.name, appearance: (c.appearance ?? null) as Exclude<PartMeta["appearance"], undefined>, parent: c.parent ?? null };
-        const m = new AssemblyModel(gltf.scene, meta, glbModelHash(glb.bytes));
-        m.cutReport = cuts;
-        setCutReport(cuts);
         // The same visual-only detail as the 3D viewport (M3.0, I13): bevelled tube ends (joint
         // lines), the clear bay with its folded chute, machined motor casing; facing this view.
-        if (ev.components.length > 0) {
-          const applied = applyDetail(m, ev.components as EvaluatedModel["components"], defaultDetailRegistry(), { showcase: showcaseFor(view) });
-          m.detailReport = applied.report;
-          m.onDispose(applied.dispose);
+        const { model: m, undrawn: rest, late } = await loadAssembly(ev as EvaluatedModel, glbDeps, { detail: { showcase: showcaseFor(view) }, patience: PART_PATIENCE_MS });
+        if (!alive) {
+          m.dispose();
+          return;
         }
+        void late?.then(() => alive && setReload((n) => n + 1));
+        setCutReport(m.cutReport);
+        setUndrawn(rest);
         engineRef.current?.setModel(m);
         setGlbHash(m.modelHash ?? ev.model_hash);
         setLoadError(null);
@@ -284,7 +280,7 @@ export function ProfileView({ evaluated, check, base, selected, view, units, hid
       alive = false;
     };
     // The detail faces the view it is built for (a new view re-meshes once).
-  }, [modelHash, glbDeps, view]);
+  }, [modelHash, glbDeps, view, reload]);
 
   // The frame covers the model and the ghost so neither clips.
   const frame = useMemo(() => {
@@ -336,6 +332,7 @@ export function ProfileView({ evaluated, check, base, selected, view, units, hid
       data-selected={selected ?? ""}
       data-ghost={overlay !== null && overlay.ghost.length > 0 ? "true" : "false"}
       {...cutAttrs(cutReport)}
+      {...undrawnAttrs(undrawn)}
       {...(loadError ? { "data-error": loadError } : {})}
     >
       <div className="rw-profile__grid" data-testid="vp.grid" aria-hidden />
@@ -354,8 +351,8 @@ export function ProfileView({ evaluated, check, base, selected, view, units, hid
           view={view}
           units={units}
           selectedIsFins={isFinSet(sel)}
-          selectedOutline={sel !== null && !isFinSet(sel) ? boxOutline(sel, overlay.frame, view) : null}
-          ghostOutline={prev !== null && !isFinSet(prev) && proposal ? boxOutline(prev, overlay.frame, view) : null}
+          selectedOutlines={sel !== null ? outlines(sel, overlay.frame, view) : []}
+          ghostOutlines={prev !== null && proposal ? outlines(prev, overlay.frame, view) : []}
           finSpan={spanOf(sel)}
           ghostSpan={spanOf(prev)}
           proposal={proposal}
@@ -375,6 +372,7 @@ export function ProfileView({ evaluated, check, base, selected, view, units, hid
           {scaleLabel(frame)}
         </span>
       )}
+      <UndrawnParts parts={undrawn} />
       <OrientationCube view={view} />
     </div>
   );
@@ -409,6 +407,14 @@ function boxOutline(c: { x_fore: number; x_aft: number; shape: unknown; radial: 
   return pts;
 }
 
+/** What is drawn round a selected part that is not a fin set (those have their own). */
+function outlines(c: DeepReadonly<schema.EvalComponent>, f: Frame, view: ViewId): [number, number][][] {
+  if (isFinSet(c)) return [];
+  if (c.shape.type === "part") return partOutlines(c, f, view);
+  const box = boxOutline(c, f, view);
+  return box === null ? [] : [box];
+}
+
 const pointsAttr = (pts: readonly [number, number][]) => pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
 
 function Overlay({
@@ -416,8 +422,8 @@ function Overlay({
   view,
   units,
   selectedIsFins,
-  selectedOutline,
-  ghostOutline,
+  selectedOutlines,
+  ghostOutlines,
   finSpan,
   ghostSpan,
   proposal,
@@ -426,8 +432,8 @@ function Overlay({
   view: ViewId;
   units: Units;
   selectedIsFins: boolean;
-  selectedOutline: [number, number][] | null;
-  ghostOutline: [number, number][] | null;
+  selectedOutlines: [number, number][][];
+  ghostOutlines: [number, number][][];
   finSpan: number | null;
   ghostSpan: number | null;
   proposal: boolean;
@@ -474,7 +480,9 @@ function Overlay({
           {o.fins.map((fin: FinOutline) => (
             <polygon key={`fin-${fin.index}`} className="rw-profile__fin" data-testid="vp.fin" data-index={fin.index} data-facing={fin.facing ? "true" : "false"} points={pointsAttr(fin.points)} />
           ))}
-          {selectedOutline !== null && <polygon className="rw-profile__sel" data-testid="vp.selection" points={pointsAttr(selectedOutline)} />}
+          {selectedOutlines.map((p, i) => (
+            <polygon key={i} className="rw-profile__sel" data-testid="vp.selection" points={pointsAttr(p)} />
+          ))}
         </g>
         {showGhost && (
           <g data-testid="vp.ghost" data-fins={o.ghost.length}>
@@ -485,9 +493,11 @@ function Overlay({
               ))}
           </g>
         )}
-        {proposal && ghostOutline !== null && (
+        {proposal && ghostOutlines.length > 0 && (
           <g data-testid="vp.ghost" data-fins={0}>
-            <polygon className="rw-profile__ghost" points={pointsAttr(ghostOutline)} />
+            {ghostOutlines.map((p, i) => (
+              <polygon key={i} className="rw-profile__ghost" points={pointsAttr(p)} />
+            ))}
           </g>
         )}
         {side && (

@@ -50,6 +50,53 @@ describe("undoState (no separate stack: derived from the steps)", () => {
     expect(restoreTarget(step(4, "Restore step:2", "model_patch"))).toBeNull();
   });
 
+  it("a restored snapshot is a new state: undo goes back to what it replaced, whatever its step is called", () => {
+    const copy = (seq: number, title: string) => step(seq, title, "snapshot_restore");
+    expect(undoState([step(1), step(2), step(3), copy(4, "Restore the project from before an agent's turn")])).toEqual({ shown: 4, undo: 3, redo: null });
+    expect(undoState([step(1), step(2), copy(3, "Restore step:1")])).toEqual({ shown: 3, undo: 2, redo: null });
+  });
+
+  describe("fills (a part changed by hand was built)", () => {
+    const fill = (seq: number) => ({ ...step(seq, "Built sled", "part_fill"), kind: "fill" });
+
+    it("undo after a hand edit and its fill lands before the hand edit", () => {
+      const s = [step(1), step(2, "Edited parts/sled.part.toml", null), fill(3)];
+      expect(undoState(s)).toEqual({ shown: 2, undo: 1, redo: null });
+      const undone = [...s, restore(4, "step:1")];
+      expect(undoState(undone)).toEqual({ shown: 1, undo: null, redo: 2 });
+    });
+
+    it("redo is still there after a fill", () => {
+      const s = [step(1), step(2), step(3), restore(4, "step:2"), fill(5)];
+      expect(undoState(s)).toEqual({ shown: 2, undo: 1, redo: 3 });
+      expect(undoState([...s, fill(6), restore(7, "step:3")])).toEqual({ shown: 3, undo: 2, redo: null });
+    });
+
+    it("after edit A, unrelated edit B and A's fill, Undo keeps A and Redo restores B", () => {
+      const a = 2;
+      const b = 3;
+      const s = [step(1), step(a, "Edited parts/sled.part.toml", null), step(b), fill(4)];
+      expect(undoState(s)).toEqual({ shown: b, undo: a, redo: null });
+      // The engine keeps A's rows when it goes back to step A (rw-project,
+      // undoing_an_edit_made_before_a_fill_keeps_the_row).
+      const undone = [...s, restore(5, `step:${a}`)];
+      expect(undoState(undone)).toEqual({ shown: a, undo: 1, redo: b });
+      expect(undoState([...undone, restore(6, `step:${b}`)])).toEqual({ shown: b, undo: a, redo: null });
+    });
+
+    it("a fill stands for the state it was made in, also when it is restored", () => {
+      const s = [step(1), step(2), restore(3, "step:1"), fill(4), step(5), restore(6, "step:4")];
+      expect(canonicalStep(s, [], 4)).toBe(1);
+      expect(canonicalStep(s, [], 6)).toBe(1);
+      expect(undoState(s)).toEqual({ shown: 1, undo: null, redo: 5 });
+    });
+
+    it("is a state like any other when nothing is known from before it", () => {
+      expect(undoState([fill(7), step(8)])).toEqual({ shown: 8, undo: 7, redo: null });
+      expect(canonicalStep([fill(7)], [], 7)).toBe(7);
+    });
+  });
+
   it("restore steps read as words in the strip", () => {
     expect(stepTitle(restore(5, "step:3"))).toBe("Restored Step 03");
     expect(stepTitle(restore(5, "rev:7"))).toBe("Restored Rev 07");
@@ -92,6 +139,17 @@ describe("Header undo/redo", () => {
     expect(renderToStaticMarkup(<Header {...base} />)).not.toContain("header.undo-redo");
     const busy = renderToStaticMarkup(<Header {...base} undo={{ undo: s3, redo: s3 }} undoBusy />);
     expect(busy.match(/disabled=""/g)?.length).toBe(2);
+  });
+  it("is the drawing's own while a sketch is open, whatever the history has", () => {
+    const none = { undo: null, redo: null };
+    const html = renderToStaticMarkup(<Header {...base} undo={none} sketchUndo={{ undo: true, redo: false }} />);
+    expect(html).toMatch(/data-testid="header.undo" data-target=""[^>]*title="Undo the last change to the sketch \((⌘Z|Ctrl\+Z)\)"/);
+    expect(html).not.toMatch(/data-testid="header.undo"[^>]*disabled=""/);
+    expect(html).toMatch(/data-testid="header.redo"[^>]*title="Nothing to redo in the sketch"[^>]*disabled=""/);
+    const other = renderToStaticMarkup(<Header {...base} undo={{ undo: s3, redo: s3 }} sketchUndo={{ undo: false, redo: true }} />);
+    expect(other).not.toContain("Fin revision");
+    expect(other).toMatch(/data-testid="header.undo"[^>]*disabled=""/);
+    expect(other).toMatch(/data-testid="header.redo"[^>]*title="Redo the last change to the sketch/);
   });
   it("names the shortcut per platform", () => {
     expect(undoTitle("redo", s3, true)).toBe("Redo: forward to Step 03 · Fin revision (⇧⌘Z)");

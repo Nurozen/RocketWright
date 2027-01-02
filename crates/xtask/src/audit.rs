@@ -24,12 +24,15 @@
 //!   nearest `PROVENANCE.md` does not list;
 //! - **panic**: a profile that can build `rw-cli` has `panic = "abort"` (from
 //!   the manifest, `.cargo/config.toml`, the environment, `--config` or
-//!   rustflags), which would let a kernel panic kill the sidecar (R4.6).
+//!   rustflags), which would let a kernel panic kill the sidecar (R4.6);
+//! - **upstream**, **licence**, **banned**: the rules for the CAD worker's own
+//!   workspace at `cad/`, in `audit/cad.rs`.
 //!
 //! `--self-test` builds a good and a bad fixture repository in a temp dir and
 //! checks that the good one passes and the bad one trips every check (and that
 //! `xtask audit --root <bad>` exits 1).
 
+mod cad;
 mod selftest;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,6 +63,7 @@ pub const NON_PHYSICS_CRATES: &[&str] = &[
     "rw-check",
     "rw-draw",
     "rw-ork",
+    "rw-part",
     "rw-api",
     "rw-wasm",
     "rw-project",
@@ -85,6 +89,8 @@ pub const PURE_CRATES: &[&str] = &[
     "rw-ork",
     "rw-thermo",
     "rw-liquid",
+    // part documents and the CAD worker's messages
+    "rw-part",
     "rw-api",
     "rw-wasm",
 ];
@@ -157,11 +163,14 @@ pub enum Check {
     Ork,
     MotorProvenance,
     Panic,
+    Upstream,
+    Licence,
+    Banned,
     Io,
 }
 
 impl Check {
-    pub const ALL: [Check; 8] = [
+    pub const ALL: [Check; 11] = [
         Check::Denylist,
         Check::Citation,
         Check::Notice,
@@ -170,6 +179,9 @@ impl Check {
         Check::Ork,
         Check::MotorProvenance,
         Check::Panic,
+        Check::Upstream,
+        Check::Licence,
+        Check::Banned,
     ];
 
     pub fn name(self) -> &'static str {
@@ -182,6 +194,9 @@ impl Check {
             Check::Ork => "ork",
             Check::MotorProvenance => "motor-provenance",
             Check::Panic => "panic",
+            Check::Upstream => "upstream",
+            Check::Licence => "licence",
+            Check::Banned => "banned",
             Check::Io => "io",
         }
     }
@@ -242,6 +257,8 @@ pub fn run(root: &Path, scope: Scope) -> Vec<Finding> {
         out.extend(check_binary_provenance(root, &audit_target_dir(root)));
         out.extend(check_ork(&files));
         out.extend(check_motor_provenance(root, &files));
+        out.extend(cad::check_upstream_names(&texts));
+        out.extend(cad::check_cad_workspace(root));
     }
     out.sort();
     out.dedup();

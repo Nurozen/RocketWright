@@ -27,7 +27,7 @@ pub(crate) fn parse(text: &str, source: MotorSource) -> Result<Vec<ThrustCurve>,
             if !toks.len().is_multiple_of(2) {
                 return Err(err(line_no, "expected `time thrust` pairs"));
             }
-            for pair in toks.chunks_exact(2) {
+            for pair in toks.as_chunks::<2>().0 {
                 let t = num(pair[0], line_no, "time")?;
                 let thrust = num(pair[1], line_no, "thrust")?;
                 pts.push(ThrustPoint {

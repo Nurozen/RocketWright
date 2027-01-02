@@ -197,6 +197,20 @@ export function instantiateBundle(bundle: ThreadBundle, o: InstantiateOptions): 
   return rewrite(bundle, null, shift, o) as ThreadBundle;
 }
 
+/** The kind a seeded picture is stored as (`render_store`), and the path that gives it (`crates/rw-cli/src/mcp/store.rs` `stored_path`). */
+export const SEEDED_PICTURE_KIND = "step";
+export const seededPicturePath = (sha256: string): string => `renders/window/${SEEDED_PICTURE_KIND}.${sha256.slice(0, 16)}.png`;
+
+/**
+ * The bundle without its PNG assets, and those: pictures of the project that
+ * results in its threads name by `seededPicturePath`, for the project and not
+ * for Lecturn. The input is not modified.
+ */
+export function takePictures(bundle: ThreadBundle): { bundle: ThreadBundle; pictures: BundleAsset[] } {
+  const isPicture = (a: BundleAsset): boolean => a.mimeType === "image/png";
+  return { bundle: { ...bundle, assets: bundle.assets.filter((a) => !isPicture(a)) }, pictures: bundle.assets.filter(isPicture) };
+}
+
 /** The bundle's source thread ids, in bundle order (the last one is the thread a capture opens). */
 export function bundleThreadIds(bundle: ThreadBundle): string[] {
   return bundle.projects.flatMap((p) => p.threads.map((t) => t.sourceThreadId));

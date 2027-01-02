@@ -16,9 +16,9 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import type { TokenReport } from "../visual-tokens.ts";
-import { CHECKLIST_DIR, CRITIC_PROMPT_PATH, embedAssetsDir, exemplarDir, isPageId, readJson, reviewsDir, stableStringify, usabilityBarDir, type PageId, type SurfaceId } from "./paths.ts";
+import { cadBarDir, CHECKLIST_DIR, CRITIC_PROMPT_PATH, embedAssetsDir, exemplarDir, isPageId, readJson, reviewsDir, stableStringify, usabilityBarDir, type PageId, type SurfaceId } from "./paths.ts";
 import { MILESTONES, loadRegions, type Checklist, type Milestone } from "./spec.ts";
-import { surfacePromptPath, surfaceSpec, type SidecarKind } from "./surfaces.ts";
+import { surfacePromptPath, surfaceSpec, type SidecarKind, type SurfaceSpec } from "./surfaces.ts";
 
 /** Path fragments a packet input may never come from (clean-room rules, builder brief). */
 export const DENIED_PATH_FRAGMENTS = [
@@ -188,10 +188,17 @@ export interface SurfacePacketInput {
   out: string;
   /** Overrides the usability bar directory (tests). */
   bar?: string;
+  /** Overrides the custom-part bar directory (tests). */
+  cadBar?: string;
   /** The sidecar build the capture ran on, recorded in the manifest. */
   sidecar?: SidecarKind;
   /** Sections appended to the critic prompt (deviation 38's known difference). */
   notes?: string[];
+}
+
+export interface PacketReference {
+  source: string;
+  role: string;
 }
 
 export interface SurfacePacketManifest {
@@ -199,30 +206,83 @@ export interface SurfacePacketManifest {
   title: string;
   sidecar?: SidecarKind;
   files: Record<string, string>;
-  references: Record<"mockup.png" | "existing.png", { source: string; role: string }>;
+  /** By packet file: `mockup.png`, `existing.png`, and a custom-part surface's `existing-2.png` and `reference-*.png`. */
+  references: Record<string, PacketReference>;
+}
+
+/**
+ * The body of the `## <name>` or `### <name>` section of a Markdown file, up
+ * to the next heading of that level or above. Throws without one: a critic is
+ * never handed an image its bar says nothing about.
+ */
+export function describedImage(markdownPath: string, name: string): string {
+  const lines = readFileSync(markdownPath, "utf8").split("\n");
+  const level = (line: string): number => /^(#{1,6}) /.exec(line)?.[1]!.length ?? 0;
+  const start = lines.findIndex((l) => level(l) > 0 && l.replace(/^#+ /, "").trim() === name);
+  if (start < 0) throw new Error(`packet: ${markdownPath} has no entry for ${name}`);
+  const depth = level(lines[start]!);
+  const end = lines.findIndex((l, i) => i > start && level(l) > 0 && level(l) <= depth);
+  const body = lines.slice(start + 1, end < 0 ? undefined : end).join("\n").trim();
+  if (body === "") throw new Error(`packet: ${markdownPath} says nothing about ${name}`);
+  return body;
+}
+
+interface SurfaceImage extends PacketReference {
+  file: string;
+  path: string;
+}
+
+/** Every image a surface's bar entry lists, and what the packet's `references.md` says about them. */
+function surfaceReferences(spec: SurfaceSpec, bar: () => string, cadBar: () => string): { images: SurfaceImage[]; notes: string | null } {
+  const cad = spec.bar === "cad";
+  const mockups = join(cad ? cadBar() : bar(), "mockups");
+  const existing = (file: string, name: string, role: string): SurfaceImage => ({ file, path: join(bar(), "existing", name), source: `existing/${name}`, role });
+  const images: SurfaceImage[] = [
+    { file: "mockup.png", path: join(mockups, spec.mockup), source: `mockups/${spec.mockup}`, role: "Approved mockup of this surface: direction and layout only. Copy, numbers and pixel positions are not requirements." },
+    existing("existing.png", spec.existing, "The nearest existing page: the design language this surface must match."),
+  ];
+  if (spec.existing2 !== undefined) images.push(existing("existing-2.png", spec.existing2, "Another existing page, for the same design language."));
+  if (!cad) return { images, notes: null };
+  const onshape = join(cadBar(), "reference/onshape");
+  const refs = (spec.references ?? []).map((name) => ({
+    file: `reference-${name}`,
+    path: join(onshape, name),
+    source: `reference/onshape/${name}`,
+    role: "Another product: how it arranges and behaves, never its colours, type, icons or wording.",
+    said: describedImage(join(onshape, "README.md"), name),
+  }));
+  images.push(...refs.map(({ said: _said, ...image }) => image));
+  const notes = [
+    "# What the pictures show",
+    `## mockup.png (${spec.mockup})`,
+    describedImage(join(mockups, "index.md"), spec.mockup),
+    "### Not held against the capture",
+    (spec.mockup_differences ?? []).map((d) => `- ${d}`).join("\n"),
+    ...refs.flatMap((r) => [`## ${r.file}`, r.said]),
+  ];
+  return { images, notes: `${notes.join("\n\n")}\n` };
 }
 
 /**
  * The critic packet for one B3 surface: capture, mockup, nearest existing
  * page, the checks critics tick before judging, the surface prompt, manifest.
+ * A custom-part surface (`bar: "cad"`) adds a second existing page, its
+ * reference images, and `references.md` with the bar's own words on each.
  * The surface has no tokens, regions or checklist (those are per page).
  */
 export function buildSurfacePacket(input: SurfacePacketInput): SurfacePacketManifest {
   const spec = surfaceSpec(input.surface);
-  const bar = input.bar ?? usabilityBarDir();
-  const refs = [
-    { file: "mockup.png" as const, path: join(bar, "mockups", spec.mockup), source: `mockups/${spec.mockup}`, role: "Approved mockup of this surface: direction and layout only. Copy, numbers and pixel positions are not requirements." },
-    { file: "existing.png" as const, path: join(bar, "existing", spec.existing), source: `existing/${spec.existing}`, role: "The nearest existing page: the design language this surface must match." },
-  ];
-  for (const p of [...refs.map((r) => r.path), input.capture]) {
+  const { images, notes: described } = surfaceReferences(spec, () => input.bar ?? usabilityBarDir(), () => input.cadBar ?? cadBarDir());
+  for (const p of [...images.map((r) => r.path), input.capture]) {
     assertAllowedPath(p);
     if (!existsSync(p)) throw new Error(`packet: missing input ${p}`);
   }
   if (existsSync(input.out) && readdirSync(input.out).length > 0) throw new Error(`packet: output directory ${input.out} is not empty`);
   mkdirSync(input.out, { recursive: true });
 
-  for (const r of refs) copyFileSync(r.path, join(input.out, r.file));
+  for (const r of images) copyFileSync(r.path, join(input.out, r.file));
   copyFileSync(input.capture, join(input.out, "capture.png"));
+  if (described !== null) writeFileSync(join(input.out, "references.md"), described);
   const prompt = readFileSync(surfacePromptPath(spec), "utf8");
   const notes = input.notes ?? [];
   writeFileSync(join(input.out, "critic-prompt.md"), notes.length === 0 ? prompt : `${prompt.trimEnd()}\n\n${notes.map((n) => n.trim()).join("\n\n")}\n`);
@@ -235,10 +295,7 @@ export function buildSurfacePacket(input: SurfacePacketInput): SurfacePacketMani
     title: spec.title,
     ...(input.sidecar === undefined ? {} : { sidecar: input.sidecar }),
     files,
-    references: {
-      "mockup.png": { source: refs[0]!.source, role: refs[0]!.role },
-      "existing.png": { source: refs[1]!.source, role: refs[1]!.role },
-    },
+    references: Object.fromEntries(images.map(({ file, source, role }) => [file, { source, role }])),
   };
   writeFileSync(join(input.out, "manifest.json"), stableStringify(manifest));
   return manifest;

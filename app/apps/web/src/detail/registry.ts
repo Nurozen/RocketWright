@@ -25,7 +25,7 @@ import { triangleCount } from "./bevel.ts";
 import { electronicsBayDetail, flightComputerDetail } from "./electronics.ts";
 import { motorCasingDetail } from "./fittings.ts";
 import { FRAMING_PRESETS } from "./framing.ts";
-import { bevelledTubeDetail, bulkheadDetail, clearBayDetail, ringDetail } from "./hardware.ts";
+import { bevelledTubeDetail, bulkheadDetail, clearBayDetail, clearTubeDetail, ringDetail } from "./hardware.ts";
 import { DetailMaterials } from "./looks.ts";
 import { airframeTubeDetail, noseShoulderDetail } from "./airframe.ts";
 import { finSetDetail } from "./fins.ts";
@@ -90,10 +90,18 @@ const hasAvionics = (c: EvalComponent, lookup: (id: string) => EvalComponent | u
     return k !== undefined && kind(k) === "mass_component" && AVIONICS_ROLES.has(role(k) ?? "");
   });
 
+/** Whether a part of the person's own is in it, at any depth. */
+const holdsPart = (c: EvalComponent, lookup: (id: string) => EvalComponent | undefined): boolean =>
+  c.children.some((id) => {
+    const k = lookup(id);
+    return k !== undefined && (kind(k) === "part" || holdsPart(k, lookup));
+  });
+
 /** The stock builders. Rules are generic (kind, appearance, role); nothing is keyed to the fixture's ids. */
 export function defaultDetailRegistry(): DetailRegistry {
   return new DetailRegistry()
     .rule({ name: "clear-bay", priority: 20, match: (c) => kind(c) === "body_tube" && isClearComponent(c), build: clearBayDetail })
+    .rule({ name: "clear-tube", priority: 25, match: (c, { lookup }) => kind(c) === "body_tube" && isClearComponent(c) && holdsPart(c, lookup), build: clearTubeDetail })
     .rule({ name: "bevelled-tube", priority: 10, match: (c) => kind(c) === "coupler", build: bevelledTubeDetail })
     .rule({ name: "airframe-tube", priority: 10, match: (c) => kind(c) === "body_tube", build: airframeTubeDetail })
     .rule({ name: "nose-shoulder", priority: 10, match: (c) => kind(c) === "nose_cone", build: noseShoulderDetail })

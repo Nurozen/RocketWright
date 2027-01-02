@@ -35,7 +35,8 @@ export interface ExportPreviewSolid {
  * `export.preview` result. A solid format (`stl`, `3mf`, `step`) fills
  * `solids` and leaves `svg` null; a flat format (`dxf`, `svg`) gives the 1:1
  * outline as SVG text (R5.4) and no solids. For STEP the meshes are the mesh
- * backend's solids for the same tree.
+ * backend's solids for the same tree. A custom part (`part`) is meshed by the
+ * CAD worker, so the answer can take as long as a build of it.
  */
 export interface ExportPreview {
   solids: ExportPreviewSolid[];

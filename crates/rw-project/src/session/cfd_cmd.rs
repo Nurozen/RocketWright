@@ -133,6 +133,9 @@ impl Session {
                 dry_run: i.dry_run,
                 files,
                 delta: CheckDelta::between(&self.report, &self.report, None),
+                warnings: Vec::new(),
+                solids: None,
+                diagnostics: None,
             },
             dataset,
         })

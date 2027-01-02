@@ -3,7 +3,7 @@
  * written by main alone.
  *
  * - Window, view and last-tab changes arrive in bursts, so they debounce. The
- *   default units write at once (D5: only window and view preferences wait);
+ *   Settings choices write at once (D5: only window and view preferences wait);
  *   a crash can lose the last moments of a drag, never a setting someone chose.
  * - `flush` runs inside `shutdown`, because the exit hook cannot await a write.
  * - An unreadable or partly corrupt file reads as defaults, field by field. A
@@ -22,7 +22,7 @@ const DEBOUNCE_MS = 400;
 const MIN_VISIBLE_WIDTH = 120;
 const TITLE_BAR_HEIGHT = 32;
 
-export const defaultPrefs = (): DesktopPrefs => ({ window: null, view: {}, lastTab: null, defaultDisplayUnits: null });
+export const defaultPrefs = (): DesktopPrefs => ({ window: null, view: {}, lastTab: null, defaultDisplayUnits: null, partsWorkspace: true });
 
 export interface PreferencesOptions {
   /** `<userData>/preferences.json`. */
@@ -80,6 +80,8 @@ function parsePrefs(text: string): DesktopPrefs {
       view: cleanView(v.view),
       lastTab: typeof v.lastTab === "string" && v.lastTab !== "" ? v.lastTab : null,
       defaultDisplayUnits: cleanDisplayUnits(v.defaultDisplayUnits),
+      // A file from before the setting says nothing of it.
+      partsWorkspace: v.partsWorkspace !== false,
     };
   } catch {
     return defaultPrefs();
@@ -93,6 +95,7 @@ export function prefsPatch(raw: unknown): Partial<DesktopPrefs> {
   if (raw.view !== undefined) out.view = cleanView(raw.view);
   if (raw.lastTab !== undefined) out.lastTab = typeof raw.lastTab === "string" && raw.lastTab !== "" ? raw.lastTab : null;
   if (raw.defaultDisplayUnits !== undefined) out.defaultDisplayUnits = cleanDisplayUnits(raw.defaultDisplayUnits);
+  if (raw.partsWorkspace !== undefined) out.partsWorkspace = raw.partsWorkspace !== false;
   return out;
 }
 
@@ -133,10 +136,12 @@ export function createPreferences(options: PreferencesOptions): Preferences {
     get: () => current,
     update: (patch) => {
       if (readOnly) return Promise.resolve();
-      const unitsChanged = patch.defaultDisplayUnits !== undefined && !sameUnits(patch.defaultDisplayUnits, current.defaultDisplayUnits);
+      const chosen =
+        (patch.defaultDisplayUnits !== undefined && !sameUnits(patch.defaultDisplayUnits, current.defaultDisplayUnits)) ||
+        (patch.partsWorkspace !== undefined && patch.partsWorkspace !== current.partsWorkspace);
       current = { ...current, ...patch };
       dirty = true;
-      if (unitsChanged) {
+      if (chosen) {
         cancelTimer();
         return write();
       }

@@ -55,6 +55,37 @@ pub struct CheckReport {
     /// Present with `--sim quick`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sim: Option<RunSummary>,
+    /// Present when custom parts are placed.
+    // The page's build never makes one and reads none of it, so it goes without
+    // the code to read and write it (size budget, `docs/dev/wasm.md`).
+    #[cfg_attr(target_arch = "wasm32", serde(skip))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub solids: Option<crate::SolidsReport>,
+    /// Present when one custom part was asked about. The lists of the report
+    /// then hold only what involves it, and `status` is that of its
+    /// diagnostics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<CheckedPart>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CheckedPart {
+    pub id: String,
+    /// Whether its numbers are of the part as it is: `current` when they are,
+    /// else as `part_list` says it.
+    pub state: String,
+    /// Its features that do not build, each with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed: Vec<String>,
+    /// The components that place it. Empty: it is not in the rocket, so the
+    /// report has its own problems only.
+    pub placed_by: Vec<String>,
+    /// Problems that are not of this part and are left out.
+    pub errors_elsewhere: u32,
+    pub warnings_elsewhere: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

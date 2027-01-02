@@ -8,6 +8,7 @@ import * as THREE from "three/webgpu";
 import { chamferedPrism, merge, revolve, tubeProfile, type ProfilePoint } from "./bevel.ts";
 import { dim } from "./dims.ts";
 import { twistLockLugs } from "./fittings.ts";
+import { LINER } from "../viewport/presets.ts";
 import type { DetailContext, DetailResult, EvalComponent } from "./types.ts";
 
 
@@ -139,17 +140,7 @@ export function clearBayDetail(ctx: DetailContext): DetailResult | null {
   // Glass: the tube's ends sit inside the caps.
   const tx0 = bay.x_fore + 0.45 * hw.capLen;
   const tx1 = bay.x_aft - 0.45 * hw.capLen;
-  const tube = tubeProfile({ x0: tx0, x1: tx1, ro: hw.ro, ri: hw.ri, bevel: 0.4 * (hw.ro - hw.ri), steps: 2 });
-  const glassGeom = revolve(tube.points, { segments: seg, closed: true });
-  const back = new THREE.Mesh(glassGeom, mats.glass(ctx.look, true));
-  back.name = "bay-glass-far";
-  back.renderOrder = 1;
-  back.castShadow = false;
-  const front = new THREE.Mesh(glassGeom, mats.glass(ctx.look, false));
-  front.name = "bay-glass-near";
-  front.renderOrder = 2;
-  front.castShadow = false;
-  group.add(back, front);
+  const front = glassTube(ctx, group, { x0: tx0, x1: tx1, ro: hw.ro, ri: hw.ri });
 
   const outline: THREE.Mesh[] = [front];
   for (const end of [-1, 1] as const) {
@@ -192,6 +183,37 @@ export function clearBayDetail(ctx: DetailContext): DetailResult | null {
 }
 
 /**
+ * A clear tube that carries a part the person made: the glass alone. What is
+ * in it is theirs, and rods and end plates that are not in the design would
+ * run through it.
+ */
+export function clearTubeDetail(ctx: DetailContext): DetailResult | null {
+  const c = ctx.component;
+  const ro = dim(c, "od") / 2;
+  const ri = dim(c, "id") / 2;
+  if (!(ro > 0) || !(ri > 0) || ri >= ro) return null;
+  const group = new THREE.Group();
+  const front = glassTube(ctx, group, { x0: c.x_fore, x1: c.x_aft, ro, ri });
+  return { group, outline: [front] };
+}
+
+/** The far and the near wall of a clear tube, drawn in that order; returns the near one. */
+function glassTube(ctx: DetailContext, group: THREE.Group, t: { x0: number; x1: number; ro: number; ri: number }): THREE.Mesh {
+  const profile = tubeProfile({ ...t, bevel: 0.4 * (t.ro - t.ri), steps: 2 });
+  const geometry = revolve(profile.points, { segments: ctx.segments, closed: true });
+  const back = new THREE.Mesh(geometry, ctx.materials.glass(ctx.look, true));
+  back.name = "bay-glass-far";
+  back.renderOrder = 1;
+  back.castShadow = false;
+  const front = new THREE.Mesh(geometry, ctx.materials.glass(ctx.look, false));
+  front.name = "bay-glass-near";
+  front.renderOrder = 2;
+  front.castShadow = false;
+  group.add(back, front);
+  return front;
+}
+
+/**
  * Bevelled tube for opaque body tubes, couplers, and inner tubes: rounded
  * lips on both ends, the bore in a liner finish so open ends read.
  */
@@ -216,7 +238,7 @@ export function bevelledTubeDetail(ctx: DetailContext): DetailResult | null {
     ),
     ctx.materials.finish("liner"),
   );
-  liner.name = "tube-liner";
+  liner.name = LINER;
   group.add(shell, liner);
   return { group, outline: [shell] };
 }

@@ -21,7 +21,7 @@ import { createAppStore, type AppStore } from "../state/store.ts";
 import { renderInto, unmountAll } from "../testing/render.tsx";
 import { useCloseCover } from "./AgentCover.tsx";
 import { ConnectedShell, type PageSlots } from "./ConnectedShell.tsx";
-import { DESIGN_TABS, PAGE_TABS } from "./model.ts";
+import { DESIGN_TABS, designTabs, PAGE_TABS } from "./model.ts";
 
 const ROOT = "/mock/p";
 function lt(threadId: string, page: string | null, updatedAt: string, state: EmbedThread["state"] = "idle"): EmbedThread {
@@ -103,7 +103,9 @@ const localTab = (label: string) => [...document.querySelectorAll<HTMLElement>('
 
 describe("the Fabricate tab", () => {
   it("is a fourth Design tab, a page of its own under Design", () => {
-    expect(DESIGN_TABS.map((t) => t.label)).toEqual(["Assembly", "Components", "Configurations", "Fabricate"]);
+    expect(designTabs(false, "assembly").map((t) => t.label)).toEqual(["Assembly", "Components", "Configurations", "Fabricate"]);
+    // Parts is behind its setting, and shown while it is the page: there is always a tab for where you are.
+    for (const tabs of [DESIGN_TABS, designTabs(true, "assembly"), designTabs(false, "parts")]) expect(tabs.map((t) => t.label)).toEqual(["Assembly", "Components", "Parts", "Configurations", "Fabricate"]);
     expect(PAGE_TABS.fabricate).toEqual({ tab: "design", local: "fabricate" });
   });
 

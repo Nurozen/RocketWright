@@ -16,6 +16,7 @@ members = [
     "crates/rw-ork",
     "crates/rw-thermo",
     "crates/rw-liquid",
+    "crates/rw-part",
     "crates/rw-api",
     # native
     "crates/rw-project",
@@ -26,6 +27,11 @@ members = [
     "crates/rw-wasm",
     "crates/xtask",
 ]
+# The CAD worker is a workspace of its own (cad/Cargo.toml): its kernel and
+# compiler never reach the crates here. The kernel's source is excluded too:
+# cad/ reads both it and crates/rw-part, and cargo would otherwise take this
+# manifest for the kernel's own workspace.
+exclude = ["cad", "third_party/solidcraft/src"]
 # rw-cea-sys needs gfortran + the vendored CEA build; build it explicitly with -p.
 # rw-occt-sys is inert without its `step` feature, which needs a C++ compiler
 # and the OpenCascade install `make occt` builds; test it with -p as well.
@@ -44,6 +50,7 @@ default-members = [
     "crates/rw-ork",
     "crates/rw-thermo",
     "crates/rw-liquid",
+    "crates/rw-part",
     "crates/rw-api",
     "crates/rw-project",
     "crates/rw-cli",
@@ -73,6 +80,7 @@ rw-draw = { path = "crates/rw-draw" }
 rw-ork = { path = "crates/rw-ork" }
 rw-thermo = { path = "crates/rw-thermo" }
 rw-liquid = { path = "crates/rw-liquid" }
+rw-part = { path = "crates/rw-part" }
 rw-api = { path = "crates/rw-api" }
 rw-project = { path = "crates/rw-project" }
 rw-cea-sys = { path = "crates/rw-cea-sys" }

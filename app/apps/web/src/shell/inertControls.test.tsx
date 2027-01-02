@@ -120,6 +120,10 @@ describe("Saved cue (R3.6)", () => {
   it("reads the head step, not the last push", () => {
     const store = storeWith(snapshot([{ seq: 1, ts: "2026-11-08T09:00:00Z" }, { seq: 2, ts: "2026-11-08T11:30:00Z" }]));
     expect(shellModelFrom(store.getState(), NOW).saveState).toBe("Saved 30 minutes ago");
+    // A custom part's edit is no draft of the rocket: the line goes by it all the same.
+    const line = (parts: object) => shellModelFrom({ ...store.getState(), parts: { ...store.getState().parts, ...parts } } as never, NOW);
+    expect(line({ busy: true }).saveState).toBe("Saving…");
+    expect(line({ drafts: { plate: { dialog: { part: "plate", name: "Hole 3" }, bar: null } } })).toMatchObject({ saveState: "Modified · not saved", saveTone: "amber" });
   });
 
   it("says not saved with no history", () => {

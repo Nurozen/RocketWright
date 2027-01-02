@@ -2949,6 +2949,7 @@ dependencies = [
  "rw-model",
  "rw-motor",
  "rw-occt-sys",
+ "rw-part",
  "rw-project",
  "rw-sim",
  "rw-units",
@@ -3056,6 +3057,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rw-part"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "jsonschema",
+ "rw-model",
+ "rw-part",
+ "rw-units",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "toml_edit",
+]
+
+[[package]]
 name = "rw-project"
 version = "0.1.0"
 dependencies = [
@@ -3066,6 +3082,7 @@ dependencies = [
  "notify",
  "notify-debouncer-full",
  "proptest",
+ "quick-xml",
  "rw-aero",
  "rw-api",
  "rw-cea-sys",
@@ -3077,6 +3094,8 @@ dependencies = [
  "rw-motor",
  "rw-occt-sys",
  "rw-ork",
+ "rw-part",
+ "rw-project",
  "rw-sim",
  "rw-solid",
  "rw-thermo",
@@ -4235,12 +4254,14 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "jsonschema",
  "rw-api",
  "rw-cea-sys",
  "rw-check",
  "rw-liquid",
  "rw-model",
+ "rw-part",
  "rw-solid",
  "rw-thermo",
  "rw-units",

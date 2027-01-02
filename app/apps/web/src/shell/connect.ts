@@ -83,6 +83,9 @@ function navFor(s: AppState, page: PageId): ShellNavSection | null {
       return componentsNav(s);
     case "results":
       return runsNav(s);
+    case "parts":
+      // The page brings its own rail: features and parameters.
+      return null;
     case "liquid":
       return { title: "Propulsion system", rows: [], empty: "No liquid engine in this project." };
     case "propulsion-sim":
@@ -129,7 +132,7 @@ export function stripCurrentStep(s: AppState): number | null {
   const revs = s.project.snapshot?.history.revisions ?? [];
   const picked = selectedStep(s.selection.refs);
   if (picked !== null && steps.some((x) => x.seq === picked)) return picked;
-  // A restore step stands for the state it restored (undo moves the pointer back, not forward).
+  // A restore step stands for the state it restored (undo moves the pointer back, not forward), a fill for the one it was made in.
   const focus = s.ui.focusStep !== null ? canonicalStep(steps, revs, s.ui.focusStep) : null;
   if (focus !== null && steps.some((x) => x.seq === focus)) return focus;
   const cursor = undoState(steps, revs);
@@ -169,7 +172,7 @@ export function shellModelFrom(s: AppState, now: number, extras: ShellExtras = {
   });
   const head = steps.at(-1);
   const headStepId = head !== undefined ? `step:${head.seq}` : null;
-  // The workspace shows the head's tree; after an undo (a restore) that is an earlier step's state.
+  // The workspace shows the head's tree; after an undo (a restore) or a fill that is an earlier step's state.
   const cursor = undoState(steps, revs);
   const shownStepId = cursor.shown !== null ? `step:${cursor.shown}` : headStepId;
   const current = stripCurrentStep(s);
@@ -188,7 +191,7 @@ export function shellModelFrom(s: AppState, now: number, extras: ShellExtras = {
     projectName: snap?.project.name ?? (s.project.connection === "connecting" ? "Opening…" : "No project"),
     projectId: s.project.projectId,
     projects: extras.projects ?? (snap ? [{ id: snap.project.projectId, name: snap.project.name }] : []),
-    saveState: modified ? "Modified · not saved" : savedAgo(lastSavedAt(head), now),
+    saveState: modified ? "Modified · not saved" : s.parts.busy ? "Saving…" : savedAgo(lastSavedAt(head), now),
     saveTone: modified ? "amber" : "muted",
     check: checkOf(s, extras.checking === true),
     threads: railThreads(s).map((t) => ({

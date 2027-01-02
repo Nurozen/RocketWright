@@ -184,7 +184,8 @@ pub fn component_contours(
         | EvalShape::Parachute { .. }
         | EvalShape::Streamer { .. }
         | EvalShape::ShockCord { .. }
-        | EvalShape::MassComponent { .. } => Vec::new(),
+        | EvalShape::MassComponent { .. }
+        | EvalShape::Part(_) => Vec::new(),
     })
 }
 

@@ -1,0 +1,20 @@
+# RocketWright files ported from SolidCraft crates the CAD worker does not
+# depend on (its `engine` crate above all), so that moving the pin shows which
+# of them have changed upstream. A ported file also needs its
+# `// Ported from SolidCraft (MIT OR Apache-2.0) <path>[:<fn>]` line and its
+# place in NOTICE.md. One entry per file:
+#
+#   "cad/crates/rw-cad/src/example.rs" = ["crates/engine/src/example.rs"]
+#
+# The paths on the right are upstream's, at the commit in PIN.
+[ported]
+"cad/crates/rw-cad/src/drag.rs" = ["crates/engine/src/cmd/sketch_drag.rs"]
+"cad/crates/rw-cad/src/sketch_tools/copies.rs" = [
+    "crates/engine/src/cmd/sketch_modify.rs",
+    "crates/engine/src/cmd/sketch_pattern.rs",
+]
+"cad/crates/rw-cad/src/sketch_tools/corner.rs" = ["crates/engine/src/cmd/sketch_modify.rs"]
+"cad/crates/rw-cad/src/sketch_tools/cut.rs" = ["crates/engine/src/cmd/sketch_modify.rs"]
+"cad/crates/rw-cad/src/sketch_tools/hits.rs" = ["crates/engine/src/cmd/sketch_modify.rs"]
+"cad/crates/rw-cad/src/sketch_tools/mod.rs" = ["crates/engine/src/cmd/sketch_modify.rs"]
+"cad/crates/rw-cad/src/sketch_tools/offset.rs" = ["crates/engine/src/cmd/sketch_modify.rs"]

@@ -7,8 +7,9 @@ import type { PatchOp, schema } from "@rw/contracts";
 import { OVERLAY_SELECTOR } from "../../embed/bridge.ts";
 import { isEditableTarget } from "../../shell/undo.ts";
 import { componentRef, type AppStore, type DeepReadonly } from "../../state/index.ts";
-import { duplicatePartOps, type PartKind } from "../../state/ops/parts.ts";
+import { duplicatePartOps } from "../../state/ops/parts.ts";
 import { parseRef, selectedComponentIds } from "../../state/slices/selection.ts";
+import { componentDoc } from "../components/source.ts";
 import { attachmentFor } from "./attach-targets.ts";
 import { treeLabel, treeParent } from "./ComponentTree.tsx";
 
@@ -79,7 +80,7 @@ export function moveTargets(components: readonly Part[], id: string): MoveTarget
   const current = targetOf(part);
   return components.flatMap((c) => {
     if (excluded.has(c.id) || c.id === current) return [];
-    const attach = attachmentFor(part.shape.type as PartKind, c);
+    const attach = attachmentFor(part.shape.type, c);
     return attach === null ? [] : [{ id: c.id, label: treeLabel(c), attach }];
   });
 }
@@ -127,7 +128,10 @@ export async function duplicatePart(store: AppStore, id: string): Promise<void> 
 
 export async function movePart(store: AppStore, id: string, target: MoveTarget): Promise<void> {
   const name = partsOf(store.getState()).find((c) => c.id === id)?.name ?? id;
-  await store.getState().draft.mutate([{ op: "add", path: `/c/${id}/attach`, value: target.attach as never }], `Move ${name} to ${target.label}`);
+  const files = store.getState().project.snapshot?.files.files ?? {};
+  // A custom part's mount says where it sits too, and the model takes only one of the two.
+  const mounted = (componentDoc(files, id)?.["mount"] ?? undefined) !== undefined;
+  await store.getState().draft.mutate([{ op: "add", path: `/c/${id}/attach`, value: target.attach as never }, ...(mounted ? [{ op: "remove" as const, path: `/c/${id}/mount` }] : [])], `Move ${name} to ${target.label}`);
 }
 
 /** macOS's delete key reports Backspace; the key labelled Delete elsewhere reports Delete. */

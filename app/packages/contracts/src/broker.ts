@@ -4,7 +4,8 @@
  * server forwards each as a `broker.request`
  * push to the registered web host, which answers with `broker.respond`
  * (Lecturn `PreviewAutomationBroker` design, rewritten). `app_*` ops exist
- * only when the server runs with `RW_TEST_HOOKS=1` (I12).
+ * only when the server runs with `RW_TEST_HOOKS=1` (I12); with
+ * `RW_TEST_SEED_THREADS=1` it serves `app_seed_thread` alone.
  */
 import type { JsonObject, RenderResult, RwRef } from "./types.ts";
 
@@ -12,8 +13,8 @@ export type ViewId = "iso" | "top" | "side" | "front" | "rear";
 /** What the agent's `plot_render` draws. The Results page has more tabs (R3.5); those stay human-only (D20). */
 export const PLOT_IDS = ["altitude", "velocity", "acceleration", "stability"] as const;
 export type PlotId = (typeof PLOT_IDS)[number];
-/** State pages. `fabricate` (Design › Fabricate, R7.4) counts as `assembly` for thread bindings and is never saved as the last tab. */
-export type PageId = "assembly" | "components" | "configurations" | "fabricate" | "results" | "liquid" | "propulsion-sim";
+/** State pages. `parts` (Design › Parts) is the custom-part workspace. `fabricate` (Design › Fabricate, R7.4) counts as `assembly` for thread bindings and is never saved as the last tab. */
+export type PageId = "assembly" | "components" | "configurations" | "parts" | "fabricate" | "results" | "liquid" | "propulsion-sim";
 
 /** Op → arguments. */
 export interface BrokerArgs {
@@ -21,6 +22,12 @@ export interface BrokerArgs {
   viewport_render: { view?: ViewId; width?: number; height?: number };
   viewport_select: { refs: RwRef[] };
   viewport_set_camera: { view?: ViewId; position?: [number, number, number]; target?: [number, number, number]; explode?: number; section?: boolean };
+  /**
+   * Puts something in front of the person: `ref` (a component) in the
+   * assembly, or `part` (a custom part's id, placed or not) on the Parts page.
+   * The one agent op whose purpose is to change what the person sees.
+   */
+  viewport_show: { ref?: RwRef; part?: string; view?: ViewId; explode?: number; section?: boolean };
   /**
    * A Results plot of up to two runs, drawn off-screen in the window
    * (`apps/web/src/broker/plot.ts`). `runs`: run ids, `rw:run/<id>`,
@@ -72,6 +79,8 @@ export interface BrokerResults {
   viewport_render: { png_base64: string; width: number; height: number; backend: "webgpu" | "webgl2"; adapter: string; path?: string };
   viewport_select: { selected: RwRef[] };
   viewport_set_camera: Record<string, never>;
+  /** The page the person now has, and what is selected on it. */
+  viewport_show: { page: PageId; selected: RwRef[] };
   /** The image, plus which runs it plots (`ref` is `rw:run/<id>`). */
   plot_render: { png_base64: string; width: number; height: number; plot?: PlotId; runs?: Array<{ ref: RwRef; sim: string; run_id: string; name: string }>; path?: string };
   app_navigate: Record<string, never>;
@@ -83,7 +92,7 @@ export interface BrokerResults {
 
 export type BrokerOp = keyof BrokerArgs;
 
-export const AGENT_OPS = ["viewport_render", "viewport_select", "viewport_set_camera", "plot_render"] as const satisfies readonly BrokerOp[];
+export const AGENT_OPS = ["viewport_render", "viewport_select", "viewport_set_camera", "viewport_show", "plot_render"] as const satisfies readonly BrokerOp[];
 export const TEST_HOOK_OPS = ["app_navigate", "app_select", "app_set_view", "app_seed_thread"] as const satisfies readonly BrokerOp[];
 export type AgentOp = (typeof AGENT_OPS)[number];
 /**
@@ -102,6 +111,7 @@ export const BROKER_OP_TITLES = {
   viewport_render: "Render view",
   viewport_select: "Select parts",
   viewport_set_camera: "Move camera",
+  viewport_show: "Show in window",
   plot_render: "Plot results",
   app_navigate: "Navigate (test hook)",
   app_select: "Select (test hook)",

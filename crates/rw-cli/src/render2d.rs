@@ -148,7 +148,7 @@ pub fn encode_png(raster: &Raster) -> Result<Vec<u8>, RenderError> {
     // tiny-skia stores premultiplied pixels; premultiply so encode_png's
     // demultiply round-trips the straight values we hold.
     let mut data = raster.rgba.clone();
-    for px in data.chunks_exact_mut(4) {
+    for px in data.as_chunks_mut::<4>().0 {
         let c = tiny_skia::ColorU8::from_rgba(px[0], px[1], px[2], px[3]).premultiply();
         px.copy_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
     }
@@ -222,7 +222,13 @@ pub fn compare(a: &Raster, b: &Raster, tol: Tolerance) -> CompareReport {
     }
     let mut diff_pixels = 0u64;
     let mut max_channel_delta = 0u8;
-    for (pa, pb) in a.rgba.chunks_exact(4).zip(b.rgba.chunks_exact(4)) {
+    for (pa, pb) in a
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.rgba.as_chunks::<4>().0)
+    {
         let delta = pa
             .iter()
             .zip(pb)
@@ -332,7 +338,9 @@ mod tests {
         rasterize(svg, 1.0)
             .unwrap()
             .rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|p| p[3] > 0)
             .count()
     }

@@ -45,7 +45,7 @@ export function downloadCsv({ defaultName, text }: SaveCsvRequest): Promise<Save
 }
 
 export function createBrowserHost(prompt: PathPrompt): HostApi {
-  let prefs: DesktopPrefs = { window: null, view: {}, lastTab: null, defaultDisplayUnits: null };
+  let prefs: DesktopPrefs = { window: null, view: {}, lastTab: null, defaultDisplayUnits: null, partsWorkspace: true };
   return {
     kind: "browser",
     boot: () => Promise.resolve({ activeProjectId: null, notice: null }),

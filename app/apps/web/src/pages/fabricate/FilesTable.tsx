@@ -63,7 +63,7 @@ function filesColumns(merged: boolean, index: ComponentIndex, thumbs: Readonly<R
                 <img src={solid} alt="" draggable={false} />
               </span>
             ) : (
-              c !== undefined && <PartThumb url={merged ? undefined : thumbs[thumbKey(r.componentId)]} icon={iconFor(c)} size={THUMB_H} width={THUMB_W} testId="fabricate.files.thumb" className="rw-fab-files__thumb" />
+              (c !== undefined || r.part !== null) && <PartThumb url={merged || c === undefined ? undefined : thumbs[thumbKey(r.componentId)]} icon={c === undefined ? "part" : iconFor(c)} size={THUMB_H} width={THUMB_W} testId="fabricate.files.thumb" className="rw-fab-files__thumb" />
             )}
             <span className="rw-fab-files__name">{r.label}</span>
           </span>
@@ -103,6 +103,7 @@ export function FilesTable({ store, rows, index, state, merged, dense, solidThum
       rowAttrs={(r) => ({
         "data-testid": "fabricate.files.row",
         "data-component": r.componentId,
+        "data-part": r.part ?? undefined,
         "data-file": r.file,
         "data-bytes": r.bytes,
         "data-status": r.status,

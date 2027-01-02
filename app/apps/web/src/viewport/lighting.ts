@@ -94,6 +94,8 @@ export const STUDIO_RIG = {
   /** Key light direction from the model (world): above, toward the Iso camera's side. */
   keyDir: [-0.35, 1, 0.55],
   rim: 0.9,
+  /** From the viewer while the rocket is cut: what is in a tube lies in the shade of its wall. */
+  cutFill: 0.9,
   /** Environment reflection gain on clear glass (the rig's room is darker than the panorama). */
   glassReflection: 2.2,
   /** Floor below the body underside, in body radii (the soft shadow falls clear of the parts). */

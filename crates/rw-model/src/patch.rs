@@ -296,6 +296,23 @@ fn op_path(op: &PatchOp) -> &str {
     }
 }
 
+/// An `add` of `value` at `path` one level up, for a table that is not there
+/// yet: `/a/b/c/d = v` is `/a/b/c = {"d": v}`. `None` when that would be
+/// `/<root>/<id>` or above, so a mistyped component, configuration or sim stays
+/// an error.
+#[must_use]
+pub fn nested(path: &str, value: Value) -> Option<(String, Value)> {
+    let (parent, last) = path.rsplit_once('/')?;
+    if parent.matches('/').count() < 3 {
+        return None;
+    }
+    let last = last.replace("~1", "/").replace("~0", "~");
+    Some((
+        parent.to_owned(),
+        Value::Object([(last, value)].into_iter().collect()),
+    ))
+}
+
 /// Applies `ops` atomically to a JSON document (RFC 6902).
 pub fn apply_value(doc: &Value, ops: &[PatchOp]) -> Result<Value, PatchFailure> {
     let mut out = doc.clone();
@@ -396,15 +413,39 @@ fn to_json<T: Serialize>(t: &T) -> Value {
     serde_json::to_value(t).unwrap_or(Value::Null)
 }
 
-/// Builds the model value of a source set, with duplicate-id and
+/// The component ids of `doc`, the file `path`, that are none. No edit writes
+/// one, and names are made from ids that only then cannot meet: the copies of
+/// `strip` are `strip-1`, `strip-2`.
+pub fn wrong_ids(path: &str, doc: &SourceDoc) -> Vec<Diagnostic> {
+    let SourceDoc::Rocket(doc) = doc else {
+        return Vec::new();
+    };
+    (doc.c.keys().filter(|id| !valid_id(id)))
+        .map(|id| {
+            let mut d = Diagnostic::new(
+                diag::E_ID,
+                format!("/c/{id}"),
+                format!(
+                    "`{id}` is not a valid id (lowercase letters, digits, `_`; starts with a letter)"
+                ),
+            )
+            .with_hint("rename it in the file, and wherever `attach`, `mount`, a configuration or an expression names it");
+            d.file = Some(path.to_owned());
+            d
+        })
+        .collect()
+}
+
+/// Builds the model value of a source set, with invalid-id, duplicate-id and
 /// missing-include diagnostics.
 pub fn merge(sources: &SourceSet) -> (ModelValue, Origins, Vec<Diagnostic>) {
     let mut origins = Origins::default();
     let mut diags = Vec::new();
     let mut root = Map::new();
     if let Some(main) = main_rocket_path(sources)
-        && let Some(SourceDoc::Rocket(doc)) = sources.docs.get(&main)
+        && let Some(source @ SourceDoc::Rocket(doc)) = sources.docs.get(&main)
     {
+        diags.extend(wrong_ids(&main, source));
         if let Value::Object(m) = to_json(doc) {
             root = m;
         }
@@ -426,7 +467,7 @@ pub fn merge(sources: &SourceSet) -> (ModelValue, Origins, Vec<Diagnostic>) {
             if !seen.insert(inc.clone()) {
                 continue;
             }
-            let Some(SourceDoc::Rocket(part)) = sources.docs.get(&inc) else {
+            let Some(source @ SourceDoc::Rocket(part)) = sources.docs.get(&inc) else {
                 let mut d = Diagnostic::new(
                     diag::E_INCLUDE,
                     "/include".to_string(),
@@ -437,6 +478,7 @@ pub fn merge(sources: &SourceSet) -> (ModelValue, Origins, Vec<Diagnostic>) {
                 diags.push(d);
                 continue;
             };
+            diags.extend(wrong_ids(&inc, source));
             origins.parts.push(inc.clone());
             let pv = to_json(part);
             for t in MERGED_TABLES {

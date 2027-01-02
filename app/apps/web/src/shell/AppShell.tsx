@@ -13,7 +13,7 @@ import { AgentPane } from "./AgentPane.tsx";
 import { Header } from "./Header.tsx";
 import { HistoryStrip } from "./HistoryStrip.tsx";
 import { LeftRail } from "./LeftRail.tsx";
-import { DESIGN_TABS, TOP_TABS, type ShellModel, type TopTab } from "./model.ts";
+import { designTabs, TOP_TABS, type ShellModel, type TopTab } from "./model.ts";
 import { Workspace } from "./Workspace.tsx";
 
 /** Shell callbacks (all optional; the static shell passes none). */
@@ -66,10 +66,14 @@ export interface AppShellProps {
   agentCover?: ReactNode;
   /** The header's undo and redo are off (a panel covers the chat, deviation 19). */
   undoLocked?: boolean;
+  /** Undo and redo of the open sketch, in place of the history's. */
+  sketchUndo?: { undo: boolean; redo: boolean } | undefined;
   /** What the last check found (R2.6). */
   checkPanel?: CheckPanelModel | undefined;
   /** Rows below the history steps (compare result, run snapshots). */
   historyExtra?: ReactNode;
+  /** The project's copies, beside the history's Compare. */
+  snapshots?: ReactNode;
   comparing?: boolean;
   /** The Compare view is open (the strip's Compare shows pressed). */
   compareOpen?: boolean;
@@ -89,6 +93,8 @@ export interface AppShellProps {
   railFooter?: ReactNode;
   /** State page id, exposed as `data-page` for page-specific shell sizing. */
   page?: string;
+  /** Show the Parts tab under Design (a setting, on as shipped). */
+  partsWorkspace?: boolean;
 }
 
 export function AppShell({
@@ -107,7 +113,9 @@ export function AppShell({
   agentExtras,
   agentCover,
   undoLocked = false,
+  sketchUndo,
   historyExtra,
+  snapshots,
   comparing = false,
   compareOpen = false,
   revertLabel = null,
@@ -119,6 +127,7 @@ export function AppShell({
   railNav,
   railFooter,
   page,
+  partsWorkspace = true,
 }: AppShellProps) {
   const thread = model.threads.find((t) => t.id === model.selectedThreadId);
   const tabLabel = TOP_TABS.find((t) => t.id === activeTab)?.label ?? "";
@@ -140,6 +149,7 @@ export function AppShell({
         {...(h.onOpenProjects ? { onOpenProjects: h.onOpenProjects } : {})}
         {...(h.onSwitchProject ? { onSwitchProject: h.onSwitchProject } : {})}
         {...(model.undo !== undefined ? { undo: model.undo, undoBusy: reverting || undoLocked } : {})}
+        sketchUndo={sketchUndo}
         {...(h.onUndo ? { onUndo: h.onUndo } : {})}
         {...(h.onRedo ? { onRedo: h.onRedo } : {})}
         {...(h.onOpenSettings ? { onOpenSettings: h.onOpenSettings } : {})}
@@ -162,7 +172,7 @@ export function AppShell({
         {...(railFooter !== undefined ? { footer: railFooter } : {})}
       />
       <Workspace
-        {...(activeTab === "design" ? { localTabs: DESIGN_TABS, activeLocalTab: activeLocalTab ?? "assembly" } : {})}
+        {...(activeTab === "design" ? { localTabs: designTabs(partsWorkspace, activeLocalTab), activeLocalTab: activeLocalTab ?? "assembly" } : {})}
         {...(onLocalTabChange ? { onLocalTabChange } : {})}
       >
         {children}
@@ -177,6 +187,7 @@ export function AppShell({
         revertLabel={revertLabel}
         reverting={reverting}
         tagLabel={tagLabel}
+        snapshots={snapshots}
         {...(h.onTag ? { onTag: h.onTag } : {})}
         {...(h.onSelectStep ? { onSelectStep: h.onSelectStep } : {})}
         {...(h.onCompare ? { onCompare: h.onCompare } : {})}

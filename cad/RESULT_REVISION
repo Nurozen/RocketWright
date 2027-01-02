@@ -1,0 +1,32 @@
+# What our own code makes of a custom part, by number. It is in the name both
+# the CLI and the worker give to what builds a part (cad/identity.rs), so a part
+# an earlier number built is built again and compared, and never taken for this
+# one's.
+#
+# Raise it by one in any commit to cad/crates/ after which some part, its names,
+# its features (also which of them fail, and with what words) or its mesh comes
+# out as anything else. Not for a speed-up, a comment or another question that is
+# not kept with a part. A patch of the kernel (third_party/solidcraft/patches) and
+# a moved pin are in the name by themselves. When in doubt, raise it: the price is
+# that each part is built once more where it was built before.
+#
+# 1  the first release with custom parts
+# 2  a dimension measured from a line of no length is left out, and a sketch with
+#    one builds; an angle of more than 180 deg in a sketch is refused
+# 3  a round or chamfer beside an upright pocket is built where it was refused
+#    (patch 0004 of the kernel), and a round on a rim sharper than 50 degrees; a
+#    hole up to a leaning face ends on it; part of a turn starts at its sketch also
+#    with an arc in the outline, and that end is its `start`; a pattern takes what
+#    made nothing, a body that is named twice counts once, and a copy of a cut
+#    through everything goes through everything; the first of several bodies keeps
+#    its name when another outline is drawn; a face that several bodies have says
+#    which one it is on; a round is named after the edge it is at; the faces of a
+#    wall from curves have names; a direction taken from an edge or a round face is
+#    kept in the record; a sketch whose constraints contradict each other is refused
+#    and not solved with a line of no length, one that is drawn where the solver finds
+#    no way solves, an arc can be fixed as it is written, and a point stays on its side
+#    of a projected edge that moves; bodies that are partly in one place are
+#    warned of; no facet of a coil is folded over, and a spring of many turns has a
+#    mesh where the build ran out of time; what is said of a round that is too large
+#    no longer depends on the machine
+result_revision=3

@@ -51,6 +51,15 @@ pub const TITLES: &[(&str, &str)] = &[
     ("thrustcurve_fetch", "Download motor"),
     ("run_series", "Read run samples"),
     ("render_picture", "Load render"),
+    ("part_list", "List parts"),
+    ("part_get", "Read part"),
+    ("part_names", "List part names"),
+    ("part_edit", "Edit part"),
+    ("part_measure", "Measure part"),
+    ("part_render", "Draw part"),
+    ("part_place", "Place part"),
+    ("part_import_body", "Import STEP body"),
+    ("part_help", "Read part help"),
 ];
 
 /// The display title of tool `name`.
@@ -96,6 +105,9 @@ fn failure(e: &ApiError) -> String {
         ApiErrorCode::Conflict => "Conflict",
         ApiErrorCode::Unavailable if e.outcome == Some(ErrorOutcome::Unknown) => "Outcome unknown",
         ApiErrorCode::Unavailable => "Project unavailable",
+        ApiErrorCode::CadUnavailable => "CAD worker not available",
+        ApiErrorCode::CadFailed => "CAD worker failed",
+        ApiErrorCode::Busy => "Project is busy",
         ApiErrorCode::Internal => "Failed",
     }
     .to_string()
@@ -185,8 +197,9 @@ fn check_summary(out: &Value) -> String {
         .filter(|d| d["code"].as_str().is_some_and(is_missing_input))
         .count();
     let warnings = diags.iter().filter(warning).count();
-    if errors > 0 {
-        count(errors, "error", "errors")
+    let failed = len(&out["part"], "failed");
+    if errors + failed > 0 {
+        count(errors + failed, "error", "errors")
     } else if missing > 0 {
         count(missing, "missing input", "missing inputs")
     } else if warnings > 0 {
@@ -223,6 +236,82 @@ fn mutation(out: &Value, done: String, planned: &str) -> String {
     } else {
         format!("{done}{}", new_issues(out))
     }
+}
+
+/// What an edit did to the part's features, by name while there are few:
+/// "Added Flat section and First flat". What was only built anew is said when
+/// it is all there is.
+fn part_changes(args: &Value, out: &Value) -> String {
+    let features = out["features"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut said: Vec<String> = Vec::new();
+    for (kind, word) in [
+        ("added", "added"),
+        ("changed", "changed"),
+        ("moved", "moved"),
+        ("deleted", "deleted"),
+        ("rebuilt", "rebuilt"),
+    ] {
+        if kind == "rebuilt" && !said.is_empty() {
+            break;
+        }
+        let names: Vec<_> = (features.iter())
+            .filter(|f| f["change"] == kind)
+            .filter_map(|f| f["name"].as_str())
+            .map(rw_api::listed)
+            .collect();
+        match &names[..] {
+            [] => {}
+            [a] => said.push(format!("{word} {a}")),
+            [a, b] => said.push(format!("{word} {a} and {b}")),
+            [a, b, c] => said.push(format!("{word} {a}, {b} and {c}")),
+            _ => said.push(format!("{word} {} features", names.len())),
+        }
+    }
+    if said.is_empty() {
+        // Parameters, colours and names, which no feature is made of.
+        said.push(format!(
+            "{} made",
+            count(len(args, "ops"), "change", "changes")
+        ));
+    }
+    upper_first(&said.join(", "))
+}
+
+fn upper_first(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().map(|c| c.to_uppercase().to_string());
+    first.unwrap_or_default() + letters.as_str()
+}
+
+fn lower_first(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().map(|c| c.to_lowercase().to_string());
+    first.unwrap_or_default() + letters.as_str()
+}
+
+/// A part's number as the Parts page writes it (`partUnits.ts`): lengths to a
+/// hundredth, areas and volumes to at least three figures, thousands apart.
+fn part_number(x: f64, unit: &str) -> String {
+    let digits = match unit {
+        "mm²" | "mm³" if x != 0.0 => (2.0 - x.abs().log10().floor()).clamp(1.0, 9.0) as usize,
+        "mm²" | "mm³" => 1,
+        _ => 2,
+    };
+    let text = format!("{x:.digits$}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    let (sign, text) = text.strip_prefix('-').map_or(("", text), |t| ("-", t));
+    let (whole, rest) = text.split_at(text.find('.').unwrap_or(text.len()));
+    if whole == "0" && rest.is_empty() {
+        return "0".into();
+    }
+    let mut out = String::from(sign);
+    for (i, c) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out + rest
 }
 
 /// A run's state: the apogee when it has one, else its status.
@@ -301,6 +390,72 @@ fn success(name: &str, args: &Value, out: &Value) -> String {
                 out,
                 format!("Renamed to {name}"),
                 &format!("rename to {name}"),
+            )
+        }
+        "part_list" => count(len(out, "parts"), "part", "parts"),
+        "part_get" => format!(
+            "{} · {}",
+            text(out, "name").unwrap_or("Part"),
+            count(len(out, "features"), "feature", "features")
+        ),
+        "part_names" => count(
+            (out["total"].as_u64())
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or_default(),
+            "name",
+            "names",
+        ),
+        "part_edit" => match out["refused"]["messages"][0].as_str() {
+            Some(why) => format!("Not applied · {why}"),
+            None => {
+                let did = part_changes(args, out);
+                mutation(out, did.clone(), &lower_first(&did))
+            }
+        },
+        "part_measure" => {
+            let told = [
+                ("distance_mm", "mm"),
+                ("radius_mm", "mm radius"),
+                ("length_mm", "mm"),
+                ("area_mm2", "mm²"),
+            ];
+            let axes = || Some((out["axes"]["distance_mm"].as_f64()?, "mm between axes"));
+            let one = || (told.iter()).find_map(|(k, unit)| Some((out[*k].as_f64()?, *unit)));
+            let volume = || Some((out["numbers"]["volume_mm3"].as_f64()?, "mm³"));
+            match axes().or_else(one).or_else(volume) {
+                Some((x, unit)) => format!("{} {unit}", part_number(x, unit)),
+                None => "Measured".into(),
+            }
+        }
+        "part_render" => format!(
+            "{} · {}",
+            text(out, "part").unwrap_or_default(),
+            count(len(out, "bodies"), "body", "bodies")
+        ),
+        "part_help" => {
+            let several = out["answers"].as_array().into_iter().flatten();
+            let several: Vec<&str> = several.filter_map(|a| text(a, "topic")).collect();
+            match text(out, "topic") {
+                Some(one) => one.to_string(),
+                None if !several.is_empty() => several.join(", "),
+                None => count(len(out, "kinds"), "kind of feature", "kinds of feature"),
+            }
+        }
+        "part_place" => {
+            let id = text(out, "id").unwrap_or("part");
+            let (did, would) = match out["added"].as_bool() {
+                Some(true) => ("Placed", "place"),
+                _ => ("Changed", "change"),
+            };
+            mutation(out, format!("{did} {id}"), &format!("{would} {id}"))
+        }
+        "part_import_body" => {
+            let id = text(out, "id").unwrap_or("body");
+            let holds = count(len(out, "bodies"), "solid", "solids");
+            mutation(
+                out,
+                format!("Imported {id} · {holds}"),
+                &format!("import {id} · {holds}"),
             )
         }
         "component_add" => {
@@ -459,6 +614,30 @@ mod tests {
         })
     }
 
+    fn part_out(step: Option<&str>, dry: bool, features: &[(&str, &str)]) -> Value {
+        let mut out = mutation_out(step, dry, 0);
+        out["features"] = (features.iter())
+            .map(|(change, name)| json!({"change": change, "name": name}))
+            .collect();
+        out
+    }
+
+    #[test]
+    fn part_numbers_read_as_on_the_parts_page() {
+        for (x, unit, want) in [
+            (1_234_567.891, "mm³", "1,234,567.9"),
+            (48_730.0, "mm³", "48,730"),
+            (0.012_345, "mm³", "0.0123"),
+            (0.0, "mm³", "0"),
+            (999.96, "mm³", "1,000"),
+            (1_200.0, "mm", "1,200"),
+            (-0.001, "mm", "0"),
+            (6.004, "mm radius", "6"),
+        ] {
+            assert_eq!(super::part_number(x, unit), want);
+        }
+    }
+
     fn rows(pct: f64) -> Value {
         json!([{"key": "max_mach", "delta_pct": 3.0}, {"key": "apogee_m", "a": 1.0, "b": 2.0, "delta_pct": pct}])
     }
@@ -527,6 +706,117 @@ mod tests {
                 json!({"ops": [{}]}),
                 mutation_out(None, false, 0),
                 "No change",
+            ),
+            (
+                "part_edit",
+                json!({"ops": [{}, {}]}),
+                part_out(
+                    Some("step:3"),
+                    false,
+                    &[
+                        ("added", "Flat section"),
+                        ("added", "First flat"),
+                        ("rebuilt", "Sled"),
+                    ],
+                ),
+                "Added Flat section and First flat",
+            ),
+            (
+                "part_edit",
+                json!({"ops": [{}, {}]}),
+                part_out(
+                    Some("step:3"),
+                    false,
+                    &[
+                        ("changed", "Wall"),
+                        ("deleted", "A"),
+                        ("deleted", "B"),
+                        ("deleted", "C"),
+                        ("deleted", "D"),
+                    ],
+                ),
+                "Changed Wall, deleted 4 features",
+            ),
+            (
+                "part_edit",
+                json!({"ops": [{}, {}, {}]}),
+                part_out(
+                    Some("step:4"),
+                    false,
+                    &[
+                        ("added", "Strap slots"),
+                        ("added", "Wall tops, inside"),
+                        ("added", "Fillet edges"),
+                        ("changed", "Nuts and bolts"),
+                    ],
+                ),
+                "Added Strap slots, “Wall tops, inside” and Fillet edges, changed “Nuts and bolts”",
+            ),
+            (
+                "part_edit",
+                json!({"ops": [{}]}),
+                part_out(None, true, &[("rebuilt", "Sled")]),
+                "Dry run · rebuilt Sled",
+            ),
+            (
+                "part_edit",
+                json!({"ops": [{}]}),
+                mutation_out(Some("step:3"), false, 0),
+                "1 change made",
+            ),
+            (
+                "part_edit",
+                json!({"ops": [{}]}),
+                json!({"applied": false, "refused": {"reason": "op", "messages": ["the part has no feature `x`"]}}),
+                "Not applied · the part has no feature `x`",
+            ),
+            (
+                "part_get",
+                none.clone(),
+                json!({"name": "Shroud", "features": [{}, {}, {}]}),
+                "Shroud · 3 features",
+            ),
+            (
+                "part_names",
+                none.clone(),
+                json!({"total": 14, "names": [{}]}),
+                "14 names",
+            ),
+            (
+                "part_measure",
+                none.clone(),
+                json!({"distance_mm": 12.345_678}),
+                "12.35 mm",
+            ),
+            (
+                "part_measure",
+                none.clone(),
+                json!({"numbers": {"volume_mm3": 48_730.96}}),
+                "48,731 mm³",
+            ),
+            (
+                "part_render",
+                none.clone(),
+                json!({"part": "sled", "bodies": ["Sled", "Lid"]}),
+                "sled · 2 bodies",
+            ),
+            (
+                "part_place",
+                json!({"part": "sled"}),
+                json!({"id": "sled", "added": true, "step": "step:2", "dry_run": false, "delta": {}}),
+                "Placed sled",
+            ),
+            (
+                "part_place",
+                json!({"part": "strip", "id": "light", "dry_run": true}),
+                json!({"id": "light", "added": false, "dry_run": true, "delta": {}}),
+                "Dry run · change light",
+            ),
+            (
+                "part_import_body",
+                json!({"path": "/tmp/battery.step"}),
+                json!({"id": "battery", "bodies": [{}, {}], "step": "step:2", "dry_run": false, "delta": {}}),
+                "Imported battery · 2 solids",
             ),
             (
                 "component_add",
@@ -871,6 +1161,12 @@ mod tests {
             "Outcome unknown"
         );
         assert_eq!(err(ApiErrorCode::Unavailable, None), "Project unavailable");
+        assert_eq!(
+            err(ApiErrorCode::CadUnavailable, None),
+            "CAD worker not available"
+        );
+        assert_eq!(err(ApiErrorCode::CadFailed, None), "CAD worker failed");
+        assert_eq!(err(ApiErrorCode::Busy, None), "Project is busy");
         assert_eq!(err(ApiErrorCode::Internal, None), "Failed");
     }
 

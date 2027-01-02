@@ -30,6 +30,13 @@ export const ISO_DIR: Vec3 = [0.58, 0.5, 0.64];
 /** Iso lens (vertical FOV, deg): long enough that the far end of the stack still reads. */
 export const ISO_FOV_DEG = 18;
 
+/**
+ * Front and Rear lens: nearly parallel. A rocket is many times longer than it is
+ * wide, so an ordinary lens has to come so near for its width to fill the view
+ * that the near end hides the rest.
+ */
+export const END_FOV_DEG = 3;
+
 /** Screen tilt of the body axis in Iso: nose upper left, aft lower right (concept 01). */
 export const ISO_AXIS_TILT_DEG = 32;
 
@@ -70,9 +77,9 @@ export function viewPose(view: ViewId, isoTiltDeg: number = ISO_AXIS_TILT_DEG): 
     case "side": // looking along body +Y (from world +Z); body +Z up
       return { dir: [0, 0, 1], up: [0, 1, 0] };
     case "front": // from ahead of the nose, looking aft
-      return { dir: [-1, 0, 0], up: [0, 1, 0] };
+      return { dir: [-1, 0, 0], up: [0, 1, 0], fovDeg: END_FOV_DEG };
     case "rear": // from behind the motor, looking fore
-      return { dir: [1, 0, 0], up: [0, 1, 0] };
+      return { dir: [1, 0, 0], up: [0, 1, 0], fovDeg: END_FOV_DEG };
     case "iso":
     default: {
       // Three-quarter view from aft-above-side (concept 01: the stack recedes
@@ -101,6 +108,21 @@ export function fitDistance(radius: number, fovDeg: number, aspect: number, marg
   const hHalf = Math.atan(Math.tan(vHalf) * Math.max(aspect, 1e-3));
   const half = Math.min(vHalf, hHalf);
   return (Math.max(radius, 1e-4) * margin) / Math.sin(half);
+}
+
+/**
+ * Distance from the target at which what is seen from `dist` is about `scale`
+ * times as large, for a model that comes `reach` nearer to the camera than its
+ * target. What grows is what is left to the near end, so repeating it settles
+ * and never puts the camera inside, however long the model is along the view.
+ */
+export function scaledDistance(dist: number, scale: number, reach: number): number {
+  return reach + (dist - reach) / scale;
+}
+
+/** How far a box of `size` comes toward a camera in direction `dir` from its middle. */
+export function reachToward(dir: Vec3, size: Vec3): number {
+  return (Math.abs(dir[0]) * size[0] + Math.abs(dir[1]) * size[1] + Math.abs(dir[2]) * size[2]) / 2;
 }
 
 /** Camera position for `pose` framing a sphere (`centre`, `radius`). */

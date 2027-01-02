@@ -225,7 +225,7 @@ function ConfigurationsWorkspace({ store, client, ui }: { store: AppStore; clien
     setPending(true);
     try {
       const out = await client!.call("model.patch", { projectId: projectId!, ops, label });
-      store.getState().draft.noteLanded(out.model_hash);
+      store.getState().draft.noteLanded(out);
       ui.setState({ error: null });
       return true;
     } catch (e) {

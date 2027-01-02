@@ -1,0 +1,57 @@
+
+[[features]]
+id = "f1"
+name = "Everything"
+kind = "sketch"
+on = { plane = "xy" }
+entities = [
+  { id = "p1", type = "point", at = [0, 0] },
+  { id = "p2", type = "point", at = [40, 0] },
+  { id = "p3", type = "point", at = [0, 30] },
+  { id = "p4", type = "point", at = [10, 8] },
+  { id = "p5", type = "point", at = [14.5, 8] },
+  { id = "p6", type = "point", at = [10, 12.5] },
+  { id = "l1", type = "line", start = "p1", end = "p2" },
+  { id = "l2", type = "line", start = "p2", end = "p3" },
+  { id = "l3", type = "line", start = "p3", end = "p1" },
+  { id = "l5", type = "line", start = "p4", end = "p5", construction = true },
+  { id = "c4", type = "circle", center = "p4", radius = 3 },
+  { id = "a5", type = "arc", center = "p4", start = "p5", end = "p6" },
+  { id = "e6", type = "ellipse", center = "p4", major = "p5", minor_radius = 1.5 },
+  { id = "b7", type = "spline", through = ["p1", "p4", "p2"], closed = true },
+  { id = "t8", type = "text", at = "p1", text = "UP \"1\"", font = "fonts/label.ttf", height = "5 mm", turn = "90 deg", align = "center", bold = true, italic = false },
+  { id = "j9", type = "projected", from = { edge = "tube/bore", label = "The bore", component = "body" }, construction = true },
+  { id = "j10", type = "projected", from = { vertex = "corner" } },
+  { id = "j11", type = "projected", from = { face = "flat_a", component = "fins" } },
+]
+constraints = [
+  { id = "k1", type = "coincident", of = ["p1", "origin"] },
+  { id = "k2", type = "coincident", of = ["p4", "l2"] },
+  { id = "k3", type = "horizontal", of = ["l1"] },
+  { id = "k4", type = "vertical", of = ["p1", "p3"] },
+  { id = "k5", type = "parallel", of = ["l1", "x_axis"] },
+  { id = "k6", type = "perpendicular", of = ["l1", "l3"] },
+  { id = "k7", type = "tangent", of = ["l1", "a5"] },
+  { id = "k8", type = "equal", of = ["c4", "a5"] },
+  { id = "k9", type = "concentric", of = ["c4", "e6"] },
+  { id = "k10", type = "midpoint", of = ["p4", "l2"] },
+  { id = "k11", type = "symmetric", of = ["p2", "p3", "l5"] },
+  { id = "k12", type = "collinear", of = ["l5", "j9"] },
+  { id = "k13", type = "fix", of = ["b7"] },
+  { id = "k14", type = "pierce", of = ["p5"], curve = { edge = "rail", label = "The rail" } },
+  { id = "k15", type = "coincident", of = ["p6", "j9.center"] },
+]
+dimensions = [
+  { id = "d1", name = "Width", type = "length", of = ["l1"], value = "40 mm" },
+  { id = "d2", type = "distance", of = ["p1", "p3"], along = "y", value = "= rocket.params.height / 2" },
+  { id = "d3", type = "distance", of = ["p4", "l1"], driven = true },
+  { id = "d4", name = "Bore", type = "radius", of = ["c4"], value = "1/8 in" },
+  { id = "d5", type = "diameter", of = ["a5"], driven = true },
+  { id = "d6", type = "angle", of = ["l1", "l2"], supplement = true, value = "30 deg" },
+]
+shapes = [
+  { id = "s1", type = "rectangle", members = ["l1", "l2", "l3"] },
+  { id = "s2", type = "center_rectangle", members = [] },
+  { id = "s3", type = "slot", name = "Slot", members = ["a5"] },
+  { id = "s4", type = "polygon", members = ["l5"] },
+]

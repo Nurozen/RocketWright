@@ -1,0 +1,2221 @@
+/* Design > Parts: the part's tabs over its view, and its features and parameters in the rail. */
+
+.rw-part-docs {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* ---- the documents -------------------------------------------------------- */
+
+.rw-part-docs__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 14px 0 12px;
+  border-bottom: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-part-docs__strip {
+  flex: 0 1 auto;
+}
+
+.rw-part-docs__tabs {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 4px;
+  min-width: 0;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+
+.rw-part-docs__tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.rw-part-docs__tab {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  max-width: 220px;
+  height: 30px;
+  border-radius: var(--rw-radius-sm);
+  color: var(--rw-text-secondary);
+}
+
+.rw-part-docs__tab:hover {
+  color: var(--rw-text-primary);
+}
+
+.rw-part-docs__tab[data-open="true"] {
+  background: var(--rw-panel);
+  color: var(--rw-text-primary);
+}
+
+.rw-part-docs__tab-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.rw-part-docs__tab[data-open="true"] .rw-part-docs__tab-name {
+  padding-right: 2px;
+}
+
+.rw-part-docs__tab-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-part-docs__tab-alert {
+  color: var(--rw-warning);
+}
+
+.rw-part-docs__tab-menu {
+  width: 26px;
+  height: 26px;
+}
+
+.rw-part-docs__pick {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.rw-part-docs__pick .rw-select {
+  height: 28px;
+}
+
+.rw-part-docs__pick select {
+  padding-block: 0;
+}
+
+.rw-icon-button[aria-pressed="true"] {
+  background: var(--rw-accent-fill);
+  color: var(--rw-accent);
+}
+
+.rw-part-docs__section {
+  flex: none;
+  margin-left: 6px;
+}
+
+.rw-part-docs__banner {
+  flex: none;
+  margin: 10px 14px 0;
+}
+
+.rw-part-docs__hint {
+  color: var(--rw-text-secondary);
+}
+
+.rw-part-docs__body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.rw-part-docs__wait {
+  position: absolute;
+  top: 16px;
+  left: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--rw-text-secondary);
+}
+
+.rw-parts-empty {
+  position: absolute;
+  top: 46%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: min(380px, 100% - 32px);
+  transform: translate(-50%, -50%);
+  color: var(--rw-text-secondary);
+  text-align: center;
+}
+
+.rw-parts-empty p {
+  margin: 0;
+}
+
+.rw-parts-empty__title {
+  color: var(--rw-text-primary);
+  font-size: var(--rw-font-size-pane-title);
+  font-weight: var(--rw-font-weight-strong);
+}
+
+.rw-parts-empty__hint {
+  line-height: 1.5;
+}
+
+.rw-parts-empty .rw-button {
+  margin-top: 8px;
+}
+
+/* ---- the view ------------------------------------------------------------- */
+
+.rw-part-view {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  container: rw-part-view / inline-size;
+  background: linear-gradient(var(--rw-bg-viewport-top), var(--rw-bg-viewport-bottom));
+}
+
+.rw-part-view__stage {
+  position: absolute;
+  inset: 0;
+}
+
+.rw-part-view__stage[data-stale="true"] {
+  opacity: 0.5;
+  transition: opacity 120ms linear;
+}
+
+.rw-part-view[data-state="empty"] .rw-part-view__stage {
+  visibility: hidden;
+}
+
+.rw-part-view__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  cursor: grab;
+}
+
+.rw-part-view__canvas:active {
+  cursor: grabbing;
+}
+
+.rw-part-view__name {
+  position: absolute;
+  top: 16px;
+  left: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  max-width: calc(100% - 170px);
+  height: 34px;
+  margin: 0;
+  padding: 0 14px 0 11px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: 17px;
+  background: color-mix(in srgb, var(--rw-panel) 88%, transparent);
+  pointer-events: none;
+}
+
+.rw-part-view__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-part-view__bodies {
+  flex: none;
+  margin-left: -3px;
+  white-space: nowrap;
+}
+
+.rw-part-view__foot {
+  position: absolute;
+  bottom: 14px;
+  left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: min(520px, 100% - 36px);
+  pointer-events: none;
+}
+
+/* Clear of the section plane's controls. */
+.rw-part-view:has(> .rw-section-bar) .rw-part-view__foot {
+  bottom: 66px;
+}
+
+.rw-part-view__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: var(--rw-text-secondary);
+  line-height: 18px;
+}
+
+.rw-part-view__why {
+  padding: 6px 12px 6px 10px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  color: var(--rw-text-primary);
+}
+
+.rw-part-view__build {
+  flex: none;
+  margin: -4px 0;
+  pointer-events: auto;
+}
+
+.rw-part-view__note[data-tone="danger"] {
+  color: var(--rw-danger);
+}
+
+.rw-part-view__note[data-tone="warning"] .rw-icon {
+  color: var(--rw-warning);
+}
+
+/* ---- view cube ------------------------------------------------------------ */
+
+.rw-view-cube {
+  position: absolute;
+  top: 22px;
+  right: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* A view as narrow as the smallest window leaves it: the cube gives up some room to the part. */
+@container rw-part-view (max-width: 479.98px) {
+  .rw-view-cube {
+    top: 14px;
+    right: 6px;
+    transform: scale(0.74);
+    transform-origin: top right;
+  }
+}
+
+.rw-view-cube__stage {
+  position: relative;
+}
+
+.rw-view-cube__face {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--rw-text-secondary) 55%, var(--rw-panel));
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--rw-text-secondary) 26%, var(--rw-panel));
+  color: var(--rw-text-primary);
+  font: 500 13px var(--rw-font-sans);
+  backface-visibility: hidden;
+  cursor: pointer;
+}
+
+.rw-view-cube__face[data-facing="false"] {
+  pointer-events: none;
+}
+
+.rw-view-cube__face:hover,
+.rw-view-cube__face:focus-visible {
+  background: var(--rw-accent-fill);
+}
+
+.rw-view-cube__face:focus-visible {
+  outline: 2px solid var(--rw-accent);
+  outline-offset: -2px;
+}
+
+.rw-view-cube__axes {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.rw-view-cube__axes line {
+  stroke-width: 1.8;
+}
+
+.rw-view-cube__axes text {
+  font: var(--rw-font-weight-strong) 12px var(--rw-font-sans);
+}
+
+/* In the corner, where a part in view leaves room. */
+.rw-part-view > .rw-menu-button {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+}
+
+.rw-view-cube__menu {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 6px 0 10px;
+  border: 0;
+  border-radius: var(--rw-radius-sm);
+  background: color-mix(in srgb, var(--rw-bg-viewport-top) 80%, transparent);
+  color: var(--rw-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rw-part-view:has(> .rw-section-bar) > .rw-menu-button {
+  bottom: 64px;
+}
+
+.rw-view-cube__menu:hover,
+.rw-view-cube__menu[aria-expanded="true"] {
+  background: var(--rw-panel);
+  color: var(--rw-text-primary);
+}
+
+/* ---- the rail ------------------------------------------------------------- */
+
+.rw-parts-rail {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 260px;
+}
+
+.rw-parts-rail__features {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 130px;
+}
+
+/* The rows and heads sit close, so that a part of some size has all it is made of in sight. */
+.rw-rail:has(.rw-parts-rail) .rw-rail__threads {
+  padding-block: 8px;
+}
+
+.rw-rail:has(.rw-parts-rail) .rw-thread {
+  height: 32px;
+}
+
+.rw-parts-rail .rw-rail__nav {
+  padding-block: 4px;
+}
+
+.rw-parts-rail .rw-rail__nav-head {
+  min-height: 36px;
+}
+
+.rw-parts-rail .rw-parts-rail__foot {
+  min-height: 22px;
+  margin-top: 2px;
+  padding-top: 2px;
+}
+
+.rw-parts-rail .rw-parts-rail__page {
+  height: 22px;
+}
+
+/* A short window: the same of a dialog. */
+@media (max-height: 919.98px) {
+  .rw-parts-rail .rw-feature-row__message {
+    margin-bottom: 3px;
+  }
+
+  /* One value is as low as they go before the list gives way. */
+  .rw-parts-rail .rw-parts-rail__params {
+    min-height: 84px;
+  }
+
+  .rw-parts-rail .rw-feature-dialog {
+    max-height: calc(100% - 158px);
+    margin-block: 6px 2px;
+  }
+
+  .rw-parts-rail .rw-feature-dialog__head {
+    padding-block: 6px 5px;
+  }
+
+  .rw-parts-rail .rw-feature-dialog__body {
+    gap: 6px;
+    padding-bottom: 6px;
+  }
+
+  .rw-parts-rail .rw-feature-dialog__foot {
+    padding-block: 4px;
+  }
+
+  .rw-parts-rail .rw-feature-dialog + .rw-parts-rail__features {
+    min-height: 148px;
+  }
+}
+
+/* Beside the parameters the list gives up height down to six rows; then they do. */
+.rw-parts-rail__features:has(+ .rw-parts-rail__params) {
+  flex-shrink: 1000;
+  min-height: min(280px, 62%);
+}
+
+.rw-parts-rail__features .rw-rail__nav-head {
+  flex: none;
+}
+
+.rw-feature-dialog + .rw-parts-rail__features {
+  min-height: 168px;
+}
+
+.rw-feature-dialog + .rw-parts-rail__features .rw-rail__nav-head {
+  min-height: 38px;
+}
+
+.rw-parts-rail__list {
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-snap-type: y proximity;
+}
+
+/* Dragging scrolls it by a few px at a time. */
+.rw-parts-rail__list[data-dragging="true"] {
+  scroll-snap-type: none;
+}
+
+.rw-parts-rail__list > .rw-feature-row {
+  scroll-snap-align: start;
+}
+
+/* A list with more in it than it shows: a bar beside the rows, and a shade at the end that hides some. */
+.rw-parts-rail__list::-webkit-scrollbar,
+.rw-parts-rail__params::-webkit-scrollbar {
+  width: 6px;
+}
+
+.rw-parts-rail__list::-webkit-scrollbar-thumb,
+.rw-parts-rail__params::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--rw-text-secondary) 45%, transparent);
+}
+
+.rw-parts-rail__list::before,
+.rw-parts-rail__list::after {
+  position: sticky;
+  z-index: 1;
+  display: block;
+  height: 12px;
+  opacity: 0;
+  content: "";
+  pointer-events: none;
+}
+
+.rw-parts-rail__list::before {
+  top: 0;
+  margin-bottom: -12px;
+  background: linear-gradient(color-mix(in srgb, black 45%, transparent), transparent);
+}
+
+.rw-parts-rail__list::after {
+  bottom: 0;
+  height: 26px;
+  /* Under it, the room the list's end needs to rest on a whole row. Over it, that would run into the margin of the bar. */
+  margin: -26px 0 var(--rw-rest, 0px);
+  background: linear-gradient(transparent, var(--rw-bg-canvas));
+}
+
+.rw-parts-rail__list[data-more~="before"]::before,
+.rw-parts-rail__list[data-more~="after"]:not([data-end])::after {
+  opacity: 1;
+}
+
+/* As high in every window: a part has more features than the rest of the rail has rows. */
+.rw-feature-row {
+  gap: 12px;
+  height: auto;
+  min-height: 28px;
+}
+
+.rw-feature-row > .rw-icon {
+  color: var(--rw-text-secondary);
+}
+
+.rw-feature-row[aria-selected="true"] > .rw-icon {
+  color: inherit;
+}
+
+.rw-feature-row:focus-visible {
+  outline: 2px solid var(--rw-accent);
+  outline-offset: -2px;
+}
+
+.rw-feature-row[data-status="suppressed"] {
+  color: var(--rw-text-secondary);
+  opacity: 0.65;
+}
+
+.rw-feature-row__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.rw-feature-row__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-feature-row__thread {
+  flex: none;
+  margin-left: auto;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-feature-row__thread[data-to-do] {
+  color: var(--rw-warning);
+}
+
+.rw-feature-row__message {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-bottom: 5px;
+  color: var(--rw-danger);
+  font-size: var(--rw-font-size-secondary);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.rw-feature-row > .rw-feature-row__alert {
+  color: var(--rw-danger);
+}
+
+.rw-parts-rail__params {
+  flex: 0 1 auto;
+  min-height: 118px;
+  max-height: 45%;
+  overflow-y: auto;
+}
+
+.rw-params {
+  width: calc(100% - 24px);
+  margin: 0 12px 8px;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.rw-params__name {
+  position: relative;
+  width: 50%;
+  overflow: hidden;
+  padding: 0 8px 0 0;
+  color: var(--rw-text-primary);
+  font-weight: var(--rw-font-weight-regular);
+  text-align: left;
+  text-overflow: ellipsis;
+  vertical-align: top;
+  line-height: 32px;
+  white-space: nowrap;
+}
+
+/* Over the end of a name that is too long for both. */
+.rw-params__drop {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  color: var(--rw-text-secondary);
+  opacity: 0;
+}
+
+.rw-params__row:hover .rw-params__drop,
+.rw-params__drop:focus-visible {
+  opacity: 1;
+}
+
+.rw-params__drop:hover {
+  color: var(--rw-text-primary);
+}
+
+.rw-params__add {
+  margin-left: auto;
+}
+
+.rw-params__new {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px 8px;
+  margin: 0 12px 10px;
+}
+
+.rw-params__new .rw-params__input {
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  border: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-params__new .rw-params__input:focus {
+  border-color: var(--rw-accent);
+}
+
+.rw-params__new .rw-params__input[aria-invalid="true"] {
+  border-color: var(--rw-danger);
+}
+
+.rw-params__new .rw-params__error {
+  grid-column: 1 / -1;
+}
+
+.rw-params__value {
+  padding: 0;
+  text-align: right;
+}
+
+.rw-params__box {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  margin: 2px 0;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+}
+
+.rw-params__box:focus-within {
+  border-color: var(--rw-accent);
+}
+
+.rw-params__row[data-invalid="true"] .rw-params__box {
+  border-color: var(--rw-danger);
+}
+
+.rw-params__input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--rw-text-primary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+}
+
+.rw-params__unit {
+  flex: none;
+  padding-right: 8px;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-params__error {
+  display: block;
+  padding-bottom: 6px;
+  color: var(--rw-danger);
+  font-size: var(--rw-font-size-secondary);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+/* Folded: the whole rail is a strip of icons, chats and features alike; each keeps its name in a tooltip. */
+.rw-shell:has(.rw-parts-rail[data-folded="true"]) {
+  --rw-rail-w: 56px;
+}
+
+.rw-rail:has(.rw-parts-rail[data-folded="true"]) .rw-thread__title,
+.rw-rail:has(.rw-parts-rail[data-folded="true"]) .rw-thread__age {
+  display: none;
+}
+
+.rw-rail:has(.rw-parts-rail[data-folded="true"]) .rw-thread {
+  justify-content: center;
+  padding: 0;
+}
+
+.rw-parts-rail[data-folded="true"] .rw-rail__nav-head {
+  justify-content: center;
+  padding: 0;
+}
+
+.rw-parts-rail[data-folded="true"] .rw-feature-row {
+  position: relative;
+  justify-content: center;
+  padding: 0 2px 0 0;
+}
+
+.rw-parts-rail[data-folded="true"] .rw-feature-row__alert {
+  position: absolute;
+  top: 3px;
+  right: 1px;
+}
+
+/* ---- pointing at the part ------------------------------------------------- */
+
+.rw-part-picking {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.rw-part-picking__dots {
+  position: absolute;
+  inset: 0;
+}
+
+.rw-part-picking__dot {
+  fill: var(--rw-accent);
+  stroke: var(--rw-bg-canvas);
+  stroke-width: 1.5;
+}
+
+.rw-part-picking__dot[data-hover="true"] {
+  fill: var(--rw-text-primary);
+  stroke: var(--rw-accent);
+  stroke-width: 2.5;
+}
+
+/* Inside: a closed box. Touch: an open, dashed one, as what it takes reaches past it. */
+.rw-part-picking__box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--rw-accent);
+  background: color-mix(in srgb, var(--rw-accent) 16%, transparent);
+}
+
+.rw-part-picking__box[data-mode="touch"] {
+  border: 1.5px dashed var(--rw-warning);
+  background: color-mix(in srgb, var(--rw-warning) 12%, transparent);
+}
+
+.rw-part-picking__tip {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: 340px;
+  box-sizing: border-box;
+  padding: 7px 11px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: color-mix(in srgb, var(--rw-bg-canvas) 94%, transparent);
+  color: var(--rw-text-primary);
+  line-height: 18px;
+}
+
+.rw-part-picking__nameless {
+  color: var(--rw-warning);
+}
+
+/* The part's drawings, while a field takes what is drawn. */
+.rw-sketch-picks {
+  --rw-sketch-free: oklch(from var(--rw-series-c) 0.74 0.13 h);
+
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.rw-sketch-picks path {
+  fill: none;
+}
+
+.rw-sketch-picks__item {
+  cursor: pointer;
+}
+
+.rw-sketch-picks [data-aside="true"] .rw-sketch-picks__item:not([data-over="true"]) {
+  opacity: 0.35;
+}
+
+.rw-sketch-picks__reach {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+}
+
+circle.rw-sketch-picks__reach {
+  stroke-width: 0;
+  pointer-events: fill;
+}
+
+.rw-sketch-picks__curve {
+  stroke: var(--rw-sketch-free);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.rw-sketch-picks__item[data-construction="true"] .rw-sketch-picks__curve {
+  stroke-dasharray: 6 5;
+}
+
+.rw-sketch-picks__point {
+  fill: var(--rw-bg-canvas);
+  stroke: var(--rw-sketch-free);
+  stroke-width: 2;
+}
+
+.rw-sketch-picks__item:is([data-picked="true"], [data-over="true"]) :is(.rw-sketch-picks__curve, .rw-sketch-picks__point) {
+  stroke: var(--rw-accent);
+  stroke-width: 3;
+}
+
+.rw-part-picking__ring {
+  fill: none;
+  stroke: var(--rw-warning);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.rw-part-picking__ring[data-behind="true"] {
+  stroke-dasharray: 4 3;
+}
+
+.rw-part-picking__lead {
+  stroke: var(--rw-warning);
+  stroke-width: 1.25;
+}
+
+/* From the words to what they name, where they stand off it. */
+.rw-part-picking__tie line {
+  stroke: var(--rw-text-primary);
+  stroke-width: 1.25;
+}
+
+.rw-part-picking__tie line[data-under="true"] {
+  stroke: var(--rw-bg-canvas);
+  stroke-width: 3.5;
+}
+
+.rw-part-picking__tie circle {
+  fill: var(--rw-text-primary);
+  stroke: var(--rw-bg-canvas);
+  stroke-width: 1.5;
+}
+
+.rw-part-picking__yours {
+  position: absolute;
+  max-width: 420px;
+  padding: 4px 10px;
+  overflow: hidden;
+  border: var(--rw-hairline) solid var(--rw-warning);
+  border-radius: var(--rw-radius-sm);
+  background: color-mix(in srgb, var(--rw-bg-canvas) 90%, transparent);
+  color: var(--rw-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translate(-10px, -100%);
+}
+
+.rw-part-picking__yours[data-flip-x="true"] {
+  transform: translate(calc(-100% + 10px), -100%);
+}
+
+.rw-part-picking__depth {
+  flex: none;
+  color: var(--rw-text-secondary);
+}
+
+.rw-part-picking__count {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--rw-accent);
+  color: var(--rw-bg-canvas);
+  font-weight: var(--rw-font-weight-strong);
+}
+
+.rw-part-view__canvas:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--rw-accent) 70%, transparent);
+  outline-offset: -1px;
+}
+
+/* ---- measure --------------------------------------------------------------- */
+
+.rw-measure {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  width: min(290px, 100% - 28px);
+  max-height: calc(100% - 28px);
+  overflow: auto;
+  padding: 10px 14px 14px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius);
+  background: color-mix(in srgb, var(--rw-panel) 95%, transparent);
+}
+
+.rw-part-view:has(> .rw-section-bar) .rw-measure {
+  bottom: 66px;
+  max-height: calc(100% - 80px);
+}
+
+.rw-measure__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-right: -6px;
+}
+
+.rw-measure__title {
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--rw-font-weight-strong);
+}
+
+.rw-measure__of {
+  margin: 0;
+  padding: 0;
+  color: var(--rw-text-secondary);
+  line-height: 18px;
+  list-style: none;
+}
+
+.rw-measure__of li + li {
+  margin-top: 2px;
+}
+
+.rw-measure__list {
+  margin: 0;
+}
+
+.rw-measure__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-measure__row dt {
+  flex: none;
+  color: var(--rw-text-secondary);
+}
+
+.rw-measure__row dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: text;
+}
+
+.rw-measure__material {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--rw-text-secondary);
+}
+
+.rw-measure__material .rw-select {
+  height: 28px;
+  min-width: 0;
+}
+
+.rw-measure__hint,
+.rw-measure__error {
+  margin: 0;
+  color: var(--rw-text-secondary);
+  line-height: 18px;
+}
+
+.rw-measure__error {
+  color: var(--rw-danger);
+}
+
+/* ---- the tools under the view ---------------------------------------------- */
+
+.rw-part-tools {
+  gap: 2px;
+  padding: 0 10px;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+
+.rw-part-tools__group {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.rw-part-tools__group:last-child {
+  margin-left: auto;
+}
+
+.rw-part-tools__sep {
+  flex: none;
+  width: var(--rw-hairline);
+  height: 36px;
+  margin: 0 8px;
+  background: var(--rw-line);
+}
+
+.rw-part-tools[data-tight="2"] .rw-part-tool {
+  min-width: 46px;
+  padding: 0 4px;
+}
+
+.rw-part-tools[data-tight="2"] .rw-part-tools__sep {
+  margin: 0 4px;
+}
+
+.rw-part-tool {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 54px;
+  height: 48px;
+  padding: 0 6px;
+  border: var(--rw-hairline) solid transparent;
+  border-radius: var(--rw-radius-sm);
+  background: none;
+  color: var(--rw-text-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 14px;
+  cursor: pointer;
+}
+
+.rw-part-tool:hover:not([aria-disabled="true"], :disabled) {
+  background: var(--rw-panel);
+}
+
+.rw-part-tool:is([aria-pressed="true"], [data-on="true"]) {
+  border-color: var(--rw-accent);
+  background: var(--rw-accent-fill);
+}
+
+.rw-part-tool:is([aria-disabled="true"], :disabled) {
+  color: var(--rw-text-secondary);
+  cursor: default;
+}
+
+/* Held back, and still to be read. */
+.rw-part-tool:is([aria-disabled="true"], :disabled) > .rw-icon {
+  opacity: 0.6;
+}
+
+/* The agent is who does this one. */
+.rw-part-tool > .rw-part-tool__by.rw-icon {
+  position: absolute;
+  top: 3px;
+  right: 7px;
+  color: var(--rw-accent);
+  opacity: 1;
+}
+
+/* What made what is picked, and what made the thing under the pointer: a tint, as a ring is what has the focus. The chosen row's fill is stronger, and has a bar at its start. It ends short of the row, so that nothing of it is left at the edge of the list by a row that is scrolled away. */
+.rw-feature-row:is([data-made="true"], [data-over="true"]):not([aria-selected="true"]) {
+  --rw-row-tint: color-mix(in srgb, var(--rw-accent) 14%, transparent);
+  background: linear-gradient(var(--rw-row-tint), var(--rw-row-tint)) center / 100% calc(100% - 4px) no-repeat;
+}
+
+.rw-feature-row[data-over="true"]:not([aria-selected="true"]) {
+  color: var(--rw-accent);
+}
+
+.rw-feature-row:is([data-made="true"], [data-over="true"]):not([aria-selected="true"], [data-rolled="true"]) > .rw-icon:first-child {
+  color: var(--rw-accent);
+}
+
+.rw-parts-rail__page[data-over="true"] {
+  color: var(--rw-accent);
+}
+
+/* ---- the feature list ------------------------------------------------------- */
+
+.rw-feature-failed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin-left: auto;
+  padding: 0 8px;
+  border: var(--rw-hairline) solid var(--rw-danger);
+  border-radius: 12px;
+  background: none;
+  color: var(--rw-danger);
+  font: inherit;
+  font-size: var(--rw-font-size-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rw-feature-failed + .rw-icon-button {
+  margin-left: 0;
+}
+
+.rw-feature-failed[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--rw-danger) 22%, transparent);
+}
+
+.rw-parts-rail__list[data-dragging="true"] {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.rw-feature-row {
+  position: relative;
+  touch-action: none;
+  user-select: none;
+}
+
+.rw-feature-row[data-rolled="true"] {
+  color: var(--rw-text-secondary);
+  opacity: 0.55;
+}
+
+.rw-feature-row[data-dragging="true"] {
+  opacity: 0.4;
+}
+
+/* Where what is dragged would go. */
+.rw-feature-row[data-drop]::after {
+  position: absolute;
+  right: 8px;
+  left: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--rw-accent);
+  content: "";
+  pointer-events: none;
+}
+
+.rw-feature-row[data-drop="before"]::after {
+  top: -1px;
+}
+
+.rw-feature-row[data-drop="after"]::after {
+  bottom: -1px;
+}
+
+.rw-feature-row[data-editing="true"],
+.rw-feature-row[data-draft="true"] {
+  color: var(--rw-warning);
+}
+
+.rw-feature-row:is([data-editing="true"], [data-draft="true"]) > .rw-icon {
+  color: inherit;
+}
+
+/* A sketch says that it is open by its tag. Amber is for a change that is not applied. */
+.rw-feature-row:is([data-editing="true"], [data-draft="true"]):has(> .rw-feature-row__tag) {
+  color: var(--rw-text-primary);
+}
+
+.rw-feature-row__input {
+  width: 100%;
+  height: 26px;
+  margin-left: -7px;
+  padding: 0 6px;
+  border: var(--rw-hairline) solid var(--rw-accent);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-bg-canvas);
+  color: var(--rw-text-primary);
+  font: inherit;
+}
+
+/* Where it stands among the features, and nowhere else: the list's foot says when it is out of sight. */
+.rw-rollback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 22px;
+  margin: 3px 10px;
+  padding: 0 10px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--rw-text-secondary) 42%, var(--rw-bg-canvas));
+  color: var(--rw-text-primary);
+  font-size: var(--rw-font-size-secondary);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.rw-rollback > .rw-icon:first-child {
+  margin-right: auto;
+}
+
+.rw-rollback > span:not(.rw-icon) {
+  overflow: hidden;
+  margin-right: auto;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* With a dialog or a sketch open it stays where it is, and as plain to see. */
+.rw-rollback[aria-disabled="true"] {
+  cursor: default;
+}
+
+.rw-rollback[aria-disabled="true"] > .rw-icon:first-child {
+  opacity: 0.4;
+}
+
+.rw-rollback:hover:not([aria-disabled="true"]) {
+  background: color-mix(in srgb, var(--rw-text-secondary) 58%, var(--rw-bg-canvas));
+}
+
+.rw-rollback[aria-selected="true"],
+.rw-rollback:focus-visible {
+  outline: 2px solid var(--rw-accent);
+  outline-offset: -1px;
+}
+
+.rw-rollback[data-dragging="true"] {
+  opacity: 0.6;
+  cursor: grabbing;
+}
+
+/* ---- the feature dialog ------------------------------------------------------ */
+
+.rw-feature-dialog {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  /* The feature list keeps room for its head, two rows and the rollback bar. */
+  max-height: calc(100% - 182px);
+  min-height: 0;
+  margin: 10px 8px 4px;
+  border: 1px solid var(--rw-accent);
+  border-radius: var(--rw-radius);
+  background: var(--rw-bg-canvas);
+}
+
+.rw-feature-dialog:focus {
+  outline: none;
+}
+
+.rw-feature-dialog__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 8px 12px;
+}
+
+.rw-feature-dialog__head > .rw-icon {
+  flex: none;
+  color: var(--rw-text-secondary);
+}
+
+.rw-feature-dialog__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-feature-dialog__cancel,
+.rw-feature-dialog__accept {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+}
+
+.rw-feature-dialog__accept {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-color: var(--rw-accent);
+  background: var(--rw-accent);
+  color: var(--rw-on-accent);
+  cursor: pointer;
+}
+
+.rw-feature-dialog:not([data-state="ready"]) .rw-feature-dialog__accept {
+  background: var(--rw-accent-fill);
+  color: var(--rw-accent);
+}
+
+/* As it is there is nothing to apply: what is missing, or does not build, comes first. */
+.rw-feature-dialog:is([data-state="failed"], [data-state="incomplete"]) .rw-feature-dialog__accept {
+  border-color: var(--rw-line);
+  background: none;
+  color: color-mix(in srgb, var(--rw-text-secondary) 70%, transparent);
+}
+
+/* What it holds is on its way, and takes no change until the answer. */
+.rw-feature-dialog[data-saving="true"] :is(.rw-feature-dialog__body, .rw-feature-dialog__cancel) {
+  opacity: 0.55;
+}
+
+.rw-feature-dialog__body {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 12px 8px;
+  overscroll-behavior: contain;
+}
+
+.rw-feature-dialog__foot {
+  position: relative;
+  flex: none;
+  padding: 6px 12px 8px;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+/* There are more fields below: said over the last of what is in sight, which fades out under it. */
+.rw-feature-dialog__more {
+  position: absolute;
+  right: 1px;
+  bottom: 100%;
+  left: 1px;
+  display: none;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+  height: 34px;
+  padding: 0 0 4px;
+  border: 0;
+  background: linear-gradient(transparent, var(--rw-bg-canvas) 55%);
+  color: var(--rw-text-primary);
+  font: inherit;
+  font-size: var(--rw-font-size-secondary);
+  line-height: 14px;
+  cursor: pointer;
+}
+
+.rw-feature-dialog__body[data-more~="after"] + .rw-feature-dialog__foot > .rw-feature-dialog__more {
+  display: flex;
+}
+
+.rw-feature-dialog__foot .rw-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.rw-feature-dialog__foot .rw-switch__track {
+  margin-left: auto;
+}
+
+.rw-feature-dialog__note {
+  margin: 0;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-feature-dialog__slow {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-feature-dialog__slow p {
+  margin: 0;
+}
+
+.rw-feature-dialog__slow .rw-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--rw-accent);
+}
+
+.rw-feature-dialog__said {
+  display: flex;
+  gap: 8px;
+  color: var(--rw-warning);
+  font-size: var(--rw-font-size-secondary);
+  line-height: 1.4;
+}
+
+.rw-feature-field > .rw-feature-dialog__said {
+  margin-top: 8px;
+}
+
+.rw-feature-dialog__said > .rw-icon {
+  flex: none;
+}
+
+.rw-feature-dialog__said p {
+  margin: 0 0 2px;
+  overflow-wrap: anywhere;
+}
+
+.rw-part-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--rw-accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.rw-part-docs__force {
+  margin-left: 6px;
+}
+
+.rw-feature-field__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 8px;
+}
+
+.rw-feature-field__row + .rw-feature-field__row {
+  margin-top: 8px;
+}
+
+/* A long label has a line of its own. */
+.rw-feature-field__label {
+  flex: 1 0 auto;
+}
+
+.rw-feature-field__row > :not(.rw-feature-field__label) {
+  flex: none;
+  width: 60%;
+}
+
+.rw-feature-field .rw-select {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+}
+
+.rw-feature-field .rw-select select {
+  min-width: 0;
+  padding-block: 0;
+  text-overflow: ellipsis;
+}
+
+.rw-feature-field__size {
+  display: flex;
+  height: 30px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+}
+
+.rw-feature-field__size:focus-within {
+  border-color: var(--rw-accent);
+}
+
+.rw-feature-field[data-invalid="true"] .rw-feature-field__size {
+  border-color: var(--rw-warning);
+}
+
+.rw-feature-field__input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--rw-text-primary);
+  font: inherit;
+}
+
+.rw-feature-field__input:focus {
+  outline: none;
+}
+
+.rw-feature-field__steps {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 20px;
+}
+
+.rw-feature-field__steps button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--rw-text-secondary);
+  cursor: pointer;
+}
+
+.rw-feature-field__steps button:hover {
+  color: var(--rw-text-primary);
+}
+
+.rw-feature-field__flag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.rw-feature-field__flag input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--rw-accent);
+}
+
+.rw-feature-field__error {
+  display: block;
+  margin-top: 4px;
+  color: var(--rw-warning);
+  font-size: var(--rw-font-size-secondary);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.rw-feature-refs__head {
+  display: block;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rw-feature-refs__list {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  list-style: none;
+}
+
+.rw-feature-refs[data-active="true"] .rw-feature-refs__list {
+  border-color: var(--rw-accent);
+}
+
+.rw-feature-refs__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 4px 3px 8px;
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-feature-refs__item + .rw-feature-refs__item {
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-feature-refs__words {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.rw-feature-refs__item[data-lost="true"] .rw-feature-refs__words {
+  display: block;
+}
+
+.rw-feature-refs__gone {
+  display: block;
+  color: var(--rw-warning);
+}
+
+.rw-feature-refs__item .rw-select {
+  height: 26px;
+  margin: 3px 0;
+}
+
+.rw-feature-refs__drop {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rw-radius-sm);
+  background: none;
+  color: var(--rw-text-secondary);
+  cursor: pointer;
+}
+
+.rw-feature-refs__drop:hover {
+  color: var(--rw-text-primary);
+}
+
+.rw-feature-refs__hint {
+  padding: 6px 8px;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-feature-refs[data-active="true"] .rw-feature-refs__hint {
+  color: var(--rw-accent);
+}
+
+.rw-feature-refs__add {
+  margin-top: 6px;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+/* ---- the size in the view ------------------------------------------------------- */
+
+.rw-part-view__name[data-tone="warning"] {
+  border-color: var(--rw-warning);
+  color: var(--rw-warning);
+}
+
+.rw-drag-handle {
+  position: absolute;
+  z-index: 2;
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  padding: 0;
+  border: 2px solid var(--rw-bg-canvas);
+  border-radius: 50%;
+  background: var(--rw-text-primary);
+  color: var(--rw-bg-canvas);
+  box-shadow: 0 0 0 1px var(--rw-accent);
+  cursor: grab;
+  touch-action: none;
+}
+
+.rw-drag-handle svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.rw-drag-handle:active {
+  cursor: grabbing;
+}
+
+.rw-drag-handle:focus-visible {
+  outline: 2px solid var(--rw-accent);
+  outline-offset: 3px;
+}
+
+.rw-drag-handle[aria-disabled="true"] {
+  background: var(--rw-text-secondary);
+  cursor: default;
+}
+
+.rw-drag-handle__tag {
+  position: absolute;
+  z-index: 2;
+  max-width: 180px;
+  padding: 4px 10px;
+  overflow: hidden;
+  border: var(--rw-hairline) solid var(--rw-accent);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-accent-fill);
+  color: var(--rw-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(16px, calc(-100% - 10px));
+}
+
+.rw-drag-handle__plane {
+  fill: color-mix(in srgb, var(--rw-accent) 14%, transparent);
+  stroke: var(--rw-accent);
+}
+
+.rw-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: var(--rw-hairline) solid var(--rw-text-secondary);
+  border-radius: 3px;
+}
+
+.rw-part-tools__group > .rw-part-tools__sep {
+  align-self: center;
+}
+
+.rw-part-tool__menu {
+  display: inline-flex;
+  align-items: center;
+}
+
+.rw-part-tool--small {
+  min-width: 44px;
+}
+
+/* ---- the list of shortcuts ---------------------------------------------------- */
+
+.rw-shortcuts__groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px 32px;
+}
+
+.rw-shortcuts h3 {
+  margin: 0 0 6px;
+  font-size: inherit;
+}
+
+.rw-shortcuts dl {
+  margin: 0;
+}
+
+.rw-shortcuts dl > div {
+  display: grid;
+  grid-template-columns: 84px 1fr;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.rw-shortcuts dd {
+  margin: 0;
+  color: var(--rw-text-secondary);
+}
+
+.rw-shortcuts kbd {
+  font: inherit;
+}
+
+/* ---- the agent's work ----------------------------------------------------------- */
+
+.rw-feature-row > .rw-feature-row__agent,
+.rw-parts-rail__legend > .rw-icon {
+  flex: none;
+  color: var(--rw-accent);
+}
+
+.rw-feature-row > :is(.rw-feature-row__agent, .rw-feature-row__yours) {
+  margin-left: auto;
+}
+
+/* What the person changed and the agent went on from: as the notice and the model have it. */
+.rw-feature-row > .rw-feature-row__yours {
+  flex: none;
+  color: var(--rw-warning);
+}
+
+.rw-feature-row > .rw-feature-row__alert + .rw-feature-row__agent {
+  margin-left: 0;
+}
+
+/* Under the list: what its marks mean, and what it has out of sight. */
+.rw-parts-rail__foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  margin-top: 6px;
+  padding: 4px 0 0 14px;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-parts-rail__legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+}
+
+.rw-parts-rail__more {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.rw-parts-rail__page {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 6px 0 4px;
+  border: 0;
+  border-radius: var(--rw-radius-sm);
+  background: none;
+  color: var(--rw-text-primary);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rw-parts-rail__page:hover {
+  background: var(--rw-panel);
+}
+
+.rw-agent-steps {
+  display: grid;
+  gap: 8px;
+}
+
+.rw-agent-extras[data-placement="embed"] > .rw-agent-steps:first-child,
+:not(:empty) + .rw-agent-steps {
+  margin-top: 8px;
+}
+
+/* The notice alone is a line over the conversation, not a block in front of it. */
+.rw-agent-extras[data-placement="embed"]:has(> .rw-agent-steps:only-child > .rw-agent-picked:only-child) {
+  padding: 0 16px 8px;
+}
+
+/* A short window: the conversation under it has the newest step's card, whose title is at its top. */
+@media (max-height: 919.98px) {
+  .rw-agent-extras[data-placement="embed"]:has(> .rw-agent-steps:only-child > .rw-agent-picked:only-child) {
+    padding-bottom: 3px;
+  }
+
+  .rw-agent-extras[data-placement="embed"] > .rw-agent-steps:first-child {
+    margin-top: 3px;
+  }
+
+  .rw-agent-extras .rw-agent-picked {
+    padding-block: 3px;
+  }
+}
+
+.rw-agent-step {
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius);
+}
+
+.rw-agent-step__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.rw-agent-step__head::-webkit-details-marker {
+  display: none;
+}
+
+.rw-agent-step__head:focus-visible {
+  outline: 2px solid var(--rw-accent);
+  outline-offset: -2px;
+}
+
+.rw-agent-step__done {
+  flex: none;
+  color: var(--rw-accent);
+}
+
+.rw-agent-step__alert {
+  flex: none;
+  color: var(--rw-warning);
+}
+
+.rw-agent-step__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-agent-step[open] .rw-agent-step__title {
+  white-space: normal;
+}
+
+.rw-agent-step__number {
+  flex: none;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-agent-step__rows {
+  margin: 0;
+  padding: 0 14px 4px;
+}
+
+.rw-agent-step__row {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  padding: 8px 0;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-agent-step__row dt {
+  color: var(--rw-text-secondary);
+}
+
+.rw-agent-step__row dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.rw-agent-step__picture {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 10px 0;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-agent-step__picture > .rw-agent-section__drawing {
+  width: 100%;
+  height: 120px;
+}
+
+.rw-agent-section__drawing path {
+  fill: none;
+  stroke: var(--rw-text-primary);
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.rw-agent-section__drawing .rw-agent-section__hatch {
+  stroke: color-mix(in srgb, var(--rw-text-secondary) 70%, transparent);
+  stroke-width: 0.75;
+}
+
+.rw-agent-section__drawing .rw-agent-section__own {
+  stroke: var(--rw-accent);
+  stroke-width: 2;
+}
+
+.rw-agent-section__key {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rw-agent-section__key > i {
+  width: 16px;
+  height: 2px;
+  background: var(--rw-accent);
+}
+
+.rw-agent-picked {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--rw-warning);
+  border-radius: var(--rw-radius-sm);
+  background: color-mix(in srgb, var(--rw-warning) 12%, transparent);
+  font-size: var(--rw-font-size-secondary);
+  line-height: 1.35;
+}
+
+.rw-agent-picked > .rw-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--rw-warning);
+}
+
+.rw-part-view__agent {
+  position: absolute;
+  top: 58px;
+  left: 18px;
+  pointer-events: none;
+}
+
+.rw-part-view__working {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  margin: 0;
+  padding: 0 14px;
+  border: var(--rw-hairline) solid var(--rw-accent);
+  border-radius: 17px;
+  background: color-mix(in srgb, var(--rw-panel) 88%, transparent);
+}
+
+.rw-part-view__beat {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--rw-accent);
+}
+
+.rw-part-docs__tab-draft {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rw-warning);
+}
+
+.rw-feature-dialog__stale {
+  display: flex;
+  gap: 10px;
+  padding: 12px 16px;
+  border-left: 3px solid var(--rw-warning);
+  background: color-mix(in srgb, var(--rw-warning) 12%, transparent);
+  font-size: var(--rw-font-size-secondary);
+  line-height: 1.4;
+}
+
+.rw-feature-dialog__stale > .rw-icon {
+  flex: none;
+  color: var(--rw-warning);
+}
+
+.rw-feature-dialog__stale p {
+  margin: 0 0 8px;
+}
+
+.rw-feature-dialog__choices {
+  display: flex;
+  gap: 8px;
+}
+
+.rw-feature-dialog__choices .rw-button {
+  border-color: color-mix(in srgb, var(--rw-text-secondary) 60%, transparent);
+}
+
+.rw-feature-dialog[data-state="stale"] .rw-feature-dialog__accept {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ---- a part another CAD kernel worked out ---------------------------------- */
+
+.rw-part-upgrade {
+  padding: 10px 14px 12px 12px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  color: var(--rw-text-primary);
+}
+
+.rw-part-upgrade p {
+  margin: 0;
+}
+
+.rw-part-upgrade__title {
+  font-weight: 600;
+}
+
+.rw-part-upgrade__changes {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--rw-text-secondary);
+}
+
+.rw-part-upgrade .rw-button {
+  margin-top: 10px;
+  pointer-events: auto;
+}
+
+/* ---- STEP bodies ------------------------------------------------------------ */
+
+.rw-part-bodies__what,
+.rw-part-bodies__none {
+  margin: 0 0 12px;
+  color: var(--rw-text-secondary);
+  line-height: 1.45;
+}
+
+.rw-part-bodies {
+  margin: 0 0 12px;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  list-style: none;
+}
+
+.rw-part-bodies__row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+}
+
+.rw-part-bodies__row + .rw-part-bodies__row {
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-part-bodies__use,
+.rw-part-bodies__size {
+  color: var(--rw-text-secondary);
+}
+
+.rw-part-bodies__use {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-part-bodies__ways {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.rw-part-bodies__note {
+  display: block;
+  margin-top: 4px;
+}

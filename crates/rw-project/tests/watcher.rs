@@ -184,6 +184,7 @@ fn session_write_and_its_echo_are_one_step() {
     let ctx = CallCtx {
         origin: Origin::Cli,
         thread: None,
+        turn: None,
         tool_call: None,
         label: Some("rw set".into()),
     };
@@ -288,4 +289,22 @@ fn a_directory_moved_in_or_out_is_read() {
         rig.outcomes.lock().unwrap()
     );
     assert_eq!(rig.steps().len(), 1, "library changes are not steps");
+}
+
+/// A STEP file that another program saves into a folder that was not there.
+#[test]
+fn a_body_saved_by_another_program_is_a_step() {
+    let rig = Rig::new("w-body");
+    let body = rig.path("lib/bodies/battery.step");
+    std::fs::create_dir_all(body.parent().unwrap()).unwrap();
+    std::fs::write(&body, "one").unwrap();
+    assert!(
+        wait_until(5000, || rig.steps().len() == 2),
+        "{:?}",
+        rig.outcomes.lock().unwrap()
+    );
+    std::fs::write(&body, "another").unwrap();
+    assert!(wait_until(5000, || rig.steps().len() == 3));
+    let title = rig.steps()[2].title.clone();
+    assert!(title.contains("battery.step"), "{title}");
 }

@@ -8,9 +8,18 @@ use serde::{Deserialize, Serialize};
 
 use rw_check::CheckReport;
 
+use crate::coedit::*;
+use crate::faces::{
+    ComponentFacesIn, ComponentFacesOut, ComponentOutlinesIn, ComponentOutlinesOut,
+};
 use crate::history::Revision;
+use crate::part_body::*;
+use crate::parts::*;
+use crate::place::*;
 use crate::render::RenderResult;
 use crate::run::JobInfo;
+use crate::scene::*;
+use crate::sketch::*;
 use crate::tools::*;
 
 /// Where a command came from.
@@ -25,12 +34,16 @@ pub enum Origin {
 }
 
 /// Call context; the app sets it from MCP `_meta`
-/// (`rw/thread`, `rw/tool_call`, `rw/label`).
+/// (`rw/thread`, `rw/tool_call`, `rw/label`), Lecturn the thread and the turn
+/// of an agent's call (`lecturn/context`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CallCtx {
     pub origin: Origin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
+    /// The agent's turn the call is part of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -253,7 +266,7 @@ commands! {
         "Compare two versions: model, metrics, visual (rw history compare).";
     HistoryTag = "history_tag" (HistoryTagIn) -> Revision, mcp: true, ToolHints::ACT, Approval::Never,
         "Name a revision Rev NN (rw history tag).";
-    HistoryRestore = "history_restore" (HistoryRestoreIn) -> MutationOut, mcp: true, ToolHints::MUTATE, Approval::Never,
+    HistoryRestore = "history_restore" (HistoryRestoreIn) -> MutationOut, mcp: true, ToolHints::MUTATE, Approval::Conditional,
         "Restore a version as a new step (Revert).";
     ImportFile = "import_file" (ImportFileIn) -> ImportOut, mcp: true, ToolHints::MUTATE, Approval::Always,
         "Import an .ork or a motor file (rw import ork, rw motor import).";
@@ -261,6 +274,40 @@ commands! {
         "Export the rocket or a run (ork/rasp/glb/stl/csv) or parts (stl/3mf/step/dxf/svg) (rw export).";
     SchemaGet = "schema_get" (SchemaGetIn) -> SchemaGetOut, mcp: true, ToolHints::READ, Approval::Never,
         "A published JSON Schema by name (rw schema).";
+    PartList = "part_list" (PartListIn) -> PartListOut, mcp: true, ToolHints::READ, Approval::Never,
+        "List the custom parts and where each stands (rw part list).";
+    PartGet = "part_get" (PartGetIn) -> PartGetOut, mcp: true, ToolHints::READ, Approval::Never,
+        "One custom part: parameters, features with their status, bodies (rw part get).";
+    PartNames = "part_names" (PartNamesIn) -> PartNamesOut, mcp: true, ToolHints::READ, Approval::Never,
+        "The faces, edges, corners, bodies, profiles and frames of a part (rw part names).";
+    PartEdit = "part_edit" (PartEditIn) -> PartEditOut, mcp: true, ToolHints::MUTATE, Approval::Conditional,
+        "Edit a custom part with a batch of ops, all or none (rw part edit).";
+    PartMeasure = "part_measure" (PartMeasureIn) -> PartMeasureOut, mcp: true, ToolHints::READ, Approval::Never,
+        "Distances, angles, sizes and mass of a custom part (rw part measure).";
+    PartSketch = "part_sketch" (PartSketchIn) -> PartSketchOut, mcp: false, ToolHints::READ, Approval::Never,
+        "How a sketch of a custom part solves, saved or not, also while something in it is dragged, and what a tool makes of it; the app's, for no agent.";
+    ComponentFaces = "component_faces" (ComponentFacesIn) -> ComponentFacesOut, mcp: false, ToolHints::READ, Approval::Never,
+        "The faces of one of the rocket's own components and a mesh to pick them on; the app's, for no agent.";
+    ComponentOutlines = "component_outlines" (ComponentOutlinesIn) -> ComponentOutlinesOut, mcp: false, ToolHints::READ, Approval::Never,
+        "The edges and flat faces of one of the rocket's own components as a sketch of a custom part would project them; the app's, for no agent.";
+    PartRender = "part_render" (PartRenderIn) -> PartRenderOut, mcp: true, ToolHints::ACT, Approval::Never,
+        "Draw a custom part to an image, whole or cut open (rw part render).";
+    PartPlace = "part_place" (PartPlaceIn) -> PartPlaceOut, mcp: true, ToolHints::MUTATE, Approval::Never,
+        "Put a custom part into the rocket, or put it elsewhere (rw part place).";
+    PartImportBody = "part_import_body" (PartImportBodyIn) -> PartImportBodyOut, mcp: true, ToolHints::MUTATE, Approval::Always,
+        "Take a STEP file into the project as a fixed body for custom parts (rw part import-body).";
+    PartHelp = "part_help" (PartHelpIn) -> PartHelpOut, mcp: true, ToolHints::READ, Approval::Never,
+        "What a feature or a part_edit op takes, with an example (rw part help).";
+    PartBuild = "part_build" (PartBuildIn) -> PartListOut, mcp: false, ToolHints::FORMAT, Approval::Never,
+        "Build every custom part that is pending and keep what came out (rw part build); CLI only, an open project does it by itself.";
+    PartDraft = "part_draft" (PartDraftIn) -> PartDraftOut, mcp: false, ToolHints::ACT, Approval::Never,
+        "Say which parts a person has open with changes of their own; the app's, for no agent.";
+    SnapshotList = "snapshot_list" (SnapshotListIn) -> SnapshotListOut, mcp: false, ToolHints::READ, Approval::Never,
+        "The copies of the project from before an agent's turns (rw snapshot list); for a person, not for an agent.";
+    SnapshotRestore = "snapshot_restore" (SnapshotRestoreIn) -> MutationOut, mcp: false, ToolHints::MUTATE, Approval::Never,
+        "Put the project back as a copy has it, as one step (rw snapshot restore); for a person, not for an agent.";
+    CadDoctor = "cad_doctor" (CadDoctorIn) -> CadDoctorOut, mcp: false, ToolHints::READ, Approval::Never,
+        "Check the CAD worker that custom parts need (rw cad doctor).";
     EngineDesign = "engine_design" (EngineDesignIn) -> EngineDesignOut, mcp: true, ToolHints::READ, Approval::Never,
         "Liquid engine sizing and performance (rw engine design).";
     EngineSimulate = "engine_simulate" (EngineSimulateIn) -> SimulateOut, mcp: true, ToolHints::ACT, Approval::Conditional,
@@ -309,6 +356,11 @@ pub const RESOURCES: &[ResourceDef] = &[
     ResourceDef {
         uri: "rw://project/history",
         type_name: "tools/history_list.output",
+        subscribable: true,
+    },
+    ResourceDef {
+        uri: "rw://project/writing",
+        type_name: "parts-writing",
         subscribable: true,
     },
     ResourceDef {

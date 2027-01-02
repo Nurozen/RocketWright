@@ -45,6 +45,16 @@
           "type": "null"
         }
       ]
+    },
+    "cad": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CadSettings"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -118,6 +128,127 @@
         "downloaded"
       ],
       "description": "`[lib.source.\"<path>\"]`: the provenance of a library file the user\ndownloaded on request (never bundled with RocketWright)."
+    },
+    "CadSettings": {
+      "type": "object",
+      "properties": {
+        "clearance": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The least room between a custom part and any wall around it in its tube\n(`RW-W154`). Absent or 0: any."
+        },
+        "interference": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "volume",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Two solids interfere when they share more than this (`RW-E158`); 0.01\nmm^3 unless set."
+        },
+        "min_wall": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The thinnest wall the printer makes (`RW-W156`); 0.8 mm unless set."
+        },
+        "bed": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+              },
+              {
+                "const": 0
+              }
+            ],
+            "x-unit-dimension": "length",
+            "x-expr": true
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The size of the printer bed and its height (`RW-W157`); 256 mm each way\nunless set."
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "time",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long the CAD worker may take over one part, or one question about\nparts; 120 s unless set."
+        },
+        "memory_mb": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 256,
+          "description": "How much memory the CAD worker may use, in MB; 4096 unless set."
+        }
+      },
+      "description": "`[cad]`: what the check holds the solids of custom parts to, and how much\nthe CAD worker may take. Quantities here are written out, not computed."
     }
   }
 }

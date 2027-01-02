@@ -223,6 +223,10 @@ describe("preview request and wording", () => {
     expect(previewRequest(["body"], { ...judged, tolerance: "0.05" })).toMatchObject({ tolerance: "0.05 mm" });
     expect(solidsRequest(["body"], { ...judged, format: "step" })).toEqual(previewRequest(["body"], { ...DEFAULT_PANEL, format: "stl" }));
     expect(solidsRequest(["body"], { ...judged, format: "dxf" })?.format).toBe("stl");
+    // A custom part is asked as what it is written as, its bodies one solid in a STEP file and a flat one as its outline.
+    expect(previewRequest([], { ...judged, format: "step", placement: "print" }, "sled")).toEqual({ format: "step", part: "sled" });
+    expect(previewRequest([], { ...judged, format: "3mf", placement: "print" }, "sled")).toEqual({ format: "3mf", part: "sled", placement: "print" });
+    expect(previewRequest([], { ...judged, format: "dxf", placement: "print" }, "plate")).toEqual({ format: "dxf", part: "plate" });
     expect(solidsRequest(["body"], { ...judged, format: "3mf" })).toEqual(previewRequest(["body"], { ...judged, format: "3mf" }));
   });
 

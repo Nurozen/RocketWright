@@ -16,20 +16,21 @@ import { discardDirtyFields } from "../state/dirtyFields.ts";
 import type { RpcLike } from "../state/rpc.ts";
 import type { ExportChoices, ExportRunChoice } from "../state/selectors.ts";
 import { Banner } from "../ui/Banner.tsx";
+import { DiagnosticText } from "../ui/DiagnosticText.tsx";
 import { anyModalOpen, Modal, onModalsClosed } from "../ui/Modal.tsx";
 import { dispatchCommand, type CommandHandlers } from "./commands.ts";
 import type { LifecycleState } from "./lifecycle.ts";
 import type { ProjectMenuModel } from "./model.ts";
 import { NewProjectDialog, type NewProjectOffer } from "./NewProjectDialog.tsx";
 import { ExportDialog, OrkImportDialog } from "./ImportExportDialogs.tsx";
-import { ACTION_BUSY, DIALOG_OPEN, defaultUnits, errorText, exportDefaultName, exportedNotice, fileBase, IMPORT_BUSY, IMPORT_FILTERS, IMPORT_MOTOR_NEEDS_PROJECT, IMPORT_UNSUPPORTED, importedNotice, importKindOf, nextOpen, openFolder, openRecent, openSample, ORK_FILTERS, type Notice } from "./projectActions.ts";
+import { ACTION_BUSY, DIALOG_OPEN, defaultUnits, errorText, exportDefaultName, exportedNotice, fileBase, fileNotice, IMPORT_BUSY, IMPORT_FILTERS, IMPORT_MOTOR_NEEDS_PROJECT, IMPORT_UNSUPPORTED, importedNotice, importKindOf, nextOpen, openFolder, openRecent, openSample, ORK_FILTERS, type Notice } from "./projectActions.ts";
 import { RenameProjectDialog } from "./RenameProjectDialog.tsx";
 
 /** What `AppRoot` needs from the mounted project before it can leave it. */
 export interface SurfaceHandle {
-  /** Saves typed work; returns what could not be saved. */
-  flush(): Promise<string[]>;
-  /** Typed text, an open draft, or a write still on its way. */
+  /** Saves typed work; returns what could not be saved. With `leaving` (the default), also what is open on a custom part, which goes with the project. */
+  flush(leaving?: boolean): Promise<string[]>;
+  /** Typed text, an open draft, a write still on its way, or what is open on a custom part. */
   hasUnsavedWork(): boolean;
   /** What the Export dialog can offer for this project. */
   exportChoices(): ExportChoices;
@@ -65,6 +66,8 @@ export interface ProjectActions {
   actionSettled: () => void;
   /** Puts a failure from outside these actions in the same place. */
   report: (message: string) => void;
+  /** What writes said of files, on the window's banner. */
+  tellFiles: (notes: readonly string[]) => void;
   /** Imports a file named by path, whether picked, dropped or typed (D18). */
   importPath: (path: string) => void;
   /**
@@ -169,6 +172,7 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
   }
 
   const report = useCallback((message: string) => setError(message), []);
+  const tellFiles = useCallback((notes: readonly string[]) => setNotice(fileNotice(notes)), []);
 
   const perform = (work: (rpc: RpcLike) => Promise<void>, onRefused?: () => void) => {
     if (running.current || client === null) {
@@ -188,8 +192,8 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
   };
 
   /** True when it is safe to leave: everything saved, or the person chose to drop what could not be. */
-  const mayLeave = async (): Promise<boolean> => {
-    const problems = (await surface.current?.flush()) ?? [];
+  const mayLeave = async (leaving = true): Promise<boolean> => {
+    const problems = (await surface.current?.flush(leaving)) ?? [];
     if (problems.length === 0) return true;
     return new Promise<boolean>((resolve) => {
       setQuestion({
@@ -207,6 +211,11 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
     perform(async (rpc) => {
       if (await mayLeave()) await work(rpc);
     }, onRefused);
+  /** For work that goes by what is saved and leaves the project open. */
+  const saveThen = (work: (rpc: RpcLike) => Promise<void>) =>
+    perform(async (rpc) => {
+      if (await mayLeave(false)) await work(rpc);
+    });
 
   const close = async (rpc: RpcLike) => {
     const shown = lifecycle.current;
@@ -291,10 +300,10 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
     const selection = run === undefined ? {} : { run: run.ref };
     const request: ExportFileRequest = { projectId, format, defaultName: exportDefaultName(projectName, format, run?.sim), ...selection };
     // An export writes what is saved, so typed work has to be saved first.
-    leaveThen(async (rpc) => {
+    saveThen(async (rpc) => {
       setStatus("Exporting…");
       const result = await host.exportFile(request, (path) => rpc.call("export.file", { projectId, format, path, ...selection }));
-      if (!result.canceled) setNotice(exportedNotice(result.out));
+      if (!result.canceled) setNotice(exportedNotice(result.out, target.names));
     });
   };
 
@@ -314,7 +323,7 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
         async (rpc) => {
           try {
             // An export writes what is saved, so typed work has to be saved first.
-            if (!(await mayLeave())) return;
+            if (!(await mayLeave(false))) return;
             setStatus("Exporting…");
             answer = await host.exportFile(request, (path) => rpc.call("export.file", { projectId, format, path, ...options }));
             if (opts?.notice === true && !answer.canceled) setNotice(partsExportedNotice(answer.out, answer.written));
@@ -467,7 +476,7 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
       )}
       {notice !== null && (
         <Banner floating tone={notice.tone} testId="project-actions.notice" onDismiss={() => setNotice(null)}>
-          {notice.text}
+          <DiagnosticText text={notice.text} />
         </Banner>
       )}
     </>
@@ -497,5 +506,5 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
 
   const actionSettled = useCallback(() => drainPendingSwitch.current(), []);
 
-  return { commands, menu, switchProject, showFromMain, running, actionSettled, report, importPath, exportParts, banners, overlays };
+  return { commands, menu, switchProject, showFromMain, running, actionSettled, report, tellFiles, importPath, exportParts, banners, overlays };
 }

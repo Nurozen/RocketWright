@@ -68,6 +68,9 @@ The desktop app now takes a rocket from nothing to a flight without an agent
   or imperial.
 - **Import and export**: `.ork`, `.eng`, and `.rse` in, by menu or by dropping
   them on the window; `.ork`, RASP, CSV, STL, and GLB out.
+- **Custom parts**: make a part of your own from sketches and features, with the
+  agent or by hand, place it on the rocket, and check that it fits
+  ([Custom parts](docs/custom-parts.md)).
 - **Fabricate**: export parts as STL, 3MF, STEP, DXF, or SVG, with a preview
   of every file, its size, and any warnings before anything is written.
 - **Liquid engines**: create, duplicate, delete, and edit engines, including
@@ -243,6 +246,7 @@ pinned upstream source; none of its source is in this repository. Procedure and 
 ## Documentation
 
 - [`docs/desktop-app.md`](docs/desktop-app.md): using the desktop app, with or without an agent
+- [`docs/custom-parts.md`](docs/custom-parts.md): making parts of your own, by hand, with an agent or from the command line
 - [`CONTRIBUTING.md`](CONTRIBUTING.md), [`AGENTS.md`](AGENTS.md): how to contribute, conventions for coding agents
 - [`docs/agents/`](docs/agents/): the agent briefing, skill, and diagnostic codes
 - [`docs/dev/environment.md`](docs/dev/environment.md): toolchain, setup, make targets, pitfalls

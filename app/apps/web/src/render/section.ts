@@ -29,7 +29,7 @@
  *   a sheet has no inside).
  */
 import type { Manifold, ManifoldToplevel } from "manifold-3d";
-import { float, fract, mix, positionWorld, step, uniform } from "three/tsl";
+import { float, fract, fwidth, mix, positionWorld, smoothstep, step, uniform } from "three/tsl";
 import * as THREE from "three/webgpu";
 
 export type Axis = "x" | "y" | "z";
@@ -214,34 +214,47 @@ export function meshArea(positions: ArrayLike<number>, indices: ArrayLike<number
 
 /** Layer of the cap quad: the main view camera enables it; the outline and AO cameras do not. */
 export const CAP_LAYER = 3;
-/** Hatch pitch on the cap (world metres). */
+/** Hatch pitch on the cap (world metres), until a view sets its own (`StencilCaps.setPitch`). */
 export const HATCH_PITCH_M = 0.0035;
+/** Pitch of the hatch in a view, along the rocket (px): finer than a pixel or two it is a pattern of dots, another at every size. */
+export const HATCH_PITCH_PX = 11;
+/** The share of the pitch the dark line takes: a tube's wall of three pixels stays a wall with ticks in it. */
+const HATCH_LINE = 0.16;
+/** The cut face of a clear part: plain, so its wall is told from a solid one's. */
+export const CLEAR_CAP_COLOR = "#cfe9ee";
 /** Cap hatch (light, dark) per scheme: studio grey; the check scheme's blue-violet is the headless mask colour. */
 export const CAP_COLORS = { studio: ["#aab3b8", "#4e565b"], check: ["#7b80e6", "#4d52b8"] } as const;
 
 export type CapScheme = keyof typeof CAP_COLORS;
 
+/** Draws only where the stencil count is non-zero, and resets it. */
+function whereCounted<M extends THREE.Material>(m: M): M {
+  m.stencilWrite = true;
+  m.stencilRef = 0;
+  m.stencilFunc = THREE.NotEqualStencilFunc;
+  m.stencilFail = THREE.ReplaceStencilOp;
+  m.stencilZFail = THREE.ReplaceStencilOp;
+  m.stencilZPass = THREE.ReplaceStencilOp;
+  return m;
+}
+
 /**
- * The cut-face material: a 45° hatch in world metres (raster). With
- * `stencil`, it draws only where the stencil count is non-zero and resets
- * the count (`StencilCaps`).
+ * The cut-face material: a 45° hatch in world metres (raster), its lines
+ * smoothed over a pixel in the studio. The check scheme's stay hard: its two
+ * colours are counted. With `stencil`, it draws only where the stencil count
+ * is non-zero and resets the count (`StencilCaps`).
  */
-export function capMaterial(scheme: CapScheme = "studio", stencil = false): THREE.MeshStandardNodeMaterial {
+export function capMaterial(scheme: CapScheme = "studio", stencil = false, pitch: { value: number } = uniform(HATCH_PITCH_M)): THREE.MeshStandardNodeMaterial {
   const [light, dark] = CAP_COLORS[scheme];
   const m = new THREE.MeshStandardNodeMaterial({ color: new THREE.Color(light), roughness: 0.62, metalness: 0.05, side: THREE.FrontSide });
-  const stripe = step(float(0.62), fract(positionWorld.x.add(positionWorld.y).add(positionWorld.z).div(HATCH_PITCH_M)));
+  const along = positionWorld.x.add(positionWorld.y).add(positionWorld.z).div(pitch as ReturnType<typeof uniform<"float", number>>);
+  const soft = fwidth(along).mul(0.5);
+  const fromLine = fract(along).sub(0.5).abs();
+  const stripe = scheme === "studio" ? smoothstep(float(HATCH_LINE / 2).sub(soft), float(HATCH_LINE / 2).add(soft), fromLine).oneMinus() : step(float(0.62), fract(along));
   m.colorNode = mix(uniform(new THREE.Color(light)), uniform(new THREE.Color(dark)), stripe);
   m.name = `rw-section-cap-${scheme}`;
   m.userData["rwSectionCap"] = true;
-  if (stencil) {
-    m.stencilWrite = true;
-    m.stencilRef = 0;
-    m.stencilFunc = THREE.NotEqualStencilFunc;
-    m.stencilFail = THREE.ReplaceStencilOp;
-    m.stencilZFail = THREE.ReplaceStencilOp;
-    m.stencilZPass = THREE.ReplaceStencilOp;
-  }
-  return m;
+  return stencil ? whereCounted(m) : m;
 }
 
 function writerMaterial(side: THREE.Side, op: THREE.StencilOp): THREE.MeshBasicNodeMaterial {
@@ -261,6 +274,10 @@ function writerMaterial(side: THREE.Side, op: THREE.StencilOp): THREE.MeshBasicN
 /** Render order of the writers (after every ordinary opaque mesh) and of the cap (after the writers). */
 export const WRITER_ORDER = 10;
 export const CAP_ORDER = 11;
+/** The clear parts' writers and cap come first: their cap resets the count for the rest. */
+const CLEAR_BEFORE = 2;
+
+const isClear = (mesh: THREE.Mesh): boolean => (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).some((m) => m.userData["rwClear"] === true);
 
 export interface StencilCapStats {
   /** Stencil writer meshes (two per source mesh). */
@@ -276,14 +293,17 @@ export interface StencilCapStats {
  * Live section caps for meshes clipped by `plane` (keeps `plane.distanceToPoint >= 0`).
  * The writers are children of their source meshes, so they explode, hide,
  * and clip with them; `cap` lives outside the clipping group (add it to the
- * scene). The renderer's scene pass needs a stencil buffer.
+ * scene), and so does `clearCap`, which there is when a source is clear. The
+ * renderer's scene pass needs a stencil buffer.
  */
 export class StencilCaps {
   readonly cap: THREE.Mesh;
+  readonly clearCap: THREE.Mesh | null;
   private readonly writers: THREE.Mesh[] = [];
+  private readonly pitch = uniform(HATCH_PITCH_M);
+  private uncut: ReadonlySet<THREE.Object3D> = new Set();
   private readonly back = writerMaterial(THREE.BackSide, THREE.IncrementWrapStencilOp);
   private readonly front = writerMaterial(THREE.FrontSide, THREE.DecrementWrapStencilOp);
-  private readonly capMat: THREE.MeshStandardNodeMaterial;
   private on = false;
 
   constructor(
@@ -291,11 +311,14 @@ export class StencilCaps {
     readonly plane: THREE.Plane,
     scheme: CapScheme = "studio",
   ) {
+    let clear = false;
     for (const src of sources) {
+      const before = isClear(src) ? CLEAR_BEFORE : 0;
+      clear ||= before > 0;
       for (const mat of [this.back, this.front]) {
         const w = new THREE.Mesh(src.geometry, mat);
         w.name = "rw-section-writer";
-        w.renderOrder = WRITER_ORDER;
+        w.renderOrder = WRITER_ORDER - before;
         w.castShadow = false;
         w.receiveShadow = false;
         w.visible = false;
@@ -305,17 +328,47 @@ export class StencilCaps {
         this.writers.push(w);
       }
     }
-    this.capMat = capMaterial(scheme, true);
-    this.cap = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.capMat);
-    this.cap.name = "rw-section-cap";
-    this.cap.renderOrder = CAP_ORDER;
-    this.cap.castShadow = false;
-    this.cap.receiveShadow = false;
-    this.cap.visible = false;
-    this.cap.layers.set(CAP_LAYER);
-    this.cap.raycast = () => undefined;
+    this.cap = this.quad("rw-section-cap", capMaterial(scheme, true, this.pitch), CAP_ORDER);
+    this.clearCap = clear ? this.quad("rw-section-cap-clear", whereCounted(new THREE.MeshBasicNodeMaterial({ color: new THREE.Color(CLEAR_CAP_COLOR) })), CAP_ORDER - CLEAR_BEFORE) : null;
+  }
+
+  private quad(name: string, material: THREE.Material, order: number): THREE.Mesh {
+    const q = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+    material.userData["rwSectionCap"] = true;
+    q.name = name;
+    q.renderOrder = order;
+    q.castShadow = false;
+    q.receiveShadow = false;
+    q.visible = false;
+    q.layers.set(CAP_LAYER);
+    q.raycast = () => undefined;
     // The quad faces the removed side (-normal): the view looks into the cut.
-    this.cap.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), plane.normal.clone().negate());
+    q.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.plane.normal.clone().negate());
+    return q;
+  }
+
+  /** Both cap quads there are. */
+  get caps(): THREE.Mesh[] {
+    return this.clearCap === null ? [this.cap] : [this.clearCap, this.cap];
+  }
+
+  /** How far apart the lines of the hatch are (m, along the rocket). */
+  setPitch(metres: number): void {
+    this.pitch.value = metres;
+  }
+
+  /** Meshes under these are drawn whole: they count for nothing in the cut. */
+  setUncut(nodes: ReadonlySet<THREE.Object3D>): void {
+    this.uncut = nodes;
+    this.showWriters();
+  }
+
+  private showWriters(): void {
+    for (const w of this.writers) {
+      let cut = this.on;
+      for (let o: THREE.Object3D | null = w.parent; o && cut; o = o.parent) cut = !this.uncut.has(o);
+      w.visible = cut;
+    }
   }
 
   get enabled(): boolean {
@@ -324,18 +377,20 @@ export class StencilCaps {
 
   setEnabled(on: boolean): void {
     this.on = on;
-    this.cap.visible = on;
-    for (const w of this.writers) w.visible = on;
+    for (const c of this.caps) c.visible = on;
+    this.showWriters();
   }
 
-  /** Sizes and centres the cap quad on the plane to cover `box` (world). */
+  /** Sizes and centres the cap quads on the plane to cover `box` (world). */
   fit(box: THREE.Box3): void {
     if (box.isEmpty()) return;
     const c = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3()).length() * 1.5 + 1e-3;
-    this.plane.projectPoint(c, this.cap.position);
-    this.cap.scale.set(size, size, 1);
-    this.cap.updateMatrixWorld(true);
+    for (const cap of this.caps) {
+      this.plane.projectPoint(c, cap.position);
+      cap.scale.set(size, size, 1);
+      cap.updateMatrixWorld(true);
+    }
   }
 
   stats(): StencilCapStats {
@@ -351,11 +406,13 @@ export class StencilCaps {
   dispose(): void {
     for (const w of this.writers) w.removeFromParent();
     this.writers.length = 0;
-    this.cap.removeFromParent();
-    this.cap.geometry.dispose();
+    for (const cap of this.caps) {
+      cap.removeFromParent();
+      cap.geometry.dispose();
+      (cap.material as THREE.Material).dispose();
+    }
     this.back.dispose();
     this.front.dispose();
-    this.capMat.dispose();
   }
 }
 
@@ -364,11 +421,19 @@ export class StencilCaps {
 /** Merge tolerance for welding a triangle soup into a manifold (metres). */
 const WELD_TOL = 1e-7;
 
+/** Which material each triangle of a grouped geometry is drawn with; 0 throughout for one without groups. */
+function trianglesMaterials(geometry: THREE.BufferGeometry, triangles: number): Uint32Array {
+  const of = new Uint32Array(triangles);
+  for (const g of geometry.groups) of.fill(g.materialIndex ?? 0, Math.ceil(g.start / 3), Math.floor((g.start + g.count) / 3));
+  return of;
+}
+
 /**
  * World-space positions and welded triangle indices of a mesh geometry
- * (`matrix` applied). Vertices closer than `tol` share an index.
+ * (`matrix` applied), sorted by the material each triangle is drawn with.
+ * Vertices closer than `tol` share an index.
  */
-export function weldedTriangles(geometry: THREE.BufferGeometry, matrix: THREE.Matrix4, tol = WELD_TOL): { positions: Float32Array; indices: Uint32Array } {
+export function weldedTriangles(geometry: THREE.BufferGeometry, matrix: THREE.Matrix4, tol = WELD_TOL): { positions: Float32Array; indices: Uint32Array; materials: Uint32Array } {
   const pos = geometry.getAttribute("position");
   const index = geometry.getIndex();
   const triCount = index ? index.count : pos.count;
@@ -390,19 +455,37 @@ export function weldedTriangles(geometry: THREE.BufferGeometry, matrix: THREE.Ma
     tris[i] = k;
   }
   // Drop triangles collapsed by the weld (manifold rejects them).
+  const of = trianglesMaterials(geometry, tris.length / 3);
   const kept: number[] = [];
   for (let t = 0; t + 2 < tris.length; t += 3) {
     const a = tris[t]!, b = tris[t + 1]!, c = tris[t + 2]!;
-    if (a !== b && b !== c && a !== c) kept.push(a, b, c);
+    if (a !== b && b !== c && a !== c) kept.push(t);
   }
-  return { positions: new Float32Array(out), indices: new Uint32Array(kept) };
+  kept.sort((s, t) => of[s / 3]! - of[t / 3]! || s - t);
+  return { positions: new Float32Array(out), indices: new Uint32Array(kept.flatMap((t) => [tris[t]!, tris[t + 1]!, tris[t + 2]!])), materials: Uint32Array.from(kept, (t) => of[t / 3]!) };
 }
 
-/** A closed manifold from welded triangles, or null when the surface is open or not 2-manifold. */
-export function toManifold(mf: ManifoldToplevel, positions: Float32Array, indices: Uint32Array): Manifold | null {
+/** Where each run of equal values ends, and the value. */
+function runsOf(materials: ArrayLike<number>): { end: number; material: number }[] {
+  const runs: { end: number; material: number }[] = [];
+  for (let t = 0; t < materials.length; t++) {
+    const last = runs.at(-1);
+    if (last !== undefined && last.material === materials[t]) last.end = t + 1;
+    else runs.push({ end: t + 1, material: materials[t]! });
+  }
+  return runs;
+}
+
+/**
+ * A closed manifold from welded triangles, or null when the surface is open
+ * or not 2-manifold. With `runs`, each run of triangles keeps an original ID
+ * of its own (`firstId` on, in their order) through any boolean.
+ */
+export function toManifold(mf: ManifoldToplevel, positions: Float32Array, indices: Uint32Array, runs: { ends: readonly number[]; firstId: number } | null = null): Manifold | null {
   if (indices.length < 12) return null;
   try {
-    const mesh = new mf.Mesh({ numProp: 3, vertProperties: positions, triVerts: indices });
+    const tags = runs === null ? {} : { runIndex: new Uint32Array([0, ...runs.ends.map((t) => 3 * t)]), runOriginalID: Uint32Array.from(runs.ends, (_, i) => runs.firstId + i) };
+    const mesh = new mf.Mesh({ numProp: 3, vertProperties: positions, triVerts: indices, ...tags });
     mesh.merge();
     const m = new mf.Manifold(mesh);
     if (m.status() !== "NoError" || m.isEmpty()) {
@@ -439,17 +522,19 @@ export interface StillCutResult {
   bodyVolume: number | null;
   volume: number | null;
   capArea: number;
-  /** World-space geometry with groups 0 = surface, 1 = cap; null when dropped. */
+  /** World-space geometry whose groups name the materials it was drawn with, then `looks` for the cap; null when dropped. */
   geometry: THREE.BufferGeometry | null;
 }
 
 /**
  * Cuts one mesh (world transform `matrix`) by `plane` for a still. Closed
- * meshes go through manifold-3d (caps tagged group 1); open ones are
- * clipped per triangle.
+ * meshes go through manifold-3d (caps in the group after its `looks`
+ * materials); open ones are clipped per triangle.
  */
-export function cutMeshForStill(mf: ManifoldToplevel, geometry: THREE.BufferGeometry, matrix: THREE.Matrix4, plane: THREE.Plane): StillCutResult {
-  const { positions, indices } = weldedTriangles(geometry, matrix);
+export function cutMeshForStill(mf: ManifoldToplevel, geometry: THREE.BufferGeometry, matrix: THREE.Matrix4, plane: THREE.Plane, looks = 1): StillCutResult {
+  const { positions, indices, materials } = weldedTriangles(geometry, matrix);
+  // A mesh with one material is drawn with it whatever its groups say.
+  if (looks === 1) materials.fill(0);
   let lo = Infinity;
   let hi = -Infinity;
   const p = new THREE.Vector3();
@@ -459,69 +544,76 @@ export function cutMeshForStill(mf: ManifoldToplevel, geometry: THREE.BufferGeom
     hi = Math.max(hi, d);
   }
   if (hi <= 0) return { method: "dropped", bodyVolume: null, volume: null, capArea: 0, geometry: null };
-  const solid = toManifold(mf, positions, indices);
+  const runs = runsOf(materials);
+  const firstId = mf.Manifold.reserveIDs(runs.length);
+  const solid = toManifold(mf, positions, indices, { ends: runs.map((r) => r.end), firstId });
   if (lo >= 0) {
     const vol = solid ? solid.volume() : null;
     solid?.delete();
-    return { method: "kept", bodyVolume: vol, volume: vol, capArea: 0, geometry: groupedGeometry(positions, indices, []) };
+    return { method: "kept", bodyVolume: vol, volume: vol, capArea: 0, geometry: groupedGeometry(positions, indices, materials) };
   }
   if (solid) {
-    const tagged = solid.asOriginal();
-    const cutter0 = planeCutter(mf, tagged, plane);
+    const cutter0 = planeCutter(mf, solid, plane);
     const cutter = cutter0.asOriginal();
     cutter0.delete();
-    const kept = tagged.subtract(cutter);
+    const kept = solid.subtract(cutter);
     const mesh = kept.getMesh();
     const n = mesh.vertProperties.length / mesh.numProp;
     const pos = new Float32Array(n * 3);
     for (let v = 0; v < n; v++) for (let k = 0; k < 3; k++) pos[v * 3 + k] = mesh.vertProperties[v * mesh.numProp + k] ?? 0;
-    const capTris: number[] = [];
-    const bodyTris: number[] = [];
     const cutterId = cutter.originalID();
+    const tris = new Map<number, number[]>();
     for (let r = 0; r < mesh.runOriginalID.length; r++) {
       const s = mesh.runIndex[r] ?? 0;
       const e = mesh.runIndex[r + 1] ?? mesh.triVerts.length;
-      const dst = mesh.runOriginalID[r] === cutterId ? capTris : bodyTris;
+      const id = mesh.runOriginalID[r]!;
+      const material = id === cutterId ? looks : runs[id - firstId]!.material;
+      const dst = tris.get(material) ?? [];
       for (let i = s; i < e; i++) dst.push(mesh.triVerts[i]!);
+      tris.set(material, dst);
     }
-    const all = new Uint32Array([...bodyTris, ...capTris]);
-    const capIdx = all.subarray(bodyTris.length);
+    // The cap's group comes last.
+    const sorted = [...tris].sort((a, b) => a[0] - b[0]);
+    const all = new Uint32Array(sorted.flatMap(([, t]) => t));
+    const capIdx = new Uint32Array(tris.get(looks) ?? []);
     const result: StillCutResult = {
       method: "manifold",
       bodyVolume: solid.volume(),
       volume: kept.volume(),
       capArea: meshArea(pos, capIdx),
-      geometry: groupedGeometry(pos, all, [[bodyTris.length, capTris.length]]),
+      geometry: groupedGeometry(pos, all, sorted.flatMap(([material, t]) => Array<number>(t.length / 3).fill(material))),
     };
-    for (const m of [solid, tagged, cutter, kept]) m.delete();
+    for (const m of [solid, cutter, kept]) m.delete();
     return result;
   }
-  return { method: "clip", bodyVolume: null, volume: null, capArea: 0, geometry: clipTriangles(positions, indices, plane) };
+  return { method: "clip", bodyVolume: null, volume: null, capArea: 0, geometry: clipTriangles(positions, indices, plane, materials) };
 }
 
-/** Non-indexed geometry with creased normals; `capRanges` ([start, count] in indices) become group 1. */
-function groupedGeometry(positions: Float32Array, indices: Uint32Array, capRanges: [number, number][]): THREE.BufferGeometry {
+/** Non-indexed geometry with creased normals and a group for each run of triangles of one material. */
+function groupedGeometry(positions: Float32Array, indices: Uint32Array, materials: ArrayLike<number>): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   g.setIndex(new THREE.BufferAttribute(indices, 1));
   const flat = g.toNonIndexed();
   flat.computeVertexNormals();
   flat.clearGroups();
-  const caps = [...capRanges].sort((a, b) => a[0] - b[0]);
-  let at = 0;
-  for (const [start, count] of caps) {
-    if (start > at) flat.addGroup(at, start - at, 0);
-    if (count > 0) flat.addGroup(start, count, 1);
-    at = start + count;
-  }
-  if (at < indices.length) flat.addGroup(at, indices.length - at, 0);
+  addRuns(flat, materials);
   g.dispose();
   return flat;
 }
 
+function addRuns(g: THREE.BufferGeometry, materials: ArrayLike<number>): void {
+  let at = 0;
+  for (const { end, material } of runsOf(materials)) {
+    g.addGroup(3 * at, 3 * (end - at), material);
+    at = end;
+  }
+}
+
 /** Clips an open triangle surface to `plane.distanceToPoint >= 0` (Sutherland-Hodgman per triangle). */
-export function clipTriangles(positions: Float32Array, indices: Uint32Array, plane: THREE.Plane): THREE.BufferGeometry {
+export function clipTriangles(positions: Float32Array, indices: Uint32Array, plane: THREE.Plane, materials: ArrayLike<number> = new Uint32Array(indices.length / 3)): THREE.BufferGeometry {
   const out: number[] = [];
+  const of: number[] = [];
   const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   for (let t = 0; t + 2 < indices.length; t += 3) {
     for (let k = 0; k < 3; k++) v[k]!.fromArray(positions, indices[t + k]! * 3);
@@ -533,12 +625,15 @@ export function clipTriangles(positions: Float32Array, indices: Uint32Array, pla
       if (da >= 0) poly.push(a.clone());
       if ((da >= 0) !== (db >= 0)) poly.push(a.clone().lerp(b, da / (da - db)));
     }
-    for (let k = 1; k + 1 < poly.length; k++) out.push(...poly[0]!.toArray(), ...poly[k]!.toArray(), ...poly[k + 1]!.toArray());
+    for (let k = 1; k + 1 < poly.length; k++) {
+      out.push(...poly[0]!.toArray(), ...poly[k]!.toArray(), ...poly[k + 1]!.toArray());
+      of.push(materials[t / 3]!);
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(out, 3));
   g.computeVertexNormals();
-  g.addGroup(0, out.length / 3, 0);
+  addRuns(g, of);
   return g;
 }
 
@@ -554,8 +649,8 @@ export interface StillCutReport {
 
 /**
  * Builds the cut copy of every visible mesh under `root` (world space) for a
- * still: a new group holding one mesh per cut, with `[surface material,
- * cap material]`. `partOf` names the part a mesh belongs to (report keys).
+ * still: a new group holding one mesh per cut, with the materials the mesh
+ * was drawn with, then the cap material. `partOf` names the part a mesh belongs to (report keys).
  * The source scene is untouched; hide it while the copy renders.
  */
 export function cutObjectForStill(
@@ -584,7 +679,8 @@ export function cutObjectForStill(
   });
   for (const m of meshes) {
     report.meshes++;
-    const r = cutMeshForStill(mf, m.geometry as THREE.BufferGeometry, m.matrixWorld, plane);
+    const surfaces = Array.isArray(m.material) ? (m.material as THREE.Material[]) : [m.material as THREE.Material];
+    const r = cutMeshForStill(mf, m.geometry as THREE.BufferGeometry, m.matrixWorld, plane, surfaces.length);
     report[r.method]++;
     const id = partOf(m);
     if (id !== null) {
@@ -598,8 +694,7 @@ export function cutObjectForStill(
       row.capArea += r.capArea;
     }
     if (!r.geometry) continue;
-    const surface = Array.isArray(m.material) ? m.material[0]! : m.material;
-    const copy = new THREE.Mesh(r.geometry, [surface, cap]);
+    const copy = new THREE.Mesh(r.geometry, [...surfaces, cap]);
     copy.castShadow = m.castShadow;
     copy.receiveShadow = m.receiveShadow;
     copy.renderOrder = m.renderOrder;

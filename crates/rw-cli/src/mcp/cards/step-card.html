@@ -5,13 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RocketWright step</title>
 <!--
-  ui://rw/step-card (B3, D7, D8): a recorded design step (component_add,
-  component_remove, model_patch, import_file, history_restore) as an MCP Apps
-  card. Self-contained; renders from the tool input (what the edit did) and
+  ui://rw/step-card (B3, D7, D8): a recorded design step (component_add, part_place,
+  part_edit, part_import_body, component_remove, model_patch, import_file, history_restore) as an
+  MCP Apps card. Self-contained; renders from the tool input (what the edit did) and
   the result (step, check status, delta.changed). Compare opens the step
   through ui/open-link rw:step/<n>, which Lecturn turns into lecturn/navigate.
   history_show renders the step it names (its title, Step <n>, a count of the
-  model diff when it has one). With nothing to list under the head (no
+  model diff when it has one). part_edit is the whole proof of the step: a row
+  for what the call expected and one for what the part measures, the picture of
+  the part cut open where the step changed it with a key to its teal, and the new issues, in the words and
+  the numbers of the app's Parts page; when it was refused, the reasons. The picture,
+  cropped to the part, stands beside the numbers, so that such a card is at most about
+  200 px high in the pane (352 px wide) and the request, the step and what is said of
+  it are seen together. What may be long (threads, sketches, issues that are there)
+  has the card's whole width under them, and the numbers of the rocket that changed are
+  a line that opens. The title
+  wraps: a step is known by its title, so it is never cut. With nothing to list under the head (no
   changed metric, no diagnostic), the card is one row (data-form="compact"):
   the title over the subtitle with the status, and Compare at the row's
   end, as tall as Lecturn's 80 px minimum card frame (CPW1R3A, CPW1R4A,
@@ -35,26 +44,71 @@
   html, body { margin: 0; padding: 0; background: transparent; }
   body { font: 14px/1.4 var(--rw-sans); color: var(--rw-fg); }
   .card { background: var(--rw-bg); border-radius: var(--rw-radius); padding: 14px 16px; }
-  .head { display: flex; align-items: center; gap: 10px; }
+  .head { display: flex; align-items: flex-start; gap: 10px; }
   .icon { flex: none; width: 22px; height: 22px; color: var(--rw-ring); }
+  .icon[data-state="waiting"], .icon[data-state="dry-run"] { color: var(--rw-muted); }
+  .icon[data-state="failed"] { color: var(--rw-danger); }
+  .icon[data-state="issues"] { color: var(--rw-warning); }
   .titles { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-  .title { font-weight: 600; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .subtitle { color: var(--rw-muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title { font-weight: 600; font-size: 14.5px; overflow-wrap: anywhere; }
+  .subtitle { color: var(--rw-muted); font-size: 12.5px; overflow-wrap: anywhere; }
+  /* part_edit: Compare and the check are on the subtitle's line, so that the proof of a step fits a turn. */
+  .card[data-tool="part_edit"][data-form="full"] { padding: 10px 14px; }
+  .line { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+  .line .subtitle { flex: 1; min-width: 0; }
+  .line .compare { padding: 2px 10px; }
+  .card[data-tool="part_edit"] .head + .facts { margin-top: 6px; }
+  .card[data-tool="part_edit"] .facts dt, .card[data-tool="part_edit"] .facts dd { padding: 4px 0; }
   /* Compact: one row (the title over the muted subtitle, Compare at its end) that fills Lecturn's
      80 px minimum card frame (MCP_APP_MIN_HEIGHT; CP-W1 r4: a shorter card left the rest of the frame empty). */
   .card[data-form="compact"] { padding: 10px 12px 10px 14px; min-height: 80px; display: flex; flex-direction: column; justify-content: center; }
+  .card[data-form="compact"] .head { align-items: center; }
   .chip { flex: none; border: 1px solid var(--rw-border); border-radius: 999px; padding: 1px 9px; font-size: 12px; color: var(--rw-muted); }
   .chip[data-status="errors"] { color: var(--rw-danger); border-color: var(--rw-danger); }
   .chip[data-status="warnings"] { color: var(--rw-warning); border-color: var(--rw-warning); }
   .changes { margin: 12px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr) max-content; column-gap: 16px; row-gap: 4px; }
   .changes li { display: contents; }
-  .changes .key { font-family: var(--rw-mono); font-size: 12.5px; color: var(--rw-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .changes .key { font-family: var(--rw-mono); font-size: 12.5px; color: var(--rw-muted); overflow-wrap: anywhere; }
   .changes .delta { font-variant-numeric: tabular-nums; font-size: 13px; text-align: right; }
   .changes .delta .arrow { color: var(--rw-ring); padding: 0 4px; }
+  .facts { margin: 0; display: grid; grid-template-columns: 92px minmax(0, 1fr); font-size: 13px; }
+  .head + .facts { margin-top: 10px; }
+  .facts dt, .facts dd { margin: 0; padding: 7px 0; border-top: 1px solid var(--rw-border); }
+  .facts dt { color: var(--rw-muted); padding-right: 12px; }
+  .facts dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .facts dd[data-issues="some"] { color: var(--rw-warning); }
+  /* Whether the part measures what was expected of it: a mark that is read out as the words after the slash. */
+  .facts dd[data-verdict="met"]::after { content: " ✓"; content: " ✓" / ", as expected"; color: var(--rw-ring); font-weight: 600; }
+  .facts dd[data-verdict="missed"]::after { content: " ✕"; content: " ✕" / ", not as expected"; color: var(--rw-danger); font-weight: 600; }
+  .shown { margin: 2px 0 8px; }
+  .picture { display: block; width: 100%; height: 112px; object-fit: contain; object-view-box: var(--rw-part, none); border: 1px solid var(--rw-border); border-radius: calc(var(--rw-radius) - 2px); background: #171c20; /* the ground it is drawn on (draw3d.rs) */ }
+  /* The picture of a part beside its numbers, at every width. */
+  .card:has(> .numbers + .shown) { display: grid; grid-template-columns: minmax(0, 1fr) clamp(104px, 42%, 220px); grid-template-rows: auto auto auto 1fr; column-gap: 12px; }
+  .card:has(> .numbers + .shown) > * { grid-column: 1 / -1; }
+  .card:has(> .numbers + .shown) > .numbers { grid-column: 1; }
+  .card:has(> .numbers + .shown) > .shown { grid-column: 2; grid-row: 2 / span 3; margin: 6px 0 0; }
+  .numbers:has(+ .shown) { display: block; line-height: 1.3; }
+  .card[data-tool="part_edit"] .numbers:has(+ .shown) dt { padding: 0; font-size: 12px; }
+  .card[data-tool="part_edit"] .numbers:has(+ .shown) dd { padding: 0 0 5px; border-top: 0; }
+  .numbers + .shown > .picture { height: 88px; }
+  /* That there is no issue is a word, and has room under the numbers. */
+  .card:has(> .numbers + .shown) > .issues:has(> [data-issues="none"]) { grid-column: 1; grid-row: 3; grid-template-columns: max-content minmax(0, 1fr); align-content: start; }
+  .shown ~ .issues:has(> [data-issues="none"]) > * { border-top: 0; }
+  .card[data-tool="part_edit"] .shown ~ .issues:has(> [data-issues="none"]) > * { padding: 0 10px 0 0; }
+  .card:has(> .numbers + .shown) > .made, .card:has(> .numbers + .shown) > .issues:has(> [data-issues="some"]) { margin-top: 6px; }
+  .key-of { display: flex; align-items: baseline; gap: 6px; margin: 4px 0 0; color: var(--rw-muted); font-size: 11.5px; line-height: 1.3; }
+  .key-of::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 2px; background: #4fd8cc; /* what the step made or changed (step_picture.rs) */ }
+  .rocket { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--rw-border); }
+  .rocket > summary { width: fit-content; cursor: pointer; color: var(--rw-muted); font-size: 12.5px; }
+  .rocket > summary:hover, .rocket > summary:focus-visible { color: var(--rw-ring); }
+  .rocket > .changes { margin-top: 6px; }
+  /* Closed, it has room there too. */
+  .card:has(> .numbers + .shown) > .issues:has(> [data-issues="none"]) ~ .rocket:not([open]) { grid-column: 1; grid-row: 4; margin-top: 2px; padding: 0; border: 0; }
   .more, .empty { color: var(--rw-muted); font-size: 12.5px; margin-top: 8px; }
   .diag { margin-top: 8px; font-size: 12.5px; color: var(--rw-warning); }
-  .actions { display: flex; justify-content: flex-end; margin-top: 12px; }
-  .compare { all: unset; cursor: pointer; border: 1px solid var(--rw-border); border-radius: calc(var(--rw-radius) - 2px); padding: 4px 12px; font-size: 13px; }
+  .actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+  .actions .compare { margin-left: auto; }
+  .compare { all: unset; flex: none; cursor: pointer; border: 1px solid var(--rw-border); border-radius: calc(var(--rw-radius) - 2px); padding: 4px 12px; font-size: 13px; }
   .compare:hover, .compare:focus-visible { border-color: var(--rw-ring); color: var(--rw-ring); }
   .compare[disabled] { opacity: 0.5; cursor: default; }
   .error { color: var(--rw-danger); margin-top: 10px; font-size: 13px; }
@@ -79,8 +133,8 @@
     });
   const notify = (method, params) => post({ jsonrpc: "2.0", method, params });
 
-  const BASES = ["component_add", "component_remove", "model_patch", "import_file", "history_restore", "history_show"];
-  const st = { ctx: {}, args: {}, result: undefined };
+  const BASES = ["component_add", "part_place", "part_edit", "part_import_body", "component_remove", "model_patch", "import_file", "history_restore", "history_show"];
+  const st = { ctx: {}, args: {}, result: undefined, picture: undefined, open: false };
   const MAX_ROWS = 6;
 
   function baseTool() {
@@ -89,9 +143,12 @@
     const shown = st.result && st.result.structuredContent && st.result.structuredContent.step;
     if (shown && typeof shown === "object") return "history_show";
     const a = st.args;
+    if (typeof a.part === "string" && Array.isArray(a.ops)) return "part_edit";
     if (Array.isArray(a.ops)) return "model_patch";
+    if (typeof a.part === "string") return "part_place";
     if (a.component && typeof a.id === "string") return "component_add";
     if (typeof a.version === "string") return "history_restore";
+    if (typeof a.path === "string" && /\.(step|stp)$/i.test(a.path)) return "part_import_body";
     if (typeof a.path === "string" && typeof a.kind === "string") return "import_file";
     if (typeof a.id === "string") return "component_remove";
     return undefined;
@@ -112,6 +169,20 @@
       case "component_add": {
         const type = a.component && a.component.type ? ` (${String(a.component.type).replace(/_/g, " ")})` : "";
         return `Added ${a.id}${type}`;
+      }
+      case "part_place": {
+        const out = (st.result && st.result.structuredContent) || {};
+        return `${out.added === false ? "Changed" : "Placed"} ${a.id || a.part}`;
+      }
+      case "part_import_body": {
+        const out = (st.result && st.result.structuredContent) || {};
+        const id = out.id || a.id || basename(a.path);
+        return `${out.replaced === true ? "Replaced" : "Imported"} the body ${id}`;
+      }
+      case "part_edit": {
+        if (typeof a.label === "string" && a.label.trim() !== "") return a.label.trim();
+        const made = Array.isArray(a.ops) && a.ops.some((o) => o && o.op === "create_part");
+        return `${made ? "New part" : "Edited part"} ${a.part}`;
       }
       case "component_remove":
         return Array.isArray(a.also) && a.also.length > 0 ? `Removed ${a.also.length + 1} components` : `Removed ${a.id}`;
@@ -163,8 +234,198 @@
     if (v === null || v === undefined || !Number.isFinite(v)) return "–";
     if (v === 0) return "0";
     const a = Math.abs(v);
-    if (a >= 1e5 || a < 1e-3) return v.toExponential(3);
-    return String(Number(v.toPrecision(4)));
+    if (a >= 1e9 || a < 1e-3) return v.toExponential(3);
+    return grouped(String(Number(v.toPrecision(4))));
+  }
+
+  // "6,380": thousands are apart in every number, as on the Parts page (partUnits.ts).
+  const grouped = (s) => s.replace(/^(-?)(\d{4,})/, (_, sign, whole) => sign + whole.replace(/\B(?=(\d{3})+$)/g, ","));
+
+  // A part's numbers, in mm, as the Parts page writes them (partUnits.ts).
+  // Lengths keep a hundredth, volumes at least three figures.
+  const mm = (x) => grouped(String(Number(x.toFixed(2)) + 0));
+  function volume(x) {
+    const lead = x === 0 ? 0 : 2 - Math.floor(Math.log10(Math.abs(x)));
+    return `${grouped(String(Number(x.toFixed(Math.min(9, Math.max(1, lead))))))} mm³`;
+  }
+  const bodies = (n) => `${n} ${n === 1 ? "body" : "bodies"}`;
+  const size = (v) => `${v.map(mm).join(" × ")} mm`;
+  const corner = (v) => `(${v.map(mm).join(", ")}) mm`;
+  function expected(e) {
+    const out = [];
+    if (typeof e.bodies === "number") out.push(bodies(e.bodies));
+    if (typeof e.volume_mm3 === "number") out.push(`about ${volume(e.volume_mm3)}`);
+    if (Array.isArray(e.size_mm)) out.push(size(e.size_mm));
+    if (Array.isArray(e.min_mm)) out.push(`from ${corner(e.min_mm)}`);
+    if (Array.isArray(e.max_mm)) out.push(`to ${corner(e.max_mm)}`);
+    return out.join(" · ");
+  }
+  function measured(n, e) {
+    const out = [bodies(n.bodies)];
+    if (n.bodies > 0) {
+      out.push(volume(n.volume_mm3));
+      if (Array.isArray(e.size_mm)) out.push(size(n.max_mm.map((x, i) => x - n.min_mm[i])));
+      if (Array.isArray(e.min_mm)) out.push(`from ${corner(n.min_mm)}`);
+      if (Array.isArray(e.max_mm)) out.push(`to ${corner(n.max_mm)}`);
+    }
+    return out.join(" · ");
+  }
+
+  // The screw threads the step made or changed, in the words of the exports:
+  // "M4 in a hole · pitch 0.7 mm · 8 mm long · not in the shape, to be cut".
+  function threads(features) {
+    const made = (Array.isArray(features) ? features : []).filter((f) => f && f.thread);
+    const out = made.slice(0, MAX_ROWS).map((f) => {
+      const t = f.thread;
+      const text = [`${t.size} ${t.internal ? "in a hole" : "on a rod"}`, `pitch ${mm(t.pitch_mm)} mm`, `${mm(t.length_mm)} mm long`];
+      if (t.left_handed) text.push("left-handed");
+      if (!t.modelled) text.push("not in the shape, to be cut");
+      return (made.length > 1 ? `${f.name}: ` : "") + text.join(" · ");
+    });
+    if (made.length > MAX_ROWS) out.push(`and ${made.length - MAX_ROWS} more`);
+    return out.join("; ");
+  }
+
+  // What was drawn in the part's sketches, and what of it can still move.
+  function sketches(sc) {
+    const list = (Array.isArray(sc.sketches) ? sc.sketches : []).filter((s) => s && typeof s === "object");
+    const nameOf = (id) => ((Array.isArray(sc.features) ? sc.features : []).find((f) => f && f.id === id) || {}).name || id;
+    return list.map((s) => {
+      const n = (k) => (Array.isArray(s[k]) ? s[k].length : 0);
+      const text = ["added", "changed", "removed"].filter((k) => n(k) > 0).map((k) => `${n(k)} ${k}`);
+      if (s.status === "full") text.push("fully defined");
+      else if (s.status === "over") text.push("defined more than once");
+      else if (s.status === "conflict") text.push("its sizes contradict each other");
+      else if (s.status === "failed") text.push("not solved");
+      else if (s.freedom > 0) text.push(`${s.freedom} ${s.freedom === 1 ? "degree" : "degrees"} of freedom left`);
+      const notes = (Array.isArray(s.notes) ? s.notes : []).map((x) => ` ${String(x).replace(/^./, (c) => c.toUpperCase()).replace(/[^.!?]$/, "$&.")}`).join("");
+      return (list.length > 1 ? `${nameOf(s.feature)}: ` : "") + text.join(" · ") + (notes && `.${notes}`);
+    }).join("; ");
+  }
+
+  // The part_edit rows: [name, text], none for another tool.
+  function numberRows(tool, sc) {
+    if (tool !== "part_edit") return [];
+    const e = st.args.expect && typeof st.args.expect === "object" ? st.args.expect : {};
+    const rows = [["Expected", expected(e)]];
+    if (sc.numbers) rows.push(["Measured", measured(sc.numbers, e)]);
+    return rows.filter((r) => r[1] !== "");
+  }
+  function madeRows(tool, sc) {
+    if (tool !== "part_edit" || sc.refused) return [];
+    return [["Thread", threads(sc.features)], ["Sketch", sketches(sc)]].filter((r) => r[1] !== "");
+  }
+  // The engine compares the two, and writes no edit whose part is not what the
+  // call expected. An edit that was refused for another reason has no verdict, nor
+  // one that may have been for the state of a feature, which is not in these rows.
+  function verdict(sc, rows) {
+    if (rows.length < 2) return undefined;
+    if (!sc.refused) return "met";
+    return sc.refused.reason === "expect" && Object.keys(st.args.expect.features || {}).length === 0 ? "missed" : undefined;
+  }
+
+  // What the edit brought that was not there before: problems of the part, then
+  // of the rocket. null for another tool, and for an edit that was not made.
+  function newIssues(tool, sc) {
+    if (tool !== "part_edit" || sc.refused) return null;
+    const found = [].concat(Array.isArray(sc.problems) ? sc.problems : [], (sc.delta && Array.isArray(sc.delta.new_diagnostics) && sc.delta.new_diagnostics) || []);
+    return [...new Set(found.map((d) => String((d && (d.message || d.code)) || "A problem without a message.")))];
+  }
+  function issuesText(issues) {
+    if (issues.length === 0) return "None";
+    const more = issues.length - MAX_ROWS;
+    return issues.slice(0, MAX_ROWS).join(" ") + (more > 0 ? ` And ${more} more.` : "");
+  }
+
+  // The picture of the part after the step, when the result carries one: its
+  // bytes, or the PNG under renders/ that it names. A host may leave the bytes
+  // out of what it passes on, and the card then reads the named one with the
+  // app-only render_picture tool, as render-card.html does.
+  function imageOf(r) {
+    const blocks = (r && !r.isError && Array.isArray(r.content) && r.content) || [];
+    const img = blocks.find((b) => b && b.type === "image" && typeof b.data === "string" && b.data !== "");
+    if (!img) return undefined;
+    const mime = /^image\/(png|jpeg|webp|gif)$/.test(img.mimeType || "") ? img.mimeType : "image/png";
+    return `data:${mime};base64,${img.data}`;
+  }
+  async function readPicture() {
+    const r = st.result;
+    const visual = r && !r.isError && r.structuredContent && r.structuredContent.visual;
+    const path = visual && visual.path;
+    if (imageOf(r) || typeof path !== "string" || !/^renders\//.test(path)) return;
+    const name = st.ctx.toolInfo && st.ctx.toolInfo.tool && st.ctx.toolInfo.tool.name;
+    const base = typeof name === "string" ? BASES.find((b) => name.endsWith(b)) : undefined;
+    for (const prefix of base ? [name.slice(0, name.length - base.length)] : ["rw_", ""]) {
+      try {
+        const src = imageOf(await request("tools/call", { name: `${prefix}render_picture`, arguments: { path } }));
+        // Another result may have come in the meantime.
+        if (src && st.result === r) {
+          st.picture = src;
+          render();
+          return;
+        }
+      } catch (_) {
+        // Try the next prefix; without a picture the card has no place for one.
+      }
+    }
+  }
+
+  // The session draws for a card's whole width. In less it is the part that is to
+  // be seen and not the ground beside it: what differs from the picture's corner,
+  // and a little round it. A browser without object-view-box shows all of it.
+  const ROUND = 6;
+  function cropToPart(img) {
+    const [w, h] = [img.naturalWidth, img.naturalHeight];
+    const canvas = el("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const to = w > 0 && h > 0 ? canvas.getContext("2d", { willReadFrequently: true }) : null;
+    if (!to) return;
+    to.drawImage(img, 0, 0);
+    const px = to.getImageData(0, 0, w, h).data;
+    let [left, top, right, bottom] = [w, h, 0, 0];
+    for (let y = 0, i = 0; y < h; y++) {
+      for (let x = 0; x < w; x++, i += 4) {
+        if (Math.abs(px[i] - px[0]) + Math.abs(px[i + 1] - px[1]) + Math.abs(px[i + 2] - px[2]) < 24) continue;
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x + 1);
+        bottom = Math.max(bottom, y + 1);
+      }
+    }
+    if (right === 0) return;
+    const off = (n) => `${Math.max(0, n - ROUND)}px`;
+    img.style.setProperty("--rw-part", `inset(${off(top)} ${off(w - right)} ${off(h - bottom)} ${off(left)})`);
+  }
+
+  // The picture in words, for who does not see it: what it shows, and what the step did to it by name.
+  function pictureText(sc) {
+    const did = (Array.isArray(sc.features) ? sc.features : []).filter((f) => f && f.name && (f.change === "added" || f.change === "changed")).map((f) => `${f.name} (${f.change})`);
+    const more = did.length - MAX_ROWS;
+    const named = did.slice(0, MAX_ROWS).join(", ") + (more > 0 ? ` and ${more} more` : "");
+    return `${typeof sc.part === "string" ? sc.part : "The part"} after this step, cut open${named && `. Made or changed: ${named}`}`;
+  }
+
+  const SVG = "http://www.w3.org/2000/svg";
+  function svg(tag, attrs) {
+    const e = document.createElementNS(SVG, tag);
+    for (const k in attrs) e.setAttribute(k, String(attrs[k]));
+    return e;
+  }
+  // A ring while the step is not one yet, a filled disc with its mark after.
+  const MARKS = { done: "M7.5 12.4l3.1 3.1 6-6.6", failed: "M8.6 8.6l6.8 6.8M15.4 8.6l-6.8 6.8", issues: "M12 7v6M12 16.4v.1" };
+  function stateIcon(state) {
+    const icon = svg("svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true", "data-card-icon": "", "data-state": state });
+    if (MARKS[state] === undefined) icon.append(svg("circle", { cx: 12, cy: 12, r: 8, fill: "none", stroke: "currentColor", "stroke-width": 2 }));
+    else icon.append(svg("circle", { cx: 12, cy: 12, r: 10, fill: "currentColor" }), svg("path", { d: MARKS[state], fill: "none", stroke: "var(--rw-bg)", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+    return icon;
+  }
+
+  function facts(name, rows) {
+    const list = el("dl", `facts ${name}`);
+    list.setAttribute("data-testid", `rw.step-card.${name}`);
+    for (const [name, value] of rows) list.append(el("dt", "", name), el("dd", "", value));
+    return list;
   }
 
   function el(tag, cls, text) {
@@ -188,27 +449,26 @@
     const nd = Array.isArray(delta.new_diagnostics) ? delta.new_diagnostics.length : 0;
     const imported = Array.isArray(sc.imported) && sc.imported.length > 0;
     // Nothing to list under the head: one compact row.
-    const compact = !!r && !r.isError && (shown !== null || (changed.length === 0 && nd === 0 && !imported));
+    const numbers = r && !r.isError ? numberRows(tool, sc) : [];
+    const made = r && !r.isError ? madeRows(tool, sc) : [];
+    const refused = tool === "part_edit" && sc.refused ? sc.refused : null;
+    const picture = r && !refused ? imageOf(r) || st.picture : undefined;
+    const issues = r && !r.isError ? newIssues(tool, sc) : null;
+    const bare = changed.length === 0 && nd === 0 && !imported && numbers.length === 0 && made.length === 0 && !refused && !picture && !(issues && issues.length > 0);
+    const compact = !!r && !r.isError && (shown !== null || bare);
     root.setAttribute("data-form", compact ? "compact" : "full");
 
     const head = el("div", "head");
     head.setAttribute("data-card-title", "");
-    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    icon.setAttribute("class", "icon");
-    icon.setAttribute("viewBox", "0 0 24 24");
-    icon.setAttribute("aria-hidden", "true");
-    icon.setAttribute("data-card-icon", "");
-    const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    for (const [k, v] of [["cx", 12], ["cy", 12], ["r", 8], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", 2]]) circle.setAttribute(k, String(v));
-    icon.appendChild(circle);
-    head.appendChild(icon);
+    const state = !r ? "waiting" : r.isError || refused ? "failed" : sc.dry_run ? "dry-run" : issues && issues.length > 0 ? "issues" : "done";
+    head.appendChild(stateIcon(state));
     const titles = el("div", "titles");
     const title = el("span", "title", r ? action(tool) : "Design edit");
     title.setAttribute("data-testid", "rw.step-card.title");
     titles.appendChild(title);
     let sub;
     if (!r) sub = "Waiting for the result";
-    else if (r.isError) sub = "Not applied";
+    else if (r.isError || refused) sub = "Not applied";
     else if (shown) sub = diffCount(sc.diff) === 0 ? `Step ${n === undefined ? "?" : n}` : `Step ${n === undefined ? "?" : n} · ${diffText(sc.diff)}`;
     else if (sc.dry_run) sub = "Dry run · nothing recorded";
     else if (n !== undefined) sub = compact && delta.status ? `Step ${n} · ${statusText(delta.status)}` : `Step ${n}`;
@@ -217,14 +477,11 @@
     if (compact && !shown && !sc.dry_run && n !== undefined) subtitle.title = "No metric changed.";
     subtitle.setAttribute("data-testid", "rw.step-card.subtitle");
     subtitle.setAttribute("data-card-subtitle", "");
-    titles.appendChild(subtitle);
+    const proof = tool === "part_edit" && !compact;
+    const line = proof ? el("div", "line") : titles;
+    line.appendChild(subtitle);
+    if (proof) titles.appendChild(line);
     head.appendChild(titles);
-    if (r && !r.isError && delta.status && !compact) {
-      const chip = el("span", "chip", statusText(delta.status));
-      chip.setAttribute("data-status", delta.status);
-      chip.setAttribute("data-card-chip", "");
-      head.appendChild(chip);
-    }
     root.appendChild(head);
 
     if (r && r.isError) {
@@ -237,10 +494,44 @@
         root.appendChild(x);
       }
     } else if (r && !compact) {
-      if (changed.length > 0) {
+      if (numbers.length > 0) {
+        const list = facts("numbers", numbers);
+        const found = verdict(sc, numbers);
+        if (found) list.lastElementChild.setAttribute("data-verdict", found);
+        root.appendChild(list);
+      }
+      if (picture) {
+        // Not with a picture that says it has nothing in that colour.
+        const teal = !sc.visual || sc.visual.marked !== false;
+        const shown = el("figure", "shown");
+        const img = el("img", "picture");
+        img.setAttribute("data-testid", "rw.step-card.picture");
+        img.alt = pictureText(sc);
+        img.addEventListener("load", () => cropToPart(img));
+        img.src = picture;
+        shown.appendChild(img);
+        if (teal) {
+          const key = el("figcaption", "key-of", "Teal: made or changed by this step");
+          key.setAttribute("data-testid", "rw.step-card.key");
+          shown.appendChild(key);
+        }
+        root.appendChild(shown);
+      }
+      if (made.length > 0) root.appendChild(facts("made", made));
+      if (issues) {
+        const list = facts("issues", [["New issues", issuesText(issues)]]);
+        list.lastElementChild.setAttribute("data-issues", issues.length > 0 ? "some" : "none");
+        root.appendChild(list);
+      }
+      if (refused) {
+        const x = el("div", "error", (Array.isArray(refused.messages) ? refused.messages : []).slice(0, MAX_ROWS).join(" ") || "The edit was refused.");
+        x.setAttribute("role", "alert");
+        root.appendChild(x);
+      } else if (changed.length > 0) {
         const list = el("ul", "changes");
         list.setAttribute("data-testid", "rw.step-card.changes");
-        for (const [key, pair] of changed.slice(0, MAX_ROWS)) {
+        const rows = picture && numbers.length > 0 ? changed.length : MAX_ROWS;
+        for (const [key, pair] of changed.slice(0, rows)) {
           const li = el("li");
           li.setAttribute("data-key", key);
           li.appendChild(el("span", "key", key));
@@ -249,16 +540,32 @@
           li.appendChild(d);
           list.appendChild(li);
         }
-        root.appendChild(list);
-        if (changed.length > MAX_ROWS) root.appendChild(el("div", "more", `+${changed.length - MAX_ROWS} more`));
-      } else {
+        // Beside a picture what the step did to the rocket is one line that opens: a part that is
+        // placed changes a score of its numbers, and the list is as high as the rest of the card.
+        if (picture && numbers.length > 0) {
+          const more = el("details", "rocket");
+          more.setAttribute("data-testid", "rw.step-card.rocket");
+          more.open = st.open;
+          more.addEventListener("toggle", () => (st.open = more.open));
+          more.append(el("summary", "", `Rocket: ${changed.length} ${changed.length === 1 ? "change" : "changes"}`), list);
+          root.appendChild(more);
+        } else root.appendChild(list);
+        if (changed.length > rows) root.appendChild(el("div", "more", `+${changed.length - rows} more`));
+      } else if (numbers.length === 0 && made.length === 0 && !issues && !picture) {
         root.appendChild(el("div", "empty", "No metric changed."));
       }
-      if (nd > 0) root.appendChild(el("div", "diag", `${nd} new diagnostic${nd === 1 ? "" : "s"}`));
+      if (nd > 0 && !issues && !refused) root.appendChild(el("div", "diag", `${nd} new diagnostic${nd === 1 ? "" : "s"}`));
       if (imported) root.appendChild(el("div", "note", sc.imported.join(", ")));
     }
 
-    const actions = compact ? head : el("div", "actions");
+    const actions = compact ? head : proof ? line : el("div", "actions");
+    // Beside Compare, not beside the title, which has the width to itself.
+    if (r && !r.isError && delta.status && !compact && !refused) {
+      const chip = el("span", "chip", statusText(delta.status));
+      chip.setAttribute("data-status", delta.status);
+      chip.setAttribute("data-card-chip", "");
+      actions.appendChild(chip);
+    }
     const compare = el("button", "compare", "Compare");
     compare.type = "button";
     compare.setAttribute("data-testid", "rw.step-card.compare");
@@ -267,10 +574,23 @@
       if (n !== undefined) request("ui/open-link", { url: `rw:step/${n}` }).catch(() => undefined);
     });
     actions.appendChild(compare);
-    if (!compact) root.appendChild(actions);
-    const rect = document.documentElement.getBoundingClientRect();
-    // The content height: the root's scrollHeight never drops below the host frame's (initially 320 px).
-    notify("ui/notifications/size-changed", { width: Math.ceil(rect.width), height: Math.ceil(document.body.getBoundingClientRect().height || rect.height) });
+    if (!compact && !proof) root.appendChild(actions);
+    report();
+  }
+
+  // The content height, the body's: the root's scrollHeight never drops below the
+  // host frame's (initially 320 px).
+  let told = "";
+  function report(again) {
+    const { width, height } = document.body.getBoundingClientRect();
+    // A frame that is not laid out measures 0, and a host that is told so cuts
+    // the card at its minimum. The observer reports when there is a size.
+    if (!(height > 0)) return;
+    const size = { width: Math.ceil(width), height: Math.ceil(height) };
+    const key = `${size.width}x${size.height}`;
+    if (key === told && !again) return;
+    told = key;
+    notify("ui/notifications/size-changed", size);
   }
 
   function applyContext(ctx) {
@@ -316,14 +636,25 @@
       render();
     } else if (m.method === "ui/notifications/tool-result") {
       st.result = p;
+      st.picture = undefined;
+      st.open = false;
       render();
+      void readPicture();
     } else if (m.method === "ui/notifications/host-context-changed") {
       applyContext(p);
       render();
     }
   });
 
+  // A size said before this may have gone to a host that was not listening yet.
+  const ready = () => {
+    notify("ui/notifications/initialized", {});
+    report(true);
+  };
+
   render();
+  // Fonts, a picture and a new frame width change the height with no message.
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => report()).observe(document.body);
   request("ui/initialize", {
     protocolVersion: "2026-01-26",
     appInfo: { name: "rocketwright-step-card", version: "1" },
@@ -332,9 +663,9 @@
     (r) => {
       applyContext(r && r.hostContext);
       render();
-      notify("ui/notifications/initialized", {});
+      ready();
     },
-    () => notify("ui/notifications/initialized", {}),
+    ready,
   );
 })();
 </script>

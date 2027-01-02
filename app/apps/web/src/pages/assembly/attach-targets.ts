@@ -8,15 +8,15 @@
  */
 import { CONTAINMENT, containmentAllowed, containmentCanBeRoot, containmentParents, type schema } from "@rw/contracts";
 import type { DeepReadonly } from "../../state/index.ts";
-import type { PartKind } from "../../state/ops/parts.ts";
 
 type Part = DeepReadonly<schema.EvalComponent>;
+type Kind = schema.ComponentType;
 
 /** The containment a kind takes against the anchors the palette uses. */
-const naturalKind = (kind: PartKind) => CONTAINMENT.natural_kind[kind];
+const naturalKind = (kind: Kind) => CONTAINMENT.natural_kind[kind];
 
 /** Kinds that may be the first part of a rocket. A nose cone has no anchor to attach to, so it can only start one. */
-export const ROOT_KINDS: readonly PartKind[] = CONTAINMENT.kinds.filter(containmentCanBeRoot);
+export const ROOT_KINDS: readonly Kind[] = CONTAINMENT.kinds.filter(containmentCanBeRoot);
 
 /** Kinds the table lets hold another part, and the body kinds that stack end to end. */
 const HOLDERS: ReadonlySet<string> = new Set(CONTAINMENT.kinds.flatMap((kind) => containmentParents(kind, naturalKind(kind))));
@@ -26,10 +26,10 @@ const FINS: ReadonlySet<string> = new Set(["trapezoidal_fin_set", "elliptical_fi
 const LUGS: ReadonlySet<string> = new Set(["launch_lug", "rail_button"]);
 
 /** Can `parent` hold `kind` at all? */
-const canHold = (parent: PartKind, kind: PartKind): boolean => containmentAllowed(parent, kind, naturalKind(kind));
+const canHold = (parent: Kind, kind: Kind): boolean => containmentAllowed(parent, kind, naturalKind(kind));
 
 /** True when no part can hold `kind`, so it can only start the rocket. */
-export const onlyStartsRocket = (kind: PartKind): boolean => containmentParents(kind, naturalKind(kind)).length === 0;
+export const onlyStartsRocket = (kind: Kind): boolean => containmentParents(kind, naturalKind(kind)).length === 0;
 
 interface Placement {
   to: string;
@@ -38,7 +38,7 @@ interface Placement {
 }
 
 /** Anchors to try on the parent, best first. */
-function placements(kind: PartKind): readonly Placement[] {
+function placements(kind: Kind): readonly Placement[] {
   // Fins end flush with the tail; the default would hang them off the end.
   if (kind === "tube_fin_set") return [{ to: "aft", at: "aft" }, { to: "base", at: "aft" }];
   if (FINS.has(kind)) return [{ to: "aft", at: "root_te" }, { to: "base", at: "root_te" }];
@@ -50,8 +50,8 @@ function placements(kind: PartKind): readonly Placement[] {
 }
 
 /** Where `kind` attaches on `parent`, or null when `parent` cannot hold it. */
-export function attachmentFor(kind: PartKind, parent: Part): schema.Attach | null {
-  if (!canHold(parent.shape.type as PartKind, kind)) return null;
+export function attachmentFor(kind: Kind, parent: Part): schema.Attach | null {
+  if (!canHold(parent.shape.type as Kind, kind)) return null;
   const has = new Set(parent.anchors.map((a) => a.name));
   const place = placements(kind).find((p) => has.has(p.to));
   if (place === undefined) return null;

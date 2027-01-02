@@ -8,6 +8,7 @@
 import { Icon } from "../../shell/Icon.tsx";
 import { diagnosticPlainText } from "../../ui/DiagnosticText.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
+import { partNames } from "./customPart.ts";
 import { componentIndex, warningsOf, type ExportOut } from "./model.ts";
 import { warningCopy, type ExportDiagnostic, type WarningNames } from "./warningCopy.ts";
 import "../../ui/ui.css";
@@ -35,7 +36,8 @@ export function ExportWarning({ d, names, testId, className }: { d: ExportDiagno
 /** Every warning of an export answer, as banners. */
 export function ExportWarnings({ store, out, testId, className }: { store: AppStore; out: ExportOut | null; testId: string; className?: string }) {
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
-  const names: WarningNames = { index: componentIndex(evaluated), out };
+  const list = useAppState(store, (s) => s.parts.list);
+  const names: WarningNames = { index: componentIndex(evaluated), out, parts: partNames(list, evaluated) };
   return (
     <>
       {warningsOf(out).map((d, i) => (

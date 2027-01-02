@@ -193,7 +193,7 @@ fn length(q: &QLength, what: &str) -> Result<f64, ApiError> {
     }
 }
 
-fn optional_length(q: Option<&QLength>, what: &str) -> Result<Option<f64>, ApiError> {
+pub(crate) fn optional_length(q: Option<&QLength>, what: &str) -> Result<Option<f64>, ApiError> {
     q.map(|q| length(q, what)).transpose()
 }
 
@@ -389,6 +389,20 @@ pub(crate) fn plan_parts(
                 .collect();
             out.hint = Some(format!("components: {}", ids.join(", ")));
         }
+        // The one other way out of a custom part, in the format asked for.
+        let custom = model.components.iter().find_map(|c| match &c.shape {
+            EvalShape::Part(p) if e.component.as_ref() == Some(&c.id) => Some(&p.document),
+            _ => None,
+        });
+        if let Some(part) = custom
+            && e.kind == SolidErrorKind::NotExportable
+        {
+            out.hint = Some(format!(
+                "leave it out of `components` and export it in a call of its own with \
+                 `part`: \"{part}\" (`rw export {} <path> --part {part}`)",
+                i.format.name()
+            ));
+        }
         // A part that is not flat, or a merge, asked of an outline format:
         // name the kinds that are flat (R5.5).
         if e.kind == SolidErrorKind::WrongFormat && is_outline(i.format) {
@@ -560,6 +574,8 @@ pub(crate) enum Scope<'a> {
     /// These components and everything they are built from
     /// ([`depends_on`]); `slots` when tab slots are cut.
     Parts { ids: &'a [&'a str], slots: bool },
+    /// The same in one file where each solid has a name made from its id.
+    Assembly { ids: &'a [&'a str], slots: bool },
     /// A whole-rocket export that is not solids (`ork`, `rasp`, `glb`) or a
     /// run's `csv`: only an error that names no component refuses it; one
     /// inside a component keeps the value the evaluator put in its place.
@@ -574,20 +590,25 @@ pub(crate) enum Scope<'a> {
 /// include, a parameter, a source file that does not load) refuses every
 /// export; one on a component refuses when the export holds it
 /// ([`Scope`]); one in a configuration, simulation or engine refuses no
-/// export, as no solid is built from them. Warnings never refuse. The
-/// error carries the model's own diagnostics.
+/// export, as no solid is built from them. An id that is none changes no
+/// solid, and [`Scope::Assembly`] alone names solids by it; what it would do to
+/// a file's name is asked where the files are named. Warnings never refuse.
+/// The error carries the model's own diagnostics.
 pub(crate) fn refuse_model_errors(
     model: &EvaluatedModel,
     scope: Scope<'_>,
 ) -> Result<(), ApiError> {
     let deps = match scope {
-        Scope::Parts { ids, slots } => Some(depends_on(model, ids, slots)),
+        Scope::Parts { ids, slots } | Scope::Assembly { ids, slots } => {
+            Some(depends_on(model, ids, slots))
+        }
         Scope::Rocket | Scope::Project => None,
     };
     let mut found: Vec<&rw_model::Diagnostic> = Vec::new();
     let mut named: Vec<String> = Vec::new();
     for d in &model.diagnostics {
-        if d.severity != Severity::Error {
+        let of_names = d.code == rw_model::diag::E_ID;
+        if d.severity != Severity::Error || (of_names && !matches!(scope, Scope::Assembly { .. })) {
             continue;
         }
         let what: Vec<String> = match reach(model, d) {
@@ -727,6 +748,7 @@ fn options_used(o: &rw_solid::ExportOptions) -> ExportOptionsUsed {
         include_children: o.include_children,
         min_wall_mm: o.min_wall_mm,
         bed_mm: o.bed_mm,
+        assembly: false,
     }
 }
 
@@ -828,22 +850,37 @@ fn threemf_bytes(
                 name,
                 solid: mesh,
                 offset_mm: *offset,
+                colors: &[],
             },
         )
         .collect();
+    let Some(&(first, _, _)) = objects.first() else {
+        return Err(internal("a 3MF file holds at least one solid"));
+    };
+    // A check that fails names the object; the first solid names the file.
+    let xml = guarded(first, || threemf_xml(&model.name, file_name, &listed))?;
+    threemf_zip(file_name, &xml)
+}
+
+/// The model XML of a 3MF file of the project `project`.
+pub(crate) fn threemf_xml(
+    project: &str,
+    file_name: &str,
+    listed: &[rw_solid::write::threemf::ThreeMfObject<'_>],
+) -> Result<String, SolidError> {
     let stem = file_name.strip_suffix(".3mf").unwrap_or(file_name);
-    let title = format!("{}: {stem}", model.name);
+    let title = format!("{project}: {stem}");
     let application = format!("RocketWright {}", env!("CARGO_PKG_VERSION"));
     let meta = rw_solid::write::threemf::ThreeMfMeta {
         title: &title,
         application: &application,
     };
-    let Some(&(first, _, _)) = objects.first() else {
-        return Err(internal("a 3MF file holds at least one solid"));
-    };
-    // A check that fails names the object; the first solid names the file.
-    let xml = guarded(first, || rw_solid::write::threemf_model(&listed, &meta))?;
-    crate::container::write_entries(&rw_solid::write::threemf::package_parts(&xml.text))
+    Ok(rw_solid::write::threemf_model(listed, &meta)?.text)
+}
+
+/// The 3MF file around its model XML.
+pub(crate) fn threemf_zip(file_name: &str, xml: &str) -> Result<Vec<u8>, ApiError> {
+    crate::container::write_entries(&rw_solid::write::threemf::package_parts(xml))
         .map_err(|e| internal(&format!("could not assemble {file_name}: {e}")))
 }
 

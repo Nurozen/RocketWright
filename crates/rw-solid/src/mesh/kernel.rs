@@ -195,11 +195,7 @@ impl Solid {
             .chunks_exact(stride)
             .map(|v| [v[0], v[1], v[2]])
             .collect();
-        let triangles = mesh
-            .tri_verts
-            .chunks_exact(3)
-            .map(|t| [t[0], t[1], t[2]])
-            .collect();
+        let triangles = mesh.tri_verts.as_chunks::<3>().0.to_vec();
         Ok((positions, triangles))
     }
 

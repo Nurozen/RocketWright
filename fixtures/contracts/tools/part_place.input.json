@@ -1,0 +1,32 @@
+{
+  "provenance": "contract-fixture",
+  "type": "tools/part_place.input",
+  "payload": {
+    "part": "sled",
+    "id": "sled_fore",
+    "attach": {
+      "to": "payload_tube.mid",
+      "at": "mid"
+    },
+    "mount": {
+      "on": "carrier.f45",
+      "frame": "f2",
+      "offset": {
+        "z": "19 mm"
+      },
+      "turn": "90 deg"
+    },
+    "params": {
+      "length": "= parent.length - 20 mm",
+      "plate": 3
+    },
+    "instances": {
+      "count": 2,
+      "pattern": "radial"
+    },
+    "material": "petg",
+    "appearance": {
+      "color": "#d8612c"
+    }
+  }
+}

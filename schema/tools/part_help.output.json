@@ -1,0 +1,129 @@
+{
+  "type": "object",
+  "properties": {
+    "topic": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "What the answer is about; absent for the list, and when several topics\nwere asked for."
+    },
+    "summary": {
+      "type": "string",
+      "description": "What it does."
+    },
+    "kinds": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartHelpTopic"
+      },
+      "description": "The kinds of feature."
+    },
+    "ops": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartHelpTopic"
+      },
+      "description": "The ops of `part_edit`."
+    },
+    "topics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartHelpTopic"
+      },
+      "description": "More to ask for by name."
+    },
+    "fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "One line for each field: its name, its type, limits and default, when\nit applies, and what it does."
+    },
+    "schema": {
+      "description": "The JSON Schema of a feature of this kind, or of the op, when asked\nfor."
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "How values and references are written, and what else to know; of\nseveral topics, what holds for more than one."
+    },
+    "example": {
+      "description": "An op to put into `part_edit`. Names in `<...>` stand for ones\n`part_names` lists."
+    },
+    "answers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartHelpAnswer"
+      },
+      "description": "One for each topic when several were asked for, in that order."
+    }
+  },
+  "required": [
+    "summary"
+  ],
+  "title": "PartHelpOut",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rocketwright.dev/schema/1/tools/part_help.output.json",
+  "$defs": {
+    "PartHelpTopic": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "summary"
+      ]
+    },
+    "PartHelpAnswer": {
+      "type": "object",
+      "properties": {
+        "topic": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string",
+          "description": "What it does."
+        },
+        "topics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartHelpTopic"
+          },
+          "description": "More to ask for by name."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "One line for each field."
+        },
+        "schema": true,
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What to know of this one beside the `notes` of them all."
+        },
+        "example": {
+          "description": "An op to put into `part_edit`."
+        }
+      },
+      "required": [
+        "topic",
+        "summary"
+      ],
+      "description": "The help on one of several topics, as [`PartHelpOut`] has it of one."
+    }
+  }
+}

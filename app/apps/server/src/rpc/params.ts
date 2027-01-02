@@ -3,7 +3,7 @@ import { APPROVAL_HASH, copyApproval, EXPORT_APPROVAL_FIELDS, EXPORT_FILE_TYPES,
 import type { ProjectCreateArgs } from "../project/create.ts";
 import { RpcFail } from "./errors.ts";
 
-export const PAGE_IDS: readonly PageId[] = ["assembly", "components", "configurations", "fabricate", "results", "liquid", "propulsion-sim"];
+export const PAGE_IDS: readonly PageId[] = ["assembly", "components", "configurations", "parts", "fabricate", "results", "liquid", "propulsion-sim"];
 
 export function isObject(v: unknown): v is JsonObject {
   return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -52,6 +52,8 @@ const EXPORT_FILE_FIELDS: FieldSet<RpcParams<"export.file">> = {
   config: true,
   run: true,
   allow_outside: true,
+  part: true,
+  assembly: true,
   components: true,
   include_children: true,
   merge: true,
@@ -78,7 +80,7 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "project.restartSidecar": { projectId: true },
   "project.subscribe": { projectId: true },
   "project.unsubscribe": { subscriptionId: true },
-  "model.patch": { projectId: true, ops: true, dry_run: true, label: true },
+  "model.patch": { projectId: true, ops: true, dry_run: true, solids: true, label: true },
   "model.get": { projectId: true, version: true, config: true },
   "check.run": { projectId: true, config: true, strict: true },
   "sim.run": { projectId: true, sim: true, force: true },
@@ -96,11 +98,24 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "motor.thrustcurveSearch": { projectId: true, query: true, manufacturer: true, diameter: true, impulse_class: true, limit: true },
   "motor.thrustcurveFetch": { projectId: true, motor: true, manufacturer: true, format: true, dry_run: true },
   "component.remove": { projectId: true, id: true, also: true, recursive: true, dry_run: true, label: true },
+  "part.list": { projectId: true },
+  "part.get": { projectId: true, part: true, feature: true, outline: true, meshes: true },
+  "part.edit": { projectId: true, part: true, ops: true, if_revision: true, expect: true, dry_run: true, allow_errors: true, label: true },
+  "part.measure": { projectId: true, part: true, a: true, b: true, density_kg_m3: true },
+  "part.names": { projectId: true, part: true, kind: true, feature: true, body: true, text: true, offset: true, limit: true },
+  "component.faces": { projectId: true, component: true },
+  "component.outlines": { projectId: true, component: true, part: true, feature: true, sketch: true, after: true, before: true },
+  "part.importBody": { projectId: true, path: true, id: true, replace: true, dry_run: true },
+  "part.sketch": { projectId: true, part: true, feature: true, sketch: true, drawing: true, tool: true, drag: true, after: true, before: true, place: true },
+  "part.help": { projectId: true, topic: true, topics: true, schema: true },
+  "part.draft": { projectId: true, parts: true },
+  "snapshot.list": { projectId: true },
+  "snapshot.restore": { projectId: true, id: true, dry_run: true },
   "import.file": { projectId: true, path: true, kind: true, dry_run: true },
   "export.file": EXPORT_FILE_FIELDS,
   // `path`, `allow_outside`, `dry_run` and `approved` are taken and dropped, so the page can send its dry-run request as it is.
   "export.preview": EXPORT_FILE_FIELDS,
-  render: { projectId: true, view: true, config: true, explode: true, compare: true, width: true, height: true, scheme: true },
+  render: { projectId: true, view: true, config: true, explode: true, compare: true, width: true, height: true, scheme: true, camera: true, section: true, isolate: true, hide: true, clear: true, look: true },
   "motor.search": { projectId: true, query: true, class: true, diameter: true, min_impulse: true, max_impulse: true, limit: true },
   "motor.show": { projectId: true, id: true },
   "run.delete": { projectId: true, run: true, dry_run: true },
@@ -243,6 +258,34 @@ export function componentRemoveArgs(p: JsonObject): schema.ComponentRemoveIn {
   return out;
 }
 
+/** `part.get` params. */
+export function partGetArgs(p: JsonObject): schema.PartGetIn {
+  const out: schema.PartGetIn = { part: str(p, "part") };
+  const feature = optStr(p, "feature");
+  if (feature !== undefined) out.feature = feature;
+  if (optBool(p, "outline") === true) out.outline = true;
+  if (optBool(p, "meshes") === true) out.meshes = true;
+  return out;
+}
+
+/** `part.edit` params. The ops go on as they are: the sidecar refuses an op, or a field of one, that it does not know. */
+export function partEditArgs(p: JsonObject): schema.PartEditIn {
+  const ops = p.ops;
+  if (!Array.isArray(ops) || ops.length === 0 || !ops.every((o) => isObject(o) && typeof o.op === "string")) throw new RpcFail("invalid_params", "ops: expected a non-empty array of part ops");
+  const out: schema.PartEditIn = { part: str(p, "part"), ops: ops as unknown as schema.PartOp[] };
+  const revision = optStr(p, "if_revision");
+  if (revision !== undefined) out.if_revision = revision;
+  if (p.expect !== undefined && p.expect !== null) {
+    if (!isObject(p.expect)) throw new RpcFail("invalid_params", "expect: expected an object");
+    out.expect = p.expect as schema.PartExpect;
+  }
+  if (optBool(p, "dry_run") === true) out.dry_run = true;
+  if (optBool(p, "allow_errors") === true) out.allow_errors = true;
+  const label = optStr(p, "label");
+  if (label !== undefined) out.label = label;
+  return out;
+}
+
 const IMPORT_KINDS: readonly schema.ImportKind[] = ["ork", "motor"];
 
 /** `import.file` params. `path` may be anywhere: an import only reads it (D18). */
@@ -251,6 +294,15 @@ export function importFileArgs(p: JsonObject): schema.ImportFileIn {
   if (typeof kind !== "string" || !(IMPORT_KINDS as readonly string[]).includes(kind)) throw new RpcFail("invalid_params", `kind: expected ${IMPORT_KINDS.join("|")}`);
   const out: schema.ImportFileIn = { path: str(p, "path"), kind: kind as schema.ImportKind };
   if (optBool(p, "dry_run") === true) out.dry_run = true;
+  return out;
+}
+
+/** `part.importBody` params. `path` may be anywhere, as an import's. */
+export function partImportBodyArgs(p: JsonObject): schema.PartImportBodyIn {
+  const out: schema.PartImportBodyIn = { path: str(p, "path") };
+  const id = optStr(p, "id");
+  if (id !== undefined) out.id = id;
+  for (const key of ["replace", "dry_run"] as const) if (optBool(p, key) === true) out[key] = true;
   return out;
 }
 
@@ -295,6 +347,9 @@ export function exportFileArgs(p: JsonObject): schema.ExportFileIn {
   const run = optStr(p, "run");
   if (run !== undefined) out.run = run;
   if (optBool(p, "allow_outside") === true) out.allow_outside = true;
+  const part = optStr(p, "part");
+  if (part !== undefined) out.part = part;
+  if (optBool(p, "assembly") === true) out.assembly = true;
   const components = p.components;
   if (components !== undefined && components !== null) {
     if (!Array.isArray(components) || !components.every((id) => typeof id === "string" && id !== "")) throw new RpcFail("invalid_params", "components: expected an array of component ids");
@@ -381,7 +436,9 @@ export function renderArgs(p: JsonObject): schema.RenderIn {
     if (typeof p.scheme !== "string" || !(RENDER_SCHEMES as readonly string[]).includes(p.scheme)) throw new RpcFail("invalid_params", `scheme: expected ${RENDER_SCHEMES.join("|")}`);
     out.scheme = p.scheme as schema.RenderScheme;
   }
-  return out;
+  // The sidecar says what is wrong with these, in the words an agent gets.
+  const rest = Object.fromEntries((["camera", "section", "isolate", "hide", "clear", "look"] as const).filter((k) => p[k] !== undefined && p[k] !== null).map((k) => [k, p[k]]));
+  return { ...out, ...rest };
 }
 
 /** `motor.search` params: blanks are ignored; quantities are unit strings (or `0`), as in `rw motor search`. */
@@ -417,4 +474,104 @@ export function cfdImportArgs(p: JsonObject): { path: string; study?: string; dr
   const study = optStr(p, "study");
   if (p.dry_run !== undefined && typeof p.dry_run !== "boolean") throw new RpcFail("invalid_params", "dry_run: expected a boolean");
   return { path: str(p, "path"), ...(study === undefined ? {} : { study }), ...(p.dry_run === true ? { dry_run: true } : {}) };
+}
+
+/** `part.measure` params. `a` and `b` go on as they are: the sidecar says what is wrong with a reference. */
+export function partMeasureArgs(p: JsonObject): schema.PartMeasureIn {
+  const out: schema.PartMeasureIn = { part: str(p, "part") };
+  for (const key of ["a", "b"] as const) {
+    const ref = p[key];
+    if (ref === undefined || ref === null) continue;
+    if (!isObject(ref)) throw new RpcFail("invalid_params", `${key}: expected a reference such as {"face": "<name>"}`);
+    out[key] = ref;
+  }
+  const density = p.density_kg_m3;
+  if (density !== undefined && density !== null) {
+    if (typeof density !== "number" || !(density > 0)) throw new RpcFail("invalid_params", "density_kg_m3: expected a number above 0");
+    out.density_kg_m3 = density;
+  }
+  return out;
+}
+
+/** `component.faces` params. */
+export function componentFacesArgs(p: JsonObject): schema.ComponentFacesIn {
+  return { component: str(p, "component") };
+}
+
+/** `component.outlines` params. */
+export function componentOutlinesArgs(p: JsonObject): schema.ComponentOutlinesIn {
+  const out: schema.ComponentOutlinesIn = { component: str(p, "component"), part: str(p, "part") };
+  for (const key of ["feature", "after", "before"] as const) {
+    const value = optStr(p, key);
+    if (value !== undefined) out[key] = value;
+  }
+  if (p.sketch !== undefined && p.sketch !== null) {
+    if (!isObject(p.sketch)) throw new RpcFail("invalid_params", "sketch: expected an object");
+    out.sketch = p.sketch;
+  }
+  return out;
+}
+
+const PART_NAME_KINDS: readonly schema.PartNameKind[] = ["face", "edge", "vertex", "body", "profile", "frame"];
+
+/** `part.names` params. */
+export function partNamesArgs(p: JsonObject): schema.PartNamesIn {
+  const out: schema.PartNamesIn = { part: str(p, "part") };
+  const kind = optStr(p, "kind");
+  if (kind !== undefined) {
+    if (!(PART_NAME_KINDS as readonly string[]).includes(kind)) throw new RpcFail("invalid_params", `kind: expected ${PART_NAME_KINDS.join("|")}`);
+    out.kind = kind as schema.PartNameKind;
+  }
+  for (const key of ["feature", "body", "text"] as const) {
+    const value = optStr(p, key);
+    if (value !== undefined) out[key] = value;
+  }
+  for (const key of ["offset", "limit"] as const) {
+    const value = p[key];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) throw new RpcFail("invalid_params", `${key}: expected a whole number`);
+    out[key] = value;
+  }
+  return out;
+}
+
+/** `part.sketch` params. `sketch`, `tool` and `drag` go on as they are: the sidecar refuses a field of any that it does not know. */
+export function partSketchArgs(p: JsonObject): schema.PartSketchIn {
+  const out: schema.PartSketchIn = { part: str(p, "part") };
+  const { sketch, tool, drag } = p;
+  for (const key of ["feature", "drawing", "after", "before"] as const) {
+    const value = optStr(p, key);
+    if (value !== undefined) out[key] = value;
+  }
+  if (sketch !== undefined && sketch !== null) {
+    if (!isObject(sketch)) throw new RpcFail("invalid_params", "sketch: expected the sketch's fields");
+    out.sketch = sketch;
+  }
+  if (out.feature === undefined && out.sketch === undefined && out.drawing === undefined) throw new RpcFail("invalid_params", "feature: a sketch of the part, all of a new one in `sketch`, or in a drag the `drawing` of an earlier answer");
+  if (tool !== undefined && tool !== null) {
+    if (!isObject(tool)) throw new RpcFail("invalid_params", 'tool: expected {"do": "<tool>", ...}');
+    out.tool = tool;
+  }
+  if (drag !== undefined && drag !== null) {
+    if (!isObject(drag)) throw new RpcFail("invalid_params", 'drag: expected {"of": "<id>", "to": [x, y]}');
+    out.drag = drag as unknown as schema.PartSketchDrag;
+  }
+  if (optBool(p, "place") === true) out.place = true;
+  return out;
+}
+
+/** `part.help` params: a topic or several, or none for the list of them. The page makes its dialogs from the schema, which an agent is not given unasked. */
+export function partHelpArgs(p: JsonObject): schema.PartHelpIn {
+  const topic = optStr(p, "topic");
+  const topics = p.topics ?? undefined;
+  if (topics !== undefined && (!Array.isArray(topics) || !topics.every((x) => typeof x === "string"))) throw new RpcFail("invalid_params", "topics: expected an array of topics");
+  if (topic === undefined && topics === undefined) return {};
+  return { ...(topic === undefined ? {} : { topic }), ...(topics === undefined ? {} : { topics: topics as string[] }), schema: true };
+}
+
+/** `part.draft` params: the ids of parts, or none. */
+export function partDraftArgs(p: JsonObject): { parts: string[] } {
+  const parts = p.parts;
+  if (!Array.isArray(parts) || !parts.every((x) => typeof x === "string" && x !== "")) throw new RpcFail("invalid_params", "parts: expected an array of part ids");
+  return { parts: parts as string[] };
 }

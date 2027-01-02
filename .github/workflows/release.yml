@@ -149,9 +149,66 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  # The CAD worker both apps and the kit ship beside `rocketwright`, once per
+  # runner. A tag run restores only caches saved on the default branch, where
+  # the CI `cad` job saves one for every pin; a miss compiles the kernel.
+  cad-macos:
+    name: CAD worker (macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Build the CAD worker
+        id: worker
+        uses: ./.github/actions/build-cad-worker
+
+      # In a tar, which keeps it executable.
+      - name: Pack the worker
+        env:
+          WORKER: ${{ steps.worker.outputs.worker }}
+        run: tar -C "$(dirname "$WORKER")" -czf "$RUNNER_TEMP/rw-cad-worker.tar.gz" rw-cad-worker
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: cad-macos
+          path: ${{ runner.temp }}/rw-cad-worker.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  cad-linux:
+    name: CAD worker (Linux x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Build the CAD worker
+        id: worker
+        uses: ./.github/actions/build-cad-worker
+
+      # In a tar, which keeps it executable.
+      - name: Pack the worker
+        env:
+          WORKER: ${{ steps.worker.outputs.worker }}
+        run: tar -C "$(dirname "$WORKER")" -czf "$RUNNER_TEMP/rw-cad-worker.tar.gz" rw-cad-worker
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: cad-linux
+          path: ${{ runner.temp }}/rw-cad-worker.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   desktop-macos:
     name: Desktop (macOS arm64)
-    needs: [meta, lecturn-kit, occt-macos]
+    needs: [meta, lecturn-kit, occt-macos, cad-macos]
     runs-on: macos-15
     timeout-minutes: 90
     outputs:
@@ -182,6 +239,17 @@ jobs:
             echo "RW_OCCT_ROOT=$PWD/third_party/occt/install"
             echo "RW_OCCT_LINK=static"
           } >> "$GITHUB_ENV"
+
+      - name: Download the CAD worker
+        uses: actions/download-artifact@v8
+        with:
+          name: cad-macos
+          path: ${{ runner.temp }}/cad
+
+      - name: Unpack the CAD worker
+        run: |
+          tar -C "$RUNNER_TEMP/cad" -xzf "$RUNNER_TEMP/cad/rw-cad-worker.tar.gz"
+          echo "RW_PACKAGE_CAD_WORKER=$RUNNER_TEMP/cad/rw-cad-worker" >> "$GITHUB_ENV"
 
       - name: Setup app
         uses: ./.github/actions/setup-app
@@ -260,7 +328,9 @@ jobs:
           version=$("$app/Contents/Resources/bin/rocketwright" --version)
           echo "$version"
           [[ "$version" == *step* ]] || { echo "::error::the packaged rocketwright lacks STEP: $version"; exit 1; }
+          "$app/Contents/Resources/bin/rocketwright" cad doctor
           codesign --verify --deep --strict --verbose=2 "$app"
+          codesign --verify --strict --verbose=2 "$app/Contents/Resources/bin/rw-cad-worker"
           codesign -dv "$app" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Signature)' || true
           if [[ "$SIGNED" == true ]]; then
             xcrun stapler validate "$app"
@@ -279,7 +349,7 @@ jobs:
 
   desktop-linux:
     name: Desktop (Linux x64)
-    needs: [meta, lecturn-kit, occt-linux]
+    needs: [meta, lecturn-kit, occt-linux, cad-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -309,6 +379,17 @@ jobs:
             echo "RW_OCCT_LINK=static"
           } >> "$GITHUB_ENV"
 
+      - name: Download the CAD worker
+        uses: actions/download-artifact@v8
+        with:
+          name: cad-linux
+          path: ${{ runner.temp }}/cad
+
+      - name: Unpack the CAD worker
+        run: |
+          tar -C "$RUNNER_TEMP/cad" -xzf "$RUNNER_TEMP/cad/rw-cad-worker.tar.gz"
+          echo "RW_PACKAGE_CAD_WORKER=$RUNNER_TEMP/cad/rw-cad-worker" >> "$GITHUB_ENV"
+
       - name: Setup app
         uses: ./.github/actions/setup-app
         with:
@@ -331,7 +412,7 @@ jobs:
   # and no oracle cache, so the kit ships without data/ (RW_KIT_NO_DATA=1).
   kit-macos:
     name: CLI kit (macOS arm64)
-    needs: [meta, lecturn-kit, occt-macos]
+    needs: [meta, lecturn-kit, occt-macos, cad-macos]
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -360,6 +441,17 @@ jobs:
             echo "RW_OCCT_ROOT=$PWD/third_party/occt/install"
             echo "RW_OCCT_LINK=static"
           } >> "$GITHUB_ENV"
+
+      - name: Download the CAD worker
+        uses: actions/download-artifact@v8
+        with:
+          name: cad-macos
+          path: ${{ runner.temp }}/cad
+
+      - name: Unpack the CAD worker
+        run: |
+          tar -C "$RUNNER_TEMP/cad" -xzf "$RUNNER_TEMP/cad/rw-cad-worker.tar.gz"
+          echo "RW_PACKAGE_CAD_WORKER=$RUNNER_TEMP/cad/rw-cad-worker" >> "$GITHUB_ENV"
 
       - name: Setup app
         uses: ./.github/actions/setup-app
@@ -396,7 +488,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [meta, occt-linux, desktop-macos, desktop-linux, kit-macos]
+    needs: [meta, occt-linux, cad-linux, desktop-macos, desktop-linux, kit-macos]
     if: ${{ !cancelled() && needs.meta.result == 'success' && needs.desktop-macos.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -459,6 +551,7 @@ jobs:
           SIGNED: ${{ needs.desktop-macos.outputs.signed }}
           LINUX: ${{ needs.desktop-linux.result }}
           OCCT_LINUX: ${{ needs.occt-linux.result }}
+          CAD_LINUX: ${{ needs.cad-linux.result }}
           KIT: ${{ needs.kit-macos.result }}
         run: |
           # The release goes out without the Linux app when it does not build
@@ -467,6 +560,8 @@ jobs:
           if [[ "$LINUX" != success ]]; then
             if [[ "$OCCT_LINUX" != success ]]; then
               linux_why="OpenCascade, which the STEP export links, did not build for Linux (that job ended: $OCCT_LINUX), so the Linux app was not built"
+            elif [[ "$CAD_LINUX" != success ]]; then
+              linux_why="the CAD worker, which custom parts need, did not build for Linux (that job ended: $CAD_LINUX), so the Linux app was not built"
             else
               linux_why="the Linux app did not build (the job ended: $LINUX)"
             fi

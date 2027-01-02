@@ -3,7 +3,7 @@
 
 use rw_geom::nose::shape_radius;
 use rw_geom::{ComponentGeometry, ProfilePoint};
-use rw_model::{EvalComponent, EvalMaterial, EvalShape, EvaluatedModel};
+use rw_model::{EvalComponent, EvalMaterial, EvalShape, EvaluatedModel, PlacedPart};
 
 use crate::body::{RigidBody, rot_x};
 use crate::fins::fin_set_body;
@@ -174,6 +174,27 @@ fn rail_button(d: Density, c: &EvalComponent, g: &ComponentGeometry) -> RigidBod
     instanced(&local, g)
 }
 
+/// One copy of a custom part on its component's axis: the solid it was built
+/// as, filled with one density, or with the stated mass spread evenly through
+/// it. A part that is not built has no mass, except a stated one, which then
+/// sits at the component's fore end: no older shape stands in for it.
+/// cite: amcp-706-280 sec 6-2.2 p 108
+fn part_body(p: &PlacedPart, d: Density, x_fore: f64) -> RigidBody {
+    let mass = p.copy_mass(d.bulk).unwrap_or(0.0);
+    let pose = p.pose(x_fore);
+    let Some(s) = p.solid.as_ref().filter(|s| s.volume > 0.0) else {
+        return RigidBody::point(mass, pose.at);
+    };
+    let [xx, yy, zz, xy, xz, yz] = s.inertia.map(|i| i * mass / s.volume);
+    RigidBody {
+        mass,
+        cg: s.center,
+        inertia: [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]],
+    }
+    .rotated(&pose.turn)
+    .translated(pose.at)
+}
+
 /// Mass of one instance of a recovery item or lump, from its material (or
 /// the declared mass), before placement. A parachute adds its shroud lines,
 /// `line_count · line_length · λ(line_material)`.
@@ -266,6 +287,7 @@ pub fn component_body_loaded(
             instanced(&RigidBody::combine([&shell, &prop]), g)
         }
         EvalShape::RailButton { .. } => rail_button(d, c, g),
+        EvalShape::Part(p) => instanced(&part_body(p, d, c.x_fore), g),
         EvalShape::Parachute { .. }
         | EvalShape::Streamer { .. }
         | EvalShape::ShockCord { .. }

@@ -1,0 +1,241 @@
+{
+ "id": "knob",
+ "title": "A round-topped knob",
+ "kind": "new",
+ "part": "knob",
+ "params": [
+  "stem_length"
+ ],
+ "follow_up": {
+  "stem_length": "21 mm"
+ },
+ "prompt": "Add a custom part to this project; it stays out of the rocket for now. A knob: a solid half ball of 14 mm radius, flat side down, on a 10 mm stem that runs from the middle of the flat side. The stem is 15 mm long; keep that adjustable as `stem_length`.",
+ "picks": false,
+ "replay": [
+  {
+   "tool": "part_list",
+   "args": {}
+  },
+  {
+   "tool": "part_edit",
+   "args": {
+    "part": "knob",
+    "ops": [
+     {
+      "op": "create_part",
+      "name": "Knob",
+      "description": "Pressed into a 10 mm hole."
+     },
+     {
+      "op": "set_param",
+      "name": "stem_length",
+      "value": "15 mm"
+     },
+     {
+      "op": "add_feature",
+      "name": "Half profile",
+      "feature": {
+       "kind": "sketch",
+       "on": {
+        "plane": "xz"
+       },
+       "entities": [
+        {
+         "id": "o",
+         "type": "point",
+         "at": [
+          0,
+          0
+         ]
+        },
+        {
+         "id": "a",
+         "type": "point",
+         "at": [
+          5,
+          0
+         ]
+        },
+        {
+         "id": "b",
+         "type": "point",
+         "at": [
+          5,
+          15
+         ]
+        },
+        {
+         "id": "c",
+         "type": "point",
+         "at": [
+          14,
+          15
+         ]
+        },
+        {
+         "id": "m",
+         "type": "point",
+         "at": [
+          0,
+          15
+         ]
+        },
+        {
+         "id": "t",
+         "type": "point",
+         "at": [
+          0,
+          29
+         ]
+        },
+        {
+         "id": "end",
+         "type": "line",
+         "start": "o",
+         "end": "a"
+        },
+        {
+         "id": "stem",
+         "type": "line",
+         "start": "a",
+         "end": "b"
+        },
+        {
+         "id": "collar",
+         "type": "line",
+         "start": "b",
+         "end": "c"
+        },
+        {
+         "id": "middle",
+         "type": "line",
+         "start": "t",
+         "end": "o"
+        },
+        {
+         "id": "ball",
+         "type": "arc",
+         "center": "m",
+         "start": "c",
+         "end": "t"
+        }
+       ],
+       "constraints": [
+        {
+         "type": "coincident",
+         "of": [
+          "o",
+          "origin"
+         ]
+        },
+        {
+         "type": "horizontal",
+         "of": [
+          "end"
+         ]
+        },
+        {
+         "type": "vertical",
+         "of": [
+          "stem"
+         ]
+        },
+        {
+         "type": "horizontal",
+         "of": [
+          "collar"
+         ]
+        },
+        {
+         "type": "vertical",
+         "of": [
+          "middle"
+         ]
+        },
+        {
+         "type": "coincident",
+         "of": [
+          "m",
+          "y_axis"
+         ]
+        },
+        {
+         "type": "horizontal",
+         "of": [
+          "m",
+          "c"
+         ]
+        }
+       ],
+       "dimensions": [
+        {
+         "name": "Stem radius",
+         "type": "length",
+         "of": [
+          "end"
+         ],
+         "value": "5 mm"
+        },
+        {
+         "name": "Stem length",
+         "type": "length",
+         "of": [
+          "stem"
+         ],
+         "value": "= params.stem_length"
+        },
+        {
+         "name": "Ball radius",
+         "type": "radius",
+         "of": [
+          "ball"
+         ],
+         "value": "14 mm"
+        }
+       ]
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Knob",
+      "feature": {
+       "kind": "revolve",
+       "profiles": {
+        "sketch": "Half profile"
+       },
+       "axis": {
+        "axis": "z"
+       }
+      }
+     }
+    ],
+    "expect": {
+     "bodies": 1,
+     "volume_mm3": 6925.1174,
+     "volume_within_pct": 0.01
+    },
+    "label": "A round-topped knob"
+   }
+  },
+  {
+   "tool": "part_get",
+   "args": {
+    "part": "knob",
+    "outline": true
+   }
+  },
+  {
+   "tool": "design_check",
+   "args": {}
+  },
+  {
+   "tool": "export_file",
+   "args": {
+    "format": "step",
+    "part": "knob",
+    "path": "out/knob.step"
+   }
+  }
+ ],
+ "said": "knob: done"
+}

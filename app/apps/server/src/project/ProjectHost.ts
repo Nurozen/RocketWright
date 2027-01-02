@@ -35,7 +35,7 @@ import { SidecarSupervisor, type BackoffOptions, type SidecarConnection } from "
 import { ThumbCache } from "./ThumbCache.ts";
 import { listCfdDatasets } from "./cfdRuns.ts";
 import { displayName } from "./inspect.ts";
-import { isTerminal, jobIdOf, jobUri, MIRROR_KEYS, MIRROR_RESOURCES, mirrorKeysFor, type MirrorKey } from "./mirror.ts";
+import { isTerminal, jobIdOf, jobUri, MIRROR_KEYS, MIRROR_RESOURCES, mirrorKeysFor, WRITING_RESOURCE, type MirrorKey } from "./mirror.ts";
 
 /** `_meta` key the sidecar reads as the call origin. */
 export const META_ORIGIN = "rw/origin";
@@ -119,7 +119,7 @@ export class ProjectHost {
       this.resyncing = this.resyncing.then(() => this.resync(conn));
     });
     this.sidecar.onResourceUpdated((uri) => this.resourceUpdated(uri));
-    if (opts.broker?.testHooks === true) this.serveSeedThread(opts.broker);
+    if (opts.broker?.seedThreads === true) this.serveSeedThread(opts.broker);
     opts.broker?.storePictures(opts.info.projectId, (kind, png) => this.storePicture(kind, png));
   }
 
@@ -128,7 +128,7 @@ export class ProjectHost {
    * internal `render_store` (the session writes it, I1); its path, which the
    * render card reads through `render_picture` (CPW2B).
    */
-  private async storePicture(kind: string, pngBase64: string): Promise<string> {
+  async storePicture(kind: string, pngBase64: string): Promise<string> {
     const r = await this.sidecar.callTool("render_store", { kind, png_base64: pngBase64 }, {});
     const path = (r.structuredContent as { path?: unknown } | undefined)?.path;
     if (r.isError === true || typeof path !== "string" || !path.startsWith("renders/")) {
@@ -186,8 +186,9 @@ export class ProjectHost {
 
   // ---- RPC operations ----
 
-  async patchModel(ops: PatchOp[], dryRun: boolean, label: string | undefined): Promise<MutationOut> {
-    const args: Record<string, unknown> = { ops, dry_run: dryRun };
+  async patchModel(ops: PatchOp[], how: { dry_run: boolean; solids?: boolean | undefined }, label: string | undefined): Promise<MutationOut> {
+    const args: Record<string, unknown> = { ops, dry_run: how.dry_run };
+    if (how.solids !== undefined) args.solids = how.solids;
     if (label !== undefined) args.label = label;
     return this.tool<MutationOut>("model_patch", args, label);
   }
@@ -305,6 +306,21 @@ export class ProjectHost {
     return r.structuredContent as T;
   }
 
+  /** The parts each window holds unsaved changes to. */
+  private readonly drafts = new Map<object, readonly string[]>();
+
+  /** Says which parts `window` has drafts on, and tells the sidecar when that changes what all of them have. */
+  async setDrafts(window: object, parts: readonly string[]): Promise<void> {
+    const before = this.drafted().join();
+    if (parts.length > 0) this.drafts.set(window, [...parts]);
+    else this.drafts.delete(window);
+    if (this.drafted().join() !== before && !this.closed) await this.tool("part_draft", { parts: this.drafted() });
+  }
+
+  private drafted(): string[] {
+    return [...new Set([...this.drafts.values()].flat())].sort();
+  }
+
   // ---- mirror ----
 
   private sidecarState(s: SidecarState): void {
@@ -314,10 +330,12 @@ export class ProjectHost {
 
   /** After every (re)start or upstream change: subscribe, then refresh everything. */
   private async resync(conn: SidecarConnection): Promise<void> {
-    const uris = [...Object.values(MIRROR_RESOURCES), ...[...this.jobs.keys()].map(jobUri)];
+    const uris = [...Object.values(MIRROR_RESOURCES), WRITING_RESOURCE, ...[...this.jobs.keys()].map(jobUri)];
     await Promise.all(uris.map((u) => conn.subscribe(u).catch(() => undefined)));
-    this.invalidate(MIRROR_KEYS);
+    this.invalidate([...MIRROR_KEYS, "writing"]);
     for (const id of this.jobs.keys()) void this.pollJob(id);
+    // A sidecar that is new has not been told.
+    if (this.drafts.size > 0) void this.tool("part_draft", { parts: this.drafted() }).catch(() => undefined);
   }
 
   private resourceUpdated(uri: string): void {
@@ -326,7 +344,7 @@ export class ProjectHost {
       if (this.jobs.has(jobId)) void this.pollJob(jobId);
       return;
     }
-    this.invalidate(mirrorKeysFor(uri));
+    this.invalidate(uri === WRITING_RESOURCE ? ["writing"] : mirrorKeysFor(uri));
   }
 
   /** Queues keys for refresh; notifications arriving together become one patch. */
@@ -354,13 +372,17 @@ export class ProjectHost {
     const changed: SnapshotKey[] = [];
     await Promise.all(
       keys.map(async (k) => {
-        if (!(k in MIRROR_RESOURCES)) return;
+        if (k !== "writing" && !(k in MIRROR_RESOURCES)) return;
         try {
-          const v = await conn.readJson(MIRROR_RESOURCES[k as MirrorKey]);
+          const v = await conn.readJson(k === "writing" ? WRITING_RESOURCE : MIRROR_RESOURCES[k as MirrorKey]);
           (this.snap as unknown as Record<string, unknown>)[k] = v;
           changed.push(k);
         } catch {
           // Keep the last good value (a parse error keeps the last good model).
+          if (k === "writing" && (this.snap.writing ?? []).length > 0) {
+            this.snap.writing = [];
+            changed.push(k);
+          }
         }
       }),
     );

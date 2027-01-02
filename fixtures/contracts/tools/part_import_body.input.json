@@ -1,0 +1,9 @@
+{
+  "provenance": "contract-fixture",
+  "type": "tools/part_import_body.input",
+  "payload": {
+    "path": "/Users/me/Downloads/Battery 2S.step",
+    "id": "battery",
+    "replace": true
+  }
+}

@@ -10,7 +10,7 @@ ok()   { printf '  ok    %s\n' "$1"; }
 bad()  { printf '  FAIL  %s\n        fix: %s\n' "$1" "$2"; fail=1; }
 warn() { printf '  warn  %s\n        fix: %s\n' "$1" "$2"; }
 
-WANT_RUST=1.92.0
+WANT_RUST=1.100.1
 WANT_WASM_BINDGEN=0.2.129
 WANT_NODE_MAJOR=24
 WANT_PNPM_MAJOR=12

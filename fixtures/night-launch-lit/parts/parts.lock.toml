@@ -1,0 +1,125 @@
+# What RocketWright built from each custom part. Keep it with the parts: with
+# it a project has its numbers on a machine that cannot build them. It is
+# written for you; an edit here is lost.
+format = 1
+
+[parts.carrier]
+name = "Light carrier"
+document = "44667f2b2e44231259d88ddac2340459feaab449306f371e8327a23bcb37f73f"
+record = "624d8c39be029ba3852beaf7e7929c02a733228cf1619fdf16b91c9fd0589379"
+uses = []
+
+[parts.carrier.params]
+carrier_length = { value = "280 mm", dim = "length" }
+
+[[parts.carrier.rows]]
+key = "c33c15597ff7f9f417ebb0115ce8d9060607bbe22c1f1d2091e6e9270a3cd40e"
+pin = "v0.79.0@5aa5a2321c2b3c37799ce69174d7ccbf438618ff"
+bodies = 1
+volume = 4.24106637e-5
+area = 0.06420875648
+center = [0.140279704, 0.0, 0.0]
+inertia = [1.40570679e-8, 2.832452153e-7, 2.832452153e-7, 0.0, 0.0, 0.0]
+min = [0.0, -0.018274572, -0.018274572]
+max = [0.28, 0.018274572, 0.018274572]
+names = { count = 65, hash = "b34bc605f58dab821b16dc2f51e0b6915dd8f6bdebc07a414f6aaa329a81b06f" }
+
+[parts.carrier.rows.inputs]
+"params.carrier_length" = "0.28 m"
+
+[parts.carrier.rows.frames]
+f45 = { origin = [0.14, 0.0, 0.018274572], x = [1.0, 0.0, 0.0], z = [0.0, 0.0, 1.0] }
+
+[parts.led]
+name = "LED light"
+document = "65c4c5027d1beca9ea64c288c82adc37efd95b6c56fe92b34c8519099b62ac2e"
+record = "624d8c39be029ba3852beaf7e7929c02a733228cf1619fdf16b91c9fd0589379"
+uses = []
+
+[parts.led.params]
+led_pitch = { value = "16.6 mm", dim = "length" }
+
+[[parts.led.rows]]
+key = "aa78c7085edaa0dc8c5efc124a66eed2d8079c1f9044da6f656c257b1d0d3902"
+pin = "v0.79.0@5aa5a2321c2b3c37799ce69174d7ccbf438618ff"
+bodies = 1
+volume = 8.226017763e-8
+area = 0.0003874998224
+center = [0.0083, 0.0, 0.000479044]
+inertia = [5.10815341e-13, 1.239389341e-12, 1.710161022e-12, 0.0, 0.0, 0.0]
+min = [0.0, -0.005, 0.0]
+max = [0.0166, 0.005, 0.0019]
+names = { count = 55, hash = "3ecb5f74324890ccb06d94144cb8560f2834cf5a2bfee2067f4e3629147e393a" }
+
+[parts.led.rows.inputs]
+"params.led_pitch" = "0.0166 m"
+
+[[parts.led.rows.looks]]
+bodies = ["f18"]
+look = { color = "#f2f0ea", roughness = 0.6 }
+
+[[parts.led.rows.looks]]
+faces = ["f46:point:p43:bore:base"]
+look = { color = "#ffffff", roughness = 0.6, emission = "#fff2d8", emission_strength = 3.0 }
+
+[parts.light_strip]
+name = "Light strip"
+document = "e7012ed976737d5a6cbdc84b982ba9942e0b2ee694427806005f834f51bac984"
+record = "624d8c39be029ba3852beaf7e7929c02a733228cf1619fdf16b91c9fd0589379"
+uses = []
+
+[parts.light_strip.params]
+led_count = { value = "16", dim = "dimensionless" }
+led_pitch = { value = "16.6 mm", dim = "length" }
+
+[[parts.light_strip.rows]]
+key = "0db4d761ad724d808ac4493ea4b40e77e6455aa63c9ff03db10acabec53ec60c"
+pin = "v0.79.0@5aa5a2321c2b3c37799ce69174d7ccbf438618ff"
+bodies = 1
+volume = 1.316162842e-6
+area = 0.006109997158
+center = [0.1328, 0.0, 0.000479044]
+inertia = [8.173045e-12, 7.726819176e-9, 7.734351523e-9, 0.0, 0.0, 0.0]
+min = [0.0, -0.005, 0.0]
+max = [0.2656, 0.005, 0.0019]
+names = { count = 490, hash = "c8424a47c6578bccafc1d0aa4d08e017f9d06be779c14be3ca4174091f9b0fbb" }
+
+[parts.light_strip.rows.inputs]
+"params.led_count" = "16.0 1"
+"params.led_pitch" = "0.0166 m"
+
+[[parts.light_strip.rows.looks]]
+bodies = ["f18"]
+look = { color = "#f2f0ea", roughness = 0.6 }
+
+[[parts.light_strip.rows.looks]]
+faces = ["f46:point:p43:bore:base", "f46:point:p43:bore:base@f47(1)", "f46:point:p43:bore:base@f47(2)", "f46:point:p43:bore:base@f47(3)", "f46:point:p43:bore:base@f47(4)", "f46:point:p43:bore:base@f47(5)", "f46:point:p43:bore:base@f47(6)", "f46:point:p43:bore:base@f47(7)", "f46:point:p43:bore:base@f47(8)", "f46:point:p43:bore:base@f47(9)", "f46:point:p43:bore:base@f47(10)", "f46:point:p43:bore:base@f47(11)", "f46:point:p43:bore:base@f47(12)", "f46:point:p43:bore:base@f47(13)", "f46:point:p43:bore:base@f47(14)", "f46:point:p43:bore:base@f47(15)"]
+look = { color = "#ffffff", roughness = 0.6, emission = "#fff2d8", emission_strength = 3.0 }
+
+[parts.sled]
+name = "Electronics sled"
+document = "05f141d48bd6be79620ad135e35618587b7f0d3cbd3c346be308a1cf1afb6965"
+record = "624d8c39be029ba3852beaf7e7929c02a733228cf1619fdf16b91c9fd0589379"
+uses = []
+
+[parts.sled.params]
+sled_length = { value = "150 mm", dim = "length" }
+wall_height = { value = "20 mm", dim = "length" }
+wall_length = { value = "70 mm", dim = "length" }
+
+[[parts.sled.rows]]
+key = "00b58dff83f7031fbb942f9be18c2f758e66f69b1aefb40e1bf9eae0e0119ffb"
+pin = "v0.79.0@5aa5a2321c2b3c37799ce69174d7ccbf438618ff"
+bodies = 1
+volume = 4.873111908e-5
+area = 0.03777593852
+center = [0.079006532, 0.0, -0.00238207]
+inertia = [1.80455835e-8, 9.19573158e-8, 1.06536498e-7, 0.0, -2.5121003e-9, 0.0]
+min = [0.0, -0.029, -0.013]
+max = [0.15, 0.029, 0.02]
+names = { count = 221, hash = "8f91bccd6d659bff30b6038db1c5961111be0641930209d5d0067ee526cc8650" }
+
+[parts.sled.rows.inputs]
+"params.sled_length" = "0.15 m"
+"params.wall_height" = "0.02 m"
+"params.wall_length" = "0.07 m"

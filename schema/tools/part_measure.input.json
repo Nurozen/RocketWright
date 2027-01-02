@@ -1,0 +1,29 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "part": {
+      "type": "string"
+    },
+    "a": {
+      "description": "What to measure, as a reference: `{\"face\": \"<name>\"}`, or its label, or\na point on it (`{\"edge\": [x, y, z]}`, in mm). Left out: the whole part."
+    },
+    "b": {
+      "description": "The distance and angle from `a` to this. Two bodies give their\nclearance."
+    },
+    "density_kg_m3": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double",
+      "description": "A material's density in kg/m^3, for the mass."
+    }
+  },
+  "required": [
+    "part"
+  ],
+  "title": "PartMeasureIn",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rocketwright.dev/schema/1/tools/part_measure.input.json"
+}

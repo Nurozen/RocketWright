@@ -1,0 +1,33 @@
+{
+  "provenance": "contract-fixture",
+  "type": "tools/part_render.output",
+  "payload": {
+    "part": "shroud",
+    "revision": "a83a196c2f6bdbec0f4f3095b457bc36068643bb903c8fcb02effbb34bd80e8c",
+    "path": "renders/parts/shroud.0123456789abcdef.png",
+    "png_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "width": 900,
+    "height": 600,
+    "camera": {
+      "from": [
+        0.6666666666666666,
+        -0.6666666666666666,
+        0.3333333333333333
+      ],
+      "up": [
+        -0.23570226039551584,
+        0.23570226039551584,
+        0.9428090415820634
+      ],
+      "center_mm": [
+        0.0,
+        0.0,
+        10.0
+      ],
+      "height_mm": 30.0
+    },
+    "bodies": [
+      "Body 1"
+    ]
+  }
+}

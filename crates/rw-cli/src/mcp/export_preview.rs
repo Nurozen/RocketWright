@@ -2,8 +2,9 @@
 //!
 //! Given the Fabricate panel's dry-run request, it answers the solids that
 //! export would write as meshes (or, for DXF and SVG, the 1:1 outline as
-//! SVG), from `rw_project::Session::export_preview`. Nothing is written and
-//! nothing enters the history.
+//! SVG), from `rw_project::Session::export_preview`, or for a custom part
+//! `rw_project::session::part_preview_shared`. Nothing is written and nothing
+//! enters the history.
 //!
 //! Like `render_store`, the tool is internal: it is not in `tools/list` (no
 //! host, model or card sees it), and a call Lecturn proxied
@@ -40,6 +41,10 @@ pub fn call(session: Option<&SharedSession>, args: Value) -> Result<ExportPrevie
     let Some(session) = session else {
         return Err(err(ApiErrorCode::NotFound, "no project here to preview"));
     };
+    // It may have to be built, which is no time to hold the session.
+    if i.part.is_some() {
+        return rw_project::session::part_preview_shared(session, &i);
+    }
     let mut s = session
         .lock()
         .map_err(|_| err(ApiErrorCode::Internal, "the session lock is poisoned"))?;
@@ -133,6 +138,7 @@ mod tests {
         let ctx = CallCtx {
             origin: Origin::Cli,
             thread: None,
+            turn: None,
             tool_call: None,
             label: None,
         };
@@ -155,11 +161,15 @@ mod tests {
         let f = |c: &[u8]| f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
         let u = |c: &[u8]| u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
         let positions = p
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .map(|v| [f(&v[0..4]), f(&v[4..8]), f(&v[8..12])])
             .collect();
         let triangles = t
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .map(|v| [u(&v[0..4]), u(&v[4..8]), u(&v[8..12])])
             .collect();
         (positions, triangles)

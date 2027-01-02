@@ -63,7 +63,7 @@ import type {
   RunListOut,
   SimulateOut,
 } from "../src/types.ts";
-import type { CfdImportOut, EngineDesignOut, ExportOut, ImportOut, LibrarySearchOut, MotorSearchOut, Origin, RenderResult, ThrustCurve, ThrustcurveFetchOut, ThrustcurveSearchOut } from "../src/generated/types.ts";
+import type { CfdImportOut, ComponentFacesOut, ComponentOutlinesOut, EngineDesignOut, ExportOut, ImportOut, LibrarySearchOut, MotorSearchOut, Origin, PartEditOut, PartGetOut, PartHelpOut, PartImportBodyOut, PartListOut, PartMeasureOut, PartNamesOut, PartSketchOut, RenderResult, ThrustCurve, ThrustcurveFetchOut, ThrustcurveSearchOut } from "../src/generated/types.ts";
 import type { HostRequest, HostResponse, HostShow } from "../src/projectTools.ts";
 import { PROJECT_TEMPLATES } from "../src/projectTools.ts";
 import { clone, DEFAULT_FIXTURES_DIR, type FixtureSet, loadFixtures } from "./fixtures.ts";
@@ -556,7 +556,15 @@ export class MockRpc {
       }
       const label = str(params, "label", true) ?? `Patch ${ops.map((o) => (o as JsonObject).path).join(", ")}`;
       const salt = JSON.stringify(ops);
-      if (bool(params, "dry_run")) return this.dryRun(p, "tools/model_patch.output", salt);
+      if (bool(params, "dry_run")) {
+        const preview = this.dryRun(p, "tools/model_patch.output", salt);
+        // The check as it would be: here, as it is, with what the delta says is new.
+        if (bool(params, "solids")) {
+          preview.solids = clone(p.snap.check?.solids ?? { state: "unavailable" });
+          preview.diagnostics = clone([...(p.snap.check?.diagnostics ?? []), ...preview.delta.new_diagnostics]);
+        }
+        return preview;
+      }
       const out = this.commit(p, { title: label, origin: "ui", thread: "ui", tool: "model_patch", toolCall: null, salt });
       after(() => this.resourcesUpdated(p.info.projectId, COMMIT_URIS));
       return out;
@@ -696,6 +704,100 @@ export class MockRpc {
       const id = str(params, "id")!;
       if (bool(params, "dry_run")) return this.dryRun(p, "tools/component_remove.output", `remove ${id}`);
       const out = this.commit(p, { title: str(params, "label", true) ?? `Remove ${id}`, origin: "ui", thread: "ui", tool: "component_remove", toolCall: null, salt: `remove ${id}`, base: "tools/component_remove.output" });
+      after(() => this.resourcesUpdated(p.info.projectId, COMMIT_URIS));
+      return out;
+    },
+
+    "part.list": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      return this.fixtures.payload<PartListOut>("tools/part_list.output");
+    },
+
+    "part.get": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      return this.fixtures.payload<PartGetOut>("tools/part_get.output");
+    },
+
+    // The recorded answer to one edit, whatever is asked: the tests of the page script their own.
+    "part.edit": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      if (!Array.isArray(params.ops) || params.ops.length === 0) throw new RpcFail("invalid_params", "ops: expected a non-empty array");
+      return this.fixtures.payload<PartEditOut>("tools/part_edit.output");
+    },
+
+    "part.measure": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      return this.fixtures.payload<PartMeasureOut>("tools/part_measure.output");
+    },
+
+    "part.names": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      return this.fixtures.payload<PartNamesOut>("tools/part_names.output");
+    },
+
+    "component.faces": (_c, params): ComponentFacesOut => {
+      this.project(str(params, "projectId")!);
+      return { component: str(params, "component")!, faces: [], measured: [], note: "there is no mesh to pick on: this is a mock" };
+    },
+
+    // The fore end of a tube, across it.
+    "component.outlines": (_c, params): ComponentOutlinesOut => {
+      this.project(str(params, "projectId")!);
+      const component = str(params, "component")!;
+      const rim = (name: string, label: string, radius: number) => ({ kind: "edge", name, label, at_mm: [0, -radius, 0] as [number, number, number], curves: [{ type: "circle" as const, center: [0, 0] as [number, number], radius, ccw: true }] });
+      return {
+        component,
+        part: str(params, "part")!,
+        feature: str(params, "feature", true) ?? "f900",
+        frame: { origin_mm: [0, 0, 0], x: [0, 1, 0], y: [0, 0, 1], normal: [1, 0, 0] },
+        rocket: { origin_mm: [0, 0, 0], x: [1, 0, 0], z: [0, 0, 1] },
+        outlines: [rim("fore|outer", "the front edge outside", 14.5), rim("bore|fore", "the front edge of the bore", 14.1)],
+      };
+    },
+
+    "part.importBody": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      str(params, "path");
+      const out = this.fixtures.payload<PartImportBodyOut>("tools/part_import_body.output");
+      return { ...out, dry_run: bool(params, "dry_run") };
+    },
+
+    // An empty sketch: the tests of the page script their own.
+    "part.sketch": (_c, params): PartSketchOut => {
+      this.project(str(params, "projectId")!);
+      const sketch = isObject(params.sketch) ? params.sketch : undefined;
+      // A frame of a drag against a sketch named by an earlier answer.
+      if (params.drawing != null) return { part: str(params, "part")!, feature: "f900", solved: { status: "full", freedom: 0, points: { origin: [0, 0] } } };
+      const feature = str(params, "feature", true) ?? "f900";
+      if (params.feature == null && sketch === undefined) throw new RpcFail("invalid_params", "feature: a sketch of the part, or all of a new one in `sketch`");
+      const frame = { origin_mm: [0, 0, 0] as [number, number, number], x: [1, 0, 0] as [number, number, number], y: [0, 1, 0] as [number, number, number], normal: [0, 0, 1] as [number, number, number] };
+      const out: PartSketchOut = { part: str(params, "part")!, feature, solved: { status: "full", freedom: 0, points: { origin: [0, 0] } }, frame };
+      if (!isObject(params.tool)) out.drawing = "0123456789abcdef01234567";
+      else out.change = { feature, status: "full", freedom: 0, added: [], removed: [], notes: [], sketch: sketch ?? {} };
+      return out;
+    },
+
+    "part.help": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      return this.fixtures.payload<PartHelpOut>("tools/part_help.output");
+    },
+
+    "part.draft": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      return {};
+    },
+
+    "snapshot.list": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      return { snapshots: [{ id: "s1", ts: "2026-08-01T12:00:00Z", thread: "t1", step: 3 }] };
+    },
+
+    "snapshot.restore": (_c, params, after) => {
+      const p = this.project(str(params, "projectId")!);
+      const id = str(params, "id")!;
+      if (id !== "s1") throw new RpcFail("api_error", `there is no snapshot ${id}`);
+      if (bool(params, "dry_run")) return this.dryRun(p, "tools/history_restore.output", `restore snapshot ${id}`);
+      const out = this.commit(p, { title: `Restore snapshot ${id}`, origin: "ui", thread: "ui", tool: "snapshot_restore", toolCall: null, salt: `snapshot ${id}`, base: "tools/history_restore.output", copiedAfter: 3 });
       after(() => this.resourcesUpdated(p.info.projectId, COMMIT_URIS));
       return out;
     },
@@ -999,7 +1101,7 @@ export class MockRpc {
   /** Records a new step (the sidecar's write) and updates the mirror; the caller pushes COMMIT_URIS. */
   private commit(
     p: ProjectState,
-    c: { title: string; origin: Origin; thread: string | null; tool: string | null; toolCall: string | null; salt: string; base?: string },
+    c: { title: string; origin: Origin; thread: string | null; tool: string | null; toolCall: string | null; salt: string; base?: string; copiedAfter?: number },
   ): MutationOut {
     const prev = p.snap.history.steps.find((s) => s.seq === p.seq);
     const seq = ++p.seq;
@@ -1017,6 +1119,7 @@ export class MockRpc {
       if (v === null) delete step[k];
       else step[k] = v;
     }
+    if (c.copiedAfter !== undefined) step.copied_after = c.copiedAfter;
     delete step.rev;
     p.snap.history.steps.push(step);
 

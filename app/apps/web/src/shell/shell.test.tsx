@@ -77,7 +77,7 @@ describe("AppShell (page 01)", () => {
     for (const id of ["header.project-switcher", "header.save-state", "header.settings", "header.help"]) {
       expect(select(all, `[data-testid="${id}"]`), id).toHaveLength(1);
     }
-    expect(select(all, '[data-testid="workspace.local-tab"]').map((t) => t.text)).toEqual(["Assembly", "Components", "Configurations", "Fabricate"]);
+    expect(select(all, '[data-testid="workspace.local-tab"]').map((t) => t.text)).toEqual(["Assembly", "Components", "Parts", "Configurations", "Fabricate"]);
   });
 
   it("carries every element a page-01 colour binding needs, except later page bodies", () => {
@@ -114,12 +114,12 @@ describe("BC0 polish (concept 01)", () => {
     const css = readFileSync(resolve(here, "shell.css"), "utf8");
     // One connector between each pair of steps, a flex item of its own with an equal share of the width.
     expect(select(all, '[data-testid="history.link"]')).toHaveLength(steps.length - 1);
-    expect(css).toMatch(/\.rw-step__link \{[^}]*flex: 1 1 0;[^}]*height: var\(--rw-hairline\);[^}]*margin: 0 12px;/);
-    // With room, step text wraps within the step's width instead of running into Compare; only a narrow strip ends it in an ellipsis.
-    expect(css).toMatch(/\.rw-step__name,\s*\.rw-step__date \{[^}]*overflow-wrap: anywhere;/);
-    const narrow = /@container rw-steps \(max-width: 479\.98px\) \{[\s\S]*?\n\}\n/.exec(css)?.[0] ?? "";
-    expect(narrow).toMatch(/\.rw-step__name,\s*\.rw-step__date \{[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/);
-    expect(css.replace(narrow, "")).not.toMatch(/\.rw-step__(name|date)[^{]*\{[^}]*text-overflow: ellipsis;/);
+    expect(css).toMatch(/\.rw-step__link \{[^}]*flex: 1 1 0;[^}]*height: var\(--rw-hairline\);[^}]*margin: 0 8px;/);
+    // A step gives up none of its width: the strip scrolls, and no label ends in an ellipsis.
+    expect(css).toMatch(/\.rw-step \{[^}]*flex: none;/);
+    expect(css).toMatch(/\.rw-history__steps \{[^}]*overflow: auto hidden;/);
+    expect(css).not.toMatch(/\.rw-step__(name|date|text)[^{]*\{[^}]*(text-overflow|overflow: hidden)/);
+    expect(css).toMatch(/\.rw-strip \[data-cut="true"\] \{\s*display: none;/);
   });
 
   it("Check model: check-in-circle icon, live status text, and the issue count", () => {

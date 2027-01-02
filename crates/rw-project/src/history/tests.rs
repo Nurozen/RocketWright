@@ -15,8 +15,13 @@ fn meta(title: &str) -> StepMeta {
         thread: None,
         tool: Some("model_patch".into()),
         tool_call: None,
+        kind: None,
         title: title.into(),
+        parts: Vec::new(),
+        copied_after: None,
         model_hash: "0".repeat(64),
+        unread: Vec::new(),
+        same: false,
         metrics: StepMetrics::default(),
         time: (1_791_900_240, "2026-10-14T13:24:00Z".into()),
     }
@@ -33,6 +38,7 @@ fn ctx(origin: Origin) -> CallCtx {
     CallCtx {
         origin,
         thread: None,
+        turn: None,
         tool_call: None,
         label: None,
     }
@@ -383,6 +389,7 @@ fn log_show_compare_tag_restore_through_execute() {
             &Command::HistoryRestore(rw_api::HistoryRestoreIn {
                 version: "rev:01".into(),
                 dry_run: false,
+                confirm_delete: true,
             }),
             &c,
         )

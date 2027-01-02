@@ -279,6 +279,26 @@
         ],
         "surface": []
       }
+    },
+    {
+      "child": "part",
+      "natural_kind": "inner",
+      "can_be_root": false,
+      "parents": {
+        "axial": [],
+        "inner": [
+          "nose_cone",
+          "body_tube",
+          "transition",
+          "inner_tube",
+          "coupler"
+        ],
+        "surface": [
+          "nose_cone",
+          "body_tube",
+          "transition"
+        ]
+      }
     }
   ]
 }

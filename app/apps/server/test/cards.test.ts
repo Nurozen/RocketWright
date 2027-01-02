@@ -53,14 +53,20 @@ interface Mounted {
   doc: Document;
   calls: { name: string; arguments: Json }[];
   links: string[];
+  /** The method of each message the card sent, with the height of a size-changed. */
+  sent: { method: string; height?: number }[];
+  /** What the browser does when the content changes size with no message to the card. */
+  resized(): void;
   close(): void;
 }
 
 /** Mounts a card at `width` px with a fake host answering `tools/call` through `answer`. */
-function mount(card: string, opts: { width: number; toolName: string; input: Json; result: ToolResult; answer?: (name: string, args: Json) => ToolResult }): Mounted {
+function mount(card: string, opts: { width: number; toolName: string; input: Json; result: ToolResult; height?: () => number; answer?: (name: string, args: Json) => ToolResult }): Mounted {
   const html = readFileSync(join(CARDS, `${card}.html`), "utf8");
   const calls: Mounted["calls"] = [];
   const links: string[] = [];
+  const sent: Mounted["sent"] = [];
+  const observers: (() => void)[] = [];
   let win!: DOMWindow;
   const send = (m: Json) => {
     setTimeout(() => win.dispatchEvent(new win.MessageEvent("message", { data: m, source: win as unknown as MessageEventSource })), 0);
@@ -69,6 +75,7 @@ function mount(card: string, opts: { width: number; toolName: string; input: Jso
   const fail = (id: unknown, message: string) => send({ jsonrpc: "2.0", id, error: { code: -32000, message } });
   const receive = (m: Json) => {
     const params = (m.params ?? {}) as Json;
+    if (typeof m.method === "string") sent.push({ method: m.method, ...(typeof params.height === "number" ? { height: params.height } : {}) });
     switch (m.method) {
       case "ui/initialize":
         respond(m.id, {
@@ -117,9 +124,22 @@ function mount(card: string, opts: { width: number; toolName: string; input: Jso
       Object.defineProperty(window, "innerWidth", { value: opts.width, configurable: true });
       // The card posts to window.parent, which is the window itself at the top level.
       window.postMessage = ((m: Json) => receive(m)) as typeof window.postMessage;
+      // jsdom lays nothing out: every box is 0 × 0 unless a test says how tall the card is.
+      const { height } = opts;
+      if (height !== undefined) {
+        window.HTMLElement.prototype.getBoundingClientRect = () => ({ width: opts.width, height: height() }) as DOMRect;
+        Object.defineProperty(window, "ResizeObserver", {
+          value: class {
+            constructor(cb: () => void) {
+              observers.push(cb);
+            }
+            observe() {}
+          },
+        });
+      }
     },
   });
-  return { dom, doc: dom.window.document, calls, links, close: () => dom.window.close() };
+  return { dom, doc: dom.window.document, calls, links, sent, resized: () => observers.forEach((o) => o()), close: () => dom.window.close() };
 }
 
 async function until(what: string, ok: () => boolean, ms = 8000): Promise<void> {
@@ -233,6 +253,40 @@ function stat(doc: Document, key: string): number {
   expect(v, key).not.toBeNull();
   return Number(v!.getAttribute("data-value"));
 }
+
+describe("the height of a card", () => {
+  const flight = fixture<FlightFixture>("flight");
+  const render = fixture<EditFixture>("render");
+  const cards = [
+    { card: "run-card", toolName: "job_status", input: { job_id: flight.result.structuredContent!.job_id }, result: flight.calls.job_status.at(-1)!, answer: () => flight.calls.run_series.result, shown: "polyline" },
+    { card: "render-card", toolName: "render", input: render.input, result: render.result, shown: '[data-testid="rw.render-card.thumb"]' },
+  ];
+  const sizes = (m: Mounted) => m.sent.filter((x) => x.method === "ui/notifications/size-changed").map((x) => x.height);
+
+  for (const { card, shown, ...call } of cards) {
+    it(`${card} says it when there is one, again after initialized, and whenever it changes`, async () => {
+      let height = 0;
+      const m = mount(card, { width: 380, ...call, height: () => height });
+      open.push(m);
+      await until("the result", () => m.doc.querySelector(shown) !== null);
+      // Not laid out yet: a height of 0 would have the host cut the card at its minimum.
+      expect(sizes(m)).toEqual([]);
+      height = 210.4;
+      m.resized();
+      m.resized();
+      height = 330;
+      m.resized();
+      expect(sizes(m)).toEqual([211, 330]);
+
+      const early = mount(card, { width: 380, ...call, height: () => 210 });
+      open.push(early);
+      await until("the result", () => early.doc.querySelector(shown) !== null);
+      const at = early.sent.findIndex((x) => x.method === "ui/notifications/initialized");
+      expect(early.sent.slice(0, at)).toContainEqual({ method: "ui/notifications/size-changed", height: 210 });
+      expect(early.sent[at + 1]).toEqual({ method: "ui/notifications/size-changed", height: 210 });
+    });
+  }
+});
 
 describe("ui://rw/run-card (B3)", () => {
   const flight = fixture<FlightFixture>("flight");
@@ -528,6 +582,335 @@ describe("ui://rw/step-card (B3)", () => {
     (m.doc.querySelector('[data-testid="rw.step-card.compare"]') as HTMLElement).click();
     await until("the open link", () => m.links.length > 0);
     expect(m.links).toEqual(["rw:step/2"]);
+  });
+});
+
+describe("ui://rw/step-card for part_edit", () => {
+  const input = {
+    part: "sled",
+    ops: [{ op: "set_param", name: "height", value: "20 mm" }],
+    expect: { bodies: 1, volume_mm3: 42400, size_mm: [80, 40, 20] },
+  };
+  const numbers = { bodies: 2, volume_mm3: 42381.25, area_mm2: 1, center_mm: [0, 0, 0], min_mm: [0, -20, 0], max_mm: [80, 20, 20.004] };
+  const delta = { status: "clean", changed: {}, new_diagnostics: [] };
+  const rows = (m: Mounted) => [...m.doc.querySelectorAll('[data-testid="rw.step-card.numbers"] > *, [data-testid="rw.step-card.made"] > *')].map((e) => e.textContent);
+  const verdict = (m: Mounted) => [...m.doc.querySelectorAll("[data-verdict]")].map((e) => [e.previousElementSibling!.textContent, e.getAttribute("data-verdict")]);
+  const issues = (m: Mounted) => [...m.doc.querySelectorAll('[data-testid="rw.step-card.issues"] > *')].map((e) => e.textContent);
+  const state = (m: Mounted) => m.doc.querySelector("[data-card-icon]")!.getAttribute("data-state");
+  const mark = (m: Mounted) => m.doc.querySelector("[data-card-icon] path") !== null;
+
+  it("shows what was expected beside what was measured", async () => {
+    const structuredContent = { part: "sled", applied: true, summary: "", numbers, draft_open: false, step: "step:7", delta };
+    const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input, result: { content: [], structuredContent } });
+    open.push(m);
+    await until("the result", () => text(m.doc, "rw.step-card.subtitle") === "Step 7");
+    expect(text(m.doc, "rw.step-card.title")).toBe("Edited part sled");
+    expect(rows(m)).toEqual(["Expected", "1 body · about 42,400 mm³ · 80 × 40 × 20 mm", "Measured", "2 bodies · 42,381.3 mm³ · 80 × 40 × 20 mm"]);
+    expect(m.doc.querySelector(".empty")).toBeNull();
+    // The whole proof is in the card: what was expected, what came out, and that nothing new is wrong.
+    expect(issues(m)).toEqual(["New issues", "None"]);
+    // The engine writes no edit that is not what was expected.
+    expect(verdict(m)).toEqual([["Measured", "met"]]);
+    expect(m.doc.querySelector('[data-testid="rw.step-card.picture"]')).toBeNull();
+    expect(m.calls).toEqual([]);
+  });
+
+  it("gives the numbers no verdict that the engine did not", async () => {
+    const said = async (expect: Json, refused?: Json) => {
+      const structuredContent = { part: "sled", applied: refused === undefined, refused, summary: "", numbers, draft_open: false, step: "step:7", delta };
+      const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input: { ...input, expect }, result: { content: [], structuredContent } });
+      open.push(m);
+      await until("the rows", () => rows(m).length > 0);
+      return verdict(m);
+    };
+    expect(await said({})).toEqual([]);
+    expect(await said({ bodies: 1 }, { reason: "expect", messages: ["1 bodies were expected; it has 2"] })).toEqual([["Measured", "missed"]]);
+    // It may be the feature that is not as expected, and the numbers that are.
+    expect(await said({ bodies: 2, features: { Hole: "ok" } }, { reason: "expect", messages: ["`Hole` was expected to be ok; it is failed"] })).toEqual([]);
+    expect(await said({ bodies: 1 }, { reason: "feature_errors", messages: ["`Hole` fails"] })).toEqual([]);
+  });
+
+  it("names the screw threads of the step", async () => {
+    const thread = { size: "M4", diameter_mm: 4, pitch_mm: 0.7, length_mm: 8, internal: true, modelled: false };
+    const hole = { id: "h", name: "Rail hole", kind: "hole", change: "added", status: "ok", thread };
+    const rod = { id: "r", name: "Rod", kind: "thread", change: "changed", status: "ok", thread: { ...thread, size: "M20", pitch_mm: 1, internal: false, left_handed: true, modelled: true } };
+    const plain = { id: "s", name: "Sled", kind: "extrude", change: "rebuilt", status: "ok" };
+    const said = async (features: unknown[]) => {
+      const structuredContent = { part: "sled", applied: true, summary: "", numbers, features, draft_open: false, step: "step:7", delta };
+      const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input: { ...input, expect: {} }, result: { content: [], structuredContent } });
+      open.push(m);
+      await until("the rows", () => rows(m).length > 0);
+      return rows(m).slice(2);
+    };
+    expect(await said([plain])).toEqual([]);
+    expect(await said([plain, hole])).toEqual(["Thread", "M4 in a hole · pitch 0.7 mm · 8 mm long · not in the shape, to be cut"]);
+    expect((await said([hole, rod]))[1]).toBe("Rail hole: M4 in a hole · pitch 0.7 mm · 8 mm long · not in the shape, to be cut; Rod: M20 on a rod · pitch 1 mm · 8 mm long · left-handed");
+  });
+
+  it("says what a sketch tool drew, and what can still move", async () => {
+    const said = async (sketch: Record<string, unknown>) => {
+      const structuredContent = {
+        part: "sled",
+        applied: true,
+        summary: "",
+        numbers,
+        features: [{ id: "o", name: "Outline", kind: "sketch", change: "changed" }],
+        sketches: [{ feature: "o", ...sketch }],
+        draft_open: false,
+        step: "step:7",
+        delta,
+      };
+      const drawn = { part: "sled", ops: [{ op: "sketch_tool", feature: "Outline", tool: { do: "fillet", of: ["a", "b"], radius: "3 mm" } }] };
+      const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input: drawn, result: { content: [], structuredContent } });
+      open.push(m);
+      await until("the rows", () => rows(m).length > 0);
+      return rows(m).slice(2);
+    };
+    expect(await said({ added: ["a", "b", "c"], changed: ["d"], removed: ["e", "f"], status: "under", freedom: 4 })).toEqual(["Sketch", "3 added · 1 changed · 2 removed · 4 degrees of freedom left"]);
+    expect(await said({ added: ["a"], notes: ["the dimension of the corner is gone"], status: "full", freedom: 0 })).toEqual(["Sketch", "1 added · fully defined. The dimension of the corner is gone."]);
+    expect(await said({ changed: ["a"], status: "conflict", freedom: 0 })).toEqual(["Sketch", "1 changed · its sizes contradict each other"]);
+  });
+
+  it("writes numbers as the Parts page does", async () => {
+    // The texts of the web app's partUnits.ts: a comma from four digits, no fewer than three figures.
+    const said: [number, string][] = [
+      [42400, "42,400 mm³"],
+      [1234567.89, "1,234,567.9 mm³"],
+      [6380, "6,380 mm³"],
+      [638, "638 mm³"],
+      [0.012345, "0.0123 mm³"],
+    ];
+    for (const [volume, want] of said) {
+      const structuredContent = { part: "sled", applied: true, summary: "", numbers: { ...numbers, volume_mm3: volume }, draft_open: false, step: "step:7", delta };
+      const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input: { ...input, expect: {} }, result: { content: [], structuredContent } });
+      open.push(m);
+      await until("the rows", () => rows(m).length > 0);
+      expect(rows(m)).toEqual(["Measured", `2 bodies · ${want}`]);
+    }
+    const long = { ...input, expect: { size_mm: [1200, 999.996, 63.5] } };
+    const structuredContent = { part: "sled", applied: true, summary: "", numbers, draft_open: false, step: "step:7", delta };
+    const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input: long, result: { content: [], structuredContent } });
+    open.push(m);
+    await until("the rows", () => rows(m).length > 0);
+    expect(rows(m)[1]).toBe("1,200 × 1,000 × 63.5 mm");
+  });
+
+  it("names the issues the edit brought, once each", async () => {
+    const problem = { code: "RW-E090", severity: "error", message: "Fillet 1 did not build." };
+    const structuredContent = { part: "sled", applied: true, summary: "", numbers, problems: [problem], draft_open: false, step: "step:7", delta: { ...delta, new_diagnostics: [problem, { code: "RW-W150", message: "The sled touches the tube." }] } };
+    const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input, result: { content: [], structuredContent } });
+    open.push(m);
+    await until("the result", () => issues(m).length > 0);
+    expect(issues(m)).toEqual(["New issues", "Fillet 1 did not build. The sled touches the tube."]);
+    expect(m.doc.querySelector(".diag")).toBeNull();
+    expect(state(m)).toBe("issues");
+  });
+
+  it("marks a finished step with a tick, and one that is not with a ring or a cross", async () => {
+    const card = (result: ToolResult) => {
+      const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input, result });
+      open.push(m);
+      return m;
+    };
+    const out = { part: "sled", applied: true, summary: "", numbers, draft_open: false, delta };
+    const done = card({ content: [], structuredContent: { ...out, step: "step:7" } });
+    expect([state(done), mark(done)]).toEqual(["waiting", false]);
+    await until("the result", () => state(done) === "done");
+    expect(mark(done)).toBe(true);
+    const dry = card({ content: [], structuredContent: { ...out, dry_run: true } });
+    await until("the dry run", () => state(dry) === "dry-run");
+    expect(mark(dry)).toBe(false);
+    const failed = card({ content: [], isError: true });
+    await until("the failure", () => state(failed) === "failed");
+    expect(mark(failed)).toBe(true);
+  });
+
+  it("shows the whole title, on as many lines as it takes", async () => {
+    const label = "Cut four flats for the light strips and move the first wire hole 8 mm aft of the bulkhead";
+    const structuredContent = { part: "sled", applied: true, summary: "", numbers, draft_open: false, step: "step:7", delta };
+    const m = mount("step-card", { width: 280, toolName: "rw_part_edit", input: { ...input, label }, result: { content: [], structuredContent } });
+    open.push(m);
+    await until("the result", () => text(m.doc, "rw.step-card.title") === label);
+    const css = m.doc.defaultView!.getComputedStyle(m.doc.querySelector('[data-testid="rw.step-card.title"]')!);
+    expect(css.getPropertyValue("overflow-wrap")).toBe("anywhere");
+    expect([css.whiteSpace, css.overflow, css.textOverflow].filter((v) => /nowrap|hidden|ellipsis/.test(v))).toEqual([]);
+    // Nothing stands beside it but the mark: the chip and Compare are on the line below.
+    const title = m.doc.querySelector('[data-testid="rw.step-card.title"]')!;
+    expect([...title.parentElement!.children].map((e) => e.className)).toEqual(["title", "line"]);
+    expect(m.doc.querySelector(".line [data-card-chip]")!.textContent).toBe("Check clean");
+  });
+
+  describe("the picture of the part after the step", () => {
+    const structuredContent = { part: "sled", applied: true, summary: "", numbers, draft_open: false, step: "step:7", delta };
+    const picture = (m: Mounted) => m.doc.querySelector('[data-testid="rw.step-card.picture"]');
+
+    it("is the result's own", async () => {
+      const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input, result: { content: [{ type: "text", text: "{}" }, { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }], structuredContent } });
+      open.push(m);
+      await until("the picture", () => picture(m) !== null);
+      expect(picture(m)!.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
+      expect(picture(m)!.getAttribute("alt")).toBe("sled after this step, cut open");
+      // Between what was measured and what is new, with its key.
+      expect([...m.doc.getElementById("root")!.children].map((e) => e.getAttribute("data-testid") ?? e.className)).toEqual(["head", "rw.step-card.numbers", "shown", "rw.step-card.issues"]);
+      expect([...picture(m)!.parentElement!.children].map((e) => e.getAttribute("data-testid"))).toEqual(["rw.step-card.picture", "rw.step-card.key"]);
+      // No row of its own for the button: the card has to stay low.
+      expect(m.doc.querySelector('.line [data-testid="rw.step-card.compare"]')).not.toBeNull();
+      expect(m.calls).toEqual([]);
+    });
+
+    /** The card of an edit with a picture, and what its rules say of one of its elements (jsdom has the rules and lays nothing out). */
+    const pictured = async (more: Json = {}, context: Json = {}) => {
+      const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input: { ...input, ...context }, result: { content: [{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }], structuredContent: { ...structuredContent, ...more } } });
+      open.push(m);
+      await until("the picture", () => picture(m) !== null);
+      const css = (sel: string) => m.doc.defaultView!.getComputedStyle(m.doc.querySelector(sel)!);
+      return { m, css };
+    };
+
+    it("stands beside the numbers, and what may be long is under both", async () => {
+      const thread = { size: "M4", diameter_mm: 4, pitch_mm: 0.7, length_mm: 8, internal: true, modelled: false };
+      const { css } = await pictured({ problems: [{ code: "RW-E090", message: "Fillet 1 did not build." }], features: [{ id: "h", name: "Rail hole", kind: "hole", change: "added", thread }] });
+      expect(css("#root").display).toBe("grid");
+      expect([css(".numbers").gridColumn, css(".shown").gridColumn]).toEqual(["1", "2"]);
+      expect([".head", ".made", ".issues"].map((c) => css(c).gridColumn)).toEqual(["1 / -1", "1 / -1", "1 / -1"]);
+      expect(css(".picture").height).toBe("88px");
+      // "None" has room under the numbers.
+      expect((await pictured()).css(".issues").gridColumn).toBe("1");
+    });
+
+    it("keeps the card's whole width where there are no numbers to stand beside", async () => {
+      const { css } = await pictured({ numbers: undefined }, { expect: {} });
+      expect(css("#root").display).not.toBe("grid");
+      expect(css(".picture").height).toBe("112px");
+    });
+
+    it("says in words what the step did to what it shows", async () => {
+      const features = [
+        { id: "a", name: "Flats", change: "added" },
+        { id: "b", name: "Bore", change: "changed" },
+        { id: "c", name: "Tube", change: "rebuilt" },
+      ];
+      expect(picture((await pictured({ features })).m)!.getAttribute("alt")).toBe("sled after this step, cut open. Made or changed: Flats (added), Bore (changed)");
+    });
+
+    it("is cropped to the part, with a little round it", async () => {
+      const { m } = await pictured();
+      const [w, h] = [320, 112];
+      // A part of 60 x 60 on the ground, from (130, 26), and noise on the ground that is no part.
+      const data = new Uint8ClampedArray(w * h * 4);
+      for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) data.set(x >= 130 && x < 190 && y >= 26 && y < 86 ? [0xdd, 0xdd, 0xdd, 255] : [0x17, 0x1c + (x % 3), 0x20, 255], i);
+      const win = m.dom.window;
+      win.HTMLCanvasElement.prototype.getContext = (() => ({ drawImage: () => undefined, getImageData: () => ({ data }) })) as never;
+      const img = picture(m) as HTMLImageElement;
+      Object.defineProperties(img, { naturalWidth: { value: w }, naturalHeight: { value: h } });
+      img.dispatchEvent(new win.Event("load"));
+      expect(img.style.getPropertyValue("--rw-part")).toBe("inset(20px 124px 20px 124px)");
+      // With nothing but ground there is nothing to crop to.
+      data.fill(0);
+      img.style.removeProperty("--rw-part");
+      img.dispatchEvent(new win.Event("load"));
+      expect(img.style.getPropertyValue("--rw-part")).toBe("");
+    });
+
+    it("has the numbers of the rocket that changed on one line that opens", async () => {
+      const changed = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`mass.${i}`, [i, i + 1]]));
+      const { m, css } = await pictured({ delta: { ...delta, changed } });
+      const rocket = m.doc.querySelector('[data-testid="rw.step-card.rocket"]') as HTMLDetailsElement;
+      expect(rocket.open).toBe(false);
+      expect(rocket.querySelector("summary")!.textContent).toBe("Rocket: 20 changes");
+      expect(rocket.querySelectorAll('[data-testid="rw.step-card.changes"] li')).toHaveLength(20);
+      // Closed it is beside the picture, and open it has the card's width.
+      expect(css(".rocket").gridColumn).toBe("1");
+      rocket.open = true;
+      expect(css(".rocket").gridColumn).toBe("1 / -1");
+      // A card that is drawn again stays open.
+      await new Promise((r) => setTimeout(r, 20));
+      m.dom.window.dispatchEvent(new m.dom.window.MessageEvent("message", { source: m.dom.window.parent, data: { jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: {} } } as MessageEventInit));
+      const again = m.doc.querySelector('[data-testid="rw.step-card.rocket"]') as HTMLDetailsElement;
+      expect([again === rocket, again.open]).toEqual([false, true]);
+    });
+
+    it("is read from the file the result names when the host leaves the bytes out", async () => {
+      const path = "renders/parts/sled.section.png";
+      const m = mount("step-card", {
+        width: 352,
+        toolName: "rw_part_edit",
+        input,
+        result: { content: [{ type: "image", mimeType: "image/png" }], structuredContent: { ...structuredContent, visual: { path } } },
+        answer: () => ({ content: [{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }], structuredContent: { path, bytes: 8 } }),
+      });
+      open.push(m);
+      await until("the picture", () => picture(m) !== null);
+      expect(m.calls).toEqual([{ name: "rw_render_picture", arguments: { path } }]);
+    });
+
+    it("has a key to its teal, unless nothing in it is teal", async () => {
+      const key = async (visual: Record<string, unknown>) => {
+        const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input, result: { content: [{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }], structuredContent: { ...structuredContent, visual } } });
+        open.push(m);
+        await until("the picture", () => picture(m) !== null);
+        return text(m.doc, "rw.step-card.key");
+      };
+      const path = "renders/steps/sled.1.png";
+      expect(await key({ path, marked: true })).toBe("Teal: made or changed by this step");
+      // Most of the part is new, and it is drawn in its own colours.
+      expect(await key({ path, marked: false })).toBeNull();
+    });
+
+    it("has no place when there is none to show", async () => {
+      const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input, result: { content: [{ type: "image", mimeType: "image/png" }], structuredContent: { ...structuredContent, visual: { path: "renders/parts/gone.png" } } } });
+      open.push(m);
+      await until("the attempt", () => m.calls.length > 0);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(picture(m)).toBeNull();
+      expect(m.doc.querySelector("img")).toBeNull();
+      expect(m.doc.querySelector('[data-testid="rw.step-card.key"]')).toBeNull();
+    });
+  });
+
+  it("says its height again after initialized, and whenever the content changes size", async () => {
+    let height = 0;
+    const structuredContent = { part: "sled", applied: true, summary: "", numbers, draft_open: false, step: "step:7", delta };
+    const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input, result: { content: [], structuredContent }, height: () => height });
+    open.push(m);
+    const sizes = () => m.sent.filter((x) => x.method === "ui/notifications/size-changed").map((x) => x.height);
+    await until("the result", () => issues(m).length > 0);
+    // Not laid out yet: a height of 0 would have the host cut the card at its minimum.
+    expect(sizes()).toEqual([]);
+    height = 210.4;
+    m.resized();
+    m.resized();
+    height = 330;
+    m.resized();
+    expect(sizes()).toEqual([211, 330]);
+
+    const early = mount("step-card", { width: 352, toolName: "rw_part_edit", input, result: { content: [], structuredContent }, height: () => 210 });
+    open.push(early);
+    await until("the result", () => issues(early).length > 0);
+    const at = early.sent.findIndex((x) => x.method === "ui/notifications/initialized");
+    expect(early.sent.slice(0, at)).toContainEqual({ method: "ui/notifications/size-changed", height: 210 });
+    expect(early.sent[at + 1]).toEqual({ method: "ui/notifications/size-changed", height: 210 });
+  });
+
+  it("says why an edit was refused, and has no step to compare", async () => {
+    const refused = { reason: "expect", messages: ["The result has 2 bodies, not 1."] };
+    const structuredContent = { part: "sled", applied: false, refused, summary: "", numbers, draft_open: false, delta };
+    const m = mount("step-card", { width: 352, toolName: "", input, result: { content: [], structuredContent } });
+    open.push(m);
+    await until("the result", () => text(m.doc, "rw.step-card.subtitle") === "Not applied");
+    expect(m.doc.getElementById("root")!.getAttribute("data-tool")).toBe("part_edit");
+    expect(rows(m)).toHaveLength(4);
+    expect(m.doc.querySelector('[role="alert"]')!.textContent).toBe("The result has 2 bodies, not 1.");
+    expect(m.doc.querySelector(".chip")).toBeNull();
+    expect((m.doc.querySelector('[data-testid="rw.step-card.compare"]') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("is one row when there is nothing to list", async () => {
+    const structuredContent = { part: "sled", applied: true, summary: "", draft_open: false, step: "step:8", delta };
+    const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input: { part: "sled", ops: [{ op: "create_part", name: "Sled" }] }, result: { content: [], structuredContent } });
+    open.push(m);
+    await until("the result", () => text(m.doc, "rw.step-card.title") === "New part sled");
+    expect(m.doc.getElementById("root")!.getAttribute("data-form")).toBe("compact");
   });
 });
 

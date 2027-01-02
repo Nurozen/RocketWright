@@ -138,6 +138,7 @@ const plain = (v: unknown, max = OPTION_TEXT_MAX): v is string => typeof v === "
 const isLength = (v: unknown): v is string | 0 => v === 0 || plain(v, 32);
 
 const PART_OPTION_CHECKS: { [K in keyof ExportPartOptions]-?: (v: unknown) => boolean } = {
+  part: (v) => plain(v),
   components: (v) => Array.isArray(v) && v.length <= EXPORT_FILE_NAMES_MAX && v.every((id) => plain(id)),
   include_children: (v) => typeof v === "boolean",
   merge: (v) => typeof v === "boolean",

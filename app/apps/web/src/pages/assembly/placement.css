@@ -1,0 +1,709 @@
+/* A custom part in the rocket: its marks in the tree, the Placement panel, the status line and what the view draws of a placement. Tokens only. */
+
+/* ---- tree ----------------------------------------------------------------- */
+
+.rw-custom {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.rw-custom + .rw-asm-tree__twisty {
+  margin-left: 0;
+}
+
+.rw-custom__state {
+  color: var(--rw-warning);
+}
+
+.rw-custom__state.rw-spin {
+  color: var(--rw-text-secondary);
+}
+
+.rw-custom[data-build="failed"] .rw-custom__state {
+  color: var(--rw-danger);
+}
+
+.rw-custom__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 3px;
+  border: var(--rw-hairline) solid var(--rw-accent);
+  border-radius: var(--rw-radius-sm);
+  color: var(--rw-accent);
+  font-size: 10.5px;
+  line-height: 18px;
+}
+
+.rw-custom__chip--bare {
+  padding: 0;
+  border-color: transparent;
+}
+
+/* The mark takes some of the row, and the name gives it none: the mark goes to the row's very end. What is before the name stands where it does in every other row. */
+.rw-asm-tree__row:has(> .rw-custom) {
+  padding-right: 2px;
+}
+
+.rw-asm-tree__row:has(> .rw-custom) > .rw-asm-tree__label {
+  margin-right: -10px;
+}
+
+.rw-loose {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-loose__title {
+  margin: 0 0 2px;
+  padding: 0 14px;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+  font-weight: var(--rw-font-weight-regular);
+}
+
+.rw-loose__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 8px 0 16px;
+}
+
+.rw-loose__row[data-placing="true"] {
+  color: var(--rw-accent);
+}
+
+.rw-loose__place {
+  flex: none;
+  height: 24px;
+  padding: 0 10px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: none;
+  color: var(--rw-text-primary);
+  font: inherit;
+  font-size: var(--rw-font-size-secondary);
+  cursor: pointer;
+}
+
+.rw-loose__place:hover,
+.rw-loose__place[aria-pressed="true"] {
+  border-color: var(--rw-accent);
+  color: var(--rw-accent);
+}
+
+/* ---- panel ---------------------------------------------------------------- */
+
+.rw-place {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  /* The rest of the height is the rocket's, with its names and the section's controls under it. */
+  max-height: max(176px, calc(100% - 156px));
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+}
+
+.rw-place:focus {
+  outline: none;
+}
+
+.rw-place__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 46px;
+  padding: 0 10px 0 14px;
+  border-bottom: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-place__head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--rw-font-size-pane-title);
+  font-weight: var(--rw-font-weight-strong);
+}
+
+.rw-place__cancel,
+.rw-place__accept {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+}
+
+.rw-place__accept {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-color: var(--rw-accent);
+  background: var(--rw-accent);
+  color: var(--rw-on-accent);
+  cursor: pointer;
+}
+
+.rw-place__accept:disabled {
+  background: var(--rw-accent-fill);
+  color: var(--rw-accent);
+  cursor: default;
+}
+
+/* Of its own: a fieldset that is to scroll is drawn past its height. */
+.rw-place__scroll {
+  /* A field that has the keys is scrolled clear of the results. */
+  scroll-padding-bottom: 88px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.rw-place__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 10px 12px 0 14px;
+}
+
+/* A write is over before this shows, except one that has a face to measure first. */
+.rw-place__body:disabled {
+  opacity: 0.6;
+  transition: opacity 120ms 300ms;
+}
+
+.rw-place__body > * {
+  flex: none;
+}
+
+.rw-place__row {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.rw-place__row > label,
+.rw-place__label {
+  color: var(--rw-text-secondary);
+}
+
+.rw-place__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-place__pair {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rw-place__select {
+  height: 30px;
+  border-color: color-mix(in srgb, var(--rw-text-secondary) 50%, var(--rw-panel));
+}
+
+.rw-place__select select {
+  padding: 0 28px 0 9px;
+}
+
+.rw-place__select .rw-icon {
+  right: 7px;
+}
+
+.rw-place__size {
+  display: flex;
+  height: 30px;
+  border: var(--rw-hairline) solid color-mix(in srgb, var(--rw-text-secondary) 50%, var(--rw-panel));
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-bg-canvas);
+}
+
+.rw-place__size:focus-within {
+  border-color: var(--rw-accent);
+}
+
+.rw-place__size input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 4px 0 9px;
+  border: 0;
+  background: none;
+  color: var(--rw-text-primary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.rw-place__size input:focus {
+  outline: none;
+}
+
+.rw-place__steps {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 20px;
+}
+
+.rw-place__steps button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--rw-text-secondary);
+  cursor: pointer;
+}
+
+.rw-place__steps button:hover:not(:disabled) {
+  color: var(--rw-text-primary);
+}
+
+.rw-place__steps button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* What it is on: the words are the pick button, and the list is behind the arrow. */
+.rw-place__on {
+  display: flex;
+  border: var(--rw-hairline) solid var(--rw-accent);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-bg-canvas);
+}
+
+.rw-place__on > button {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  padding: 5px 4px 5px 9px;
+  border: 0;
+  background: none;
+  color: var(--rw-text-primary);
+  font: inherit;
+  line-height: 18px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.rw-place__on[data-armed="true"] {
+  background: var(--rw-accent-fill);
+}
+
+.rw-place__on[data-armed="true"] > button {
+  color: var(--rw-accent);
+}
+
+.rw-place__list {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  color: var(--rw-text-secondary);
+}
+
+.rw-place__list:hover,
+.rw-place__list:focus-within {
+  color: var(--rw-text-primary);
+}
+
+.rw-place__list:focus-within {
+  outline: 2px solid var(--rw-accent);
+  outline-offset: -2px;
+}
+
+.rw-place__list select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.rw-place__more,
+.rw-place__flip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 88px;
+  height: 30px;
+  padding: 0;
+  border: var(--rw-hairline) solid color-mix(in srgb, var(--rw-text-secondary) 50%, var(--rw-panel));
+  border-radius: var(--rw-radius-sm);
+  background: none;
+  color: var(--rw-text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rw-place__more {
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-place__more:hover,
+.rw-place__flip:hover,
+.rw-place__flip[aria-pressed="true"] {
+  border-color: var(--rw-accent);
+  color: var(--rw-accent);
+}
+
+.rw-place__said {
+  margin: 0;
+  color: var(--rw-warning);
+  font-size: var(--rw-font-size-secondary);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.rw-place__said p {
+  margin: 0 0 2px;
+}
+
+.rw-place__link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--rw-accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* What it comes to is seen whatever there is to scroll. */
+.rw-place__results {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding: 10px 0 12px;
+  background: var(--rw-panel);
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-place__result {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 2px 10px;
+}
+
+.rw-place__result dt {
+  color: var(--rw-text-secondary);
+}
+
+.rw-place__result dd {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+}
+
+.rw-place__result dd > .rw-icon,
+.rw-place__findings .rw-icon {
+  flex: none;
+  margin-top: 1px;
+}
+
+/* A wall's name takes the second line: the panel has that height before the answer is in. */
+.rw-place__result:first-child dd:not(.rw-place__why) {
+  min-height: 2lh;
+}
+
+.rw-place__result .rw-place__why {
+  display: block;
+  grid-column: 1 / -1;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+[data-tone="good"] .rw-verdict__icon {
+  color: var(--rw-success);
+}
+
+[data-tone="bad"] .rw-verdict__icon {
+  color: var(--rw-danger);
+}
+
+[data-tone="warn"] .rw-verdict__icon,
+[data-tone="unknown"] .rw-verdict__icon {
+  color: var(--rw-warning);
+}
+
+[data-tone="wait"] .rw-verdict__icon {
+  color: var(--rw-text-secondary);
+}
+
+.rw-place__findings {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  font-size: var(--rw-font-size-secondary);
+  line-height: 1.4;
+}
+
+.rw-place__findings li {
+  display: flex;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.rw-place__findings .rw-icon {
+  color: var(--rw-warning);
+}
+
+.rw-place__findings [data-severity="error"] .rw-icon {
+  color: var(--rw-danger);
+}
+
+@media (max-height: 860px) {
+  .rw-place__head {
+    height: 40px;
+  }
+
+  .rw-place__body {
+    gap: 6px;
+    padding-top: 8px;
+  }
+
+  .rw-place__select,
+  .rw-place__size,
+  .rw-place__more,
+  .rw-place__flip {
+    height: 28px;
+  }
+
+  .rw-place__results {
+    gap: 4px;
+    margin-top: 0;
+    padding-block: 8px 10px;
+  }
+}
+
+/* ---- in the view ---------------------------------------------------------- */
+
+.rw-asm-viewport__canvas[data-armed="true"] {
+  cursor: crosshair;
+}
+
+.rw-asm-picking {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  max-width: calc(100% - 460px);
+  margin: 0;
+  padding: 6px 10px;
+  border: var(--rw-hairline) solid var(--rw-accent);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  font-size: var(--rw-font-size-secondary);
+  pointer-events: none;
+}
+
+.rw-asm-mate line {
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.rw-asm-mate circle {
+  fill: var(--rw-bg-canvas);
+  stroke: var(--rw-accent);
+  stroke-width: 1.6;
+}
+
+.rw-asm-label--mate {
+  color: var(--rw-accent);
+  cursor: default;
+}
+
+.rw-asm-label--mate:hover {
+  color: var(--rw-accent);
+}
+
+.rw-asm-mate-tip {
+  position: absolute;
+  z-index: 1;
+  padding: 3px 8px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  font-size: var(--rw-font-size-secondary);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.rw-asm-station {
+  position: absolute;
+  transform: translateX(-50%);
+  font-size: var(--rw-font-size-secondary);
+  pointer-events: none;
+}
+
+.rw-asm-station__mark,
+.rw-asm-station__was {
+  fill: none;
+  stroke: var(--rw-text-primary);
+  stroke-width: 1.4;
+}
+
+.rw-asm-station__was {
+  stroke: var(--rw-warning);
+  stroke-dasharray: 3 2;
+}
+
+/* ---- status line ---------------------------------------------------------- */
+
+.rw-asm-status {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 0;
+  min-height: 44px;
+  padding: 4px 16px;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-asm-status__item {
+  white-space: nowrap;
+}
+
+/* After the item, so that a second line does not begin with one. */
+.rw-asm-status__item:not(:last-child)::after {
+  content: "·";
+  margin: 0 12px;
+  color: var(--rw-text-secondary);
+}
+
+.rw-asm-status__verdict,
+.rw-asm-status__missing {
+  display: inline-flex;
+  align-items: center;
+}
+
+.rw-asm-status__item > .rw-verdict__icon {
+  margin-right: 8px;
+}
+
+.rw-asm-status__label {
+  color: var(--rw-text-secondary);
+}
+
+.rw-asm-status__value {
+  font-variant-numeric: tabular-nums;
+}
+
+.rw-asm-status__change {
+  color: var(--rw-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.rw-asm-status__item[data-pending="true"] .rw-asm-status__value {
+  opacity: 0.6;
+}
+
+@container rw-work (max-width: 760px) {
+  .rw-asm-status {
+    padding-inline: 12px;
+    font-size: var(--rw-font-size-secondary);
+  }
+
+  .rw-asm-status__item:not(:last-child)::after {
+    margin: 0 8px;
+  }
+}
+
+/* ---- the whole rocket in small ---------------------------------------------- */
+
+.rw-whole {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  box-sizing: border-box;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+  pointer-events: none;
+}
+
+.rw-whole__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 26px;
+  padding: 0 2px 0 14px;
+}
+
+.rw-whole__head button {
+  height: 24px;
+  padding: 0 10px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: color-mix(in srgb, var(--rw-panel) 80%, transparent);
+  color: var(--rw-text-primary);
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.rw-whole__head button:hover {
+  border-color: var(--rw-accent);
+  color: var(--rw-accent);
+}
+
+.rw-whole svg {
+  display: block;
+  margin-top: 4px;
+}
+
+.rw-whole__rocket {
+  fill: color-mix(in srgb, var(--rw-text-secondary) 28%, transparent);
+  stroke: var(--rw-text-secondary);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+.rw-whole__part {
+  fill: var(--rw-accent);
+}
+
+.rw-whole__window {
+  fill: none;
+  stroke: var(--rw-accent);
+  stroke-width: 1;
+}
+
+.rw-whole__name {
+  fill: var(--rw-text-primary);
+  font-size: 11px;
+}

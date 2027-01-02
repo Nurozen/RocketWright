@@ -9,6 +9,10 @@
 import type { CheckReport, EvaluatedModel, schema } from "@rw/contracts";
 import { LENGTH_UNITS } from "../../state/displayUnits.ts";
 import type { DeepReadonly, Units } from "../../state/index.ts";
+import { parseLiteral } from "../../ui/fields/units.ts";
+import type { SourceFilesLike } from "../components/source.ts";
+import { isZero, mateWords, ownFrames, writtenPlacement } from "./placement.ts";
+import { partResults, type Verdict } from "./placementCheck.ts";
 
 type Clearance = schema.Clearance;
 type ComponentDims = schema.ComponentDims;
@@ -141,6 +145,31 @@ function attachmentRows(c: Comp, model: DeepReadonly<EvaluatedModel>, byId: Map<
   return [{ key: "mount", label: "Mount", value: mount }, { key: "offset", label: "Offset", value: offset }, locking];
 }
 
+/** A custom part's placement: what it is on, and how far off, in the words the Placement panel uses. */
+function partAttachmentRows(c: Comp, model: DeepReadonly<EvaluatedModel>, files: SourceFilesLike, units: Units): InspectorRow[] {
+  const p = writtenPlacement(files, c);
+  if (p === null) return [];
+  const on = mateWords(files, model.components, p.on);
+  const length = (v: string) => {
+    const si = v === "" ? 0 : parseLiteral(v);
+    return si === null ? v : formatLength(si, units);
+  };
+  const frame = ownFrames(files, c.shape.type === "part" ? c.shape.document : "").find((f) => f.id === p.frame)?.words ?? p.frame;
+  return [
+    { key: "mount", label: "On", value: `${on.part} · ${on.frame}` },
+    { key: "frame", label: "By its", value: frame },
+    { key: "offset", label: "Offset", value: [p.x, ...(isZero(p.y) && isZero(p.z) ? [] : [p.y, p.z])].map(length).join(", ") },
+  ];
+}
+
+/** What the comparison of the shapes found, before the rest of the check's findings about the part. */
+function partClearanceRows(c: Comp, model: DeepReadonly<EvaluatedModel>, check: DeepReadonly<CheckReport> | null, byId: Map<string, Comp>, units: Units): InspectorRow[] {
+  const { fit, interference } = partResults(c.id, model.components, check, units);
+  const row = (key: string, label: string, v: Verdict): InspectorRow => ({ key, label, value: v.text, ...(v.tone === "good" ? { pass: true } : v.tone === "wait" ? {} : { pass: false }) });
+  // The label says that it is the fit, and the column has no room to say it again.
+  return [row("fit", "Fit in bore", { ...fit, text: fit.text.replace(/^Fits, /, "") }), row("interference", "Interference", interference), ...clearanceRows(c, check, byId, units).filter((r) => r.key !== "required")];
+}
+
 function dimsOf(check: DeepReadonly<CheckReport> | null, id: string): DeepReadonly<ComponentDims> | undefined {
   return check?.dims.components.find((d) => d.component === id);
 }
@@ -225,6 +254,7 @@ export function inspectorView(
   model: DeepReadonly<EvaluatedModel> | null,
   check: DeepReadonly<CheckReport> | null,
   units: Units,
+  files: SourceFilesLike = {},
 ): InspectorView | null {
   if (!model) return null;
   const byId = new Map(model.components.map((c) => [c.id, c] as const));
@@ -233,8 +263,8 @@ export function inspectorView(
   return {
     id,
     title: c.name,
-    attachment: attachmentRows(c, model, byId, units),
+    attachment: c.shape.type === "part" ? partAttachmentRows(c, model, files, units) : attachmentRows(c, model, byId, units),
     mass: massRows(c, check, units),
-    clearance: clearanceRows(c, check, byId, units),
+    clearance: c.shape.type === "part" ? partClearanceRows(c, model, check, byId, units) : clearanceRows(c, check, byId, units),
   };
 }

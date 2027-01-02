@@ -16,6 +16,7 @@ import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { RpcLike } from "../../state/rpc.ts";
 import { componentRef, useAppState, type AppStore, type DeepReadonly } from "../../state/index.ts";
+import { draftedReport } from "../../state/selectors.ts";
 import { selectedComponentIds } from "../../state/slices/selection.ts";
 import type { GlbDeps } from "../../viewport/glb-source.ts";
 import { COMPARE_EVENT, type CompareEventDetail } from "../../shell/ConnectedShell.tsx";
@@ -79,10 +80,14 @@ export function componentsSlots(store: AppStore, client: RpcLike | null, glbDeps
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The in-page preview has no library motors, so the live check is not its to give. */
-const PREVIEW_DEFERRED = "This rocket flies a library motor, so stability and fit shown here are from the last save; the full check runs when this edit is saved.";
+/** What the in-page preview has not (a library motor, a custom part's new solid), the session works out for each edit. */
+const PREVIEW_DEFERRED = "This rocket has a library motor, or a custom part that this edit builds again, so the balance follows each edit a moment later. Fit is from the last save until this edit is saved.";
 
-/** `history.compare` answers per project and step pair (steps never change once written). */
+/**
+ * `history.compare` answers, by project, the later step's own id and the pair
+ * (a step never changes once written). The id is there because a project opened
+ * after another was closed can have that one's name, and as many steps.
+ */
 const compareCache = new Map<string, Promise<CompareOut>>();
 
 function ViewChips({ ui }: { ui: ComponentsStore }) {
@@ -129,7 +134,7 @@ function ComponentsWorkspace({ store, client, glbDeps, ui }: { store: AppStore; 
   const ids = useEditedIds(store);
   const committed = snap?.evaluated ?? null;
   const shown = draft.preview ?? committed;
-  const check = (draft.preview !== null ? draft.previewCheck : null) ?? snap?.check ?? null;
+  const check = draftedReport(snap?.check ?? null, draft);
   const comps = useMemo(() => ids.map((id) => shown?.components.find((c) => c.id === id)).filter((c): c is NonNullable<typeof c> => c !== undefined), [ids, shown]);
   const primary = comps.length === 1 ? comps[0]!.id : null;
   const files = (snap?.files.files ?? {}) as Readonly<Record<string, string | undefined>>;
@@ -139,7 +144,7 @@ function ComponentsWorkspace({ store, client, glbDeps, ui }: { store: AppStore; 
   const byAgent = useMemo(() => agentSteps(steps, threadItems), [steps, threadItems]);
 
   // The proposal of the (single) selected part.
-  const key = `${primary ?? ""}|${committed?.model_hash ?? ""}|${draft.preview?.model_hash ?? ""}|${steps.length}|${engineReady}`;
+  const key = `${primary ?? ""}|${projectId ?? ""}|${steps.at(-1)?.id ?? ""}|${committed?.model_hash ?? ""}|${draft.preview?.model_hash ?? ""}|${steps.length}|${engineReady}`;
   useEffect(() => {
     if (primary === null || committed === null) {
       ui.setState({ proposal: { key, state: "ready", value: null } });
@@ -164,7 +169,7 @@ function ComponentsWorkspace({ store, client, glbDeps, ui }: { store: AppStore; 
           { id: primary, current: committed, steps: steps.map((st) => ({ seq: st.seq, title: stepTitle(st) })) },
           {
             compare: (a, b) => {
-              const k = `${projectId}|${a}|${b}`;
+              const k = `${projectId}|${steps.find((st) => `step:${st.seq}` === b)?.id ?? ""}|${a}|${b}`;
               let p = compareCache.get(k);
               if (p === undefined) {
                 p = client.call("history.compare", { projectId, a, b });
@@ -223,7 +228,7 @@ function ComponentsWorkspace({ store, client, glbDeps, ui }: { store: AppStore; 
   const run = (p: Promise<unknown>) => void p.catch((e: unknown) => ui.setState({ error: message(e) }));
   const patch = (ops: PatchOp[], label: string) => {
     if (client === null || projectId === null || ops.length === 0) return;
-    run(client.call("model.patch", { projectId, ops, label }).then((out) => store.getState().draft.noteLanded(out.model_hash)));
+    run(client.call("model.patch", { projectId, ops, label }).then((out) => store.getState().draft.noteLanded(out)));
   };
   const materials = shown?.materials ?? {};
 

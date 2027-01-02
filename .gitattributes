@@ -1,0 +1,6 @@
+# The CAD bar's reference files and its recorded self-test come from other tools: keep them folded on GitHub and out
+# of diffs. `git diff --text` shows them all the same. The two files written by hand are not covered.
+/tests/bar/cad/gold/** linguist-generated -diff
+/tests/bar/cad/judge-selftest.txt linguist-generated -diff
+/tests/bar/cad/gold/lit-rocket/README.md !linguist-generated !diff
+/tests/bar/cad/gold/lit-rocket/variants/sled-third-slot.script.json !linguist-generated !diff

@@ -149,6 +149,26 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
       }
     }
   },
+  "CadSettings": {
+    "fields": {
+      "clearance": {
+        "unitDimension": "length",
+        "expr": true
+      },
+      "interference": {
+        "unitDimension": "volume",
+        "expr": true
+      },
+      "min_wall": {
+        "unitDimension": "length",
+        "expr": true
+      },
+      "timeout": {
+        "unitDimension": "time",
+        "expr": true
+      }
+    }
+  },
   "Camera": {
     "fields": {
       "position": {
@@ -391,6 +411,15 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
           "outlet"
         ],
         "ref": "Tank"
+      },
+      "part": {
+        "anchors": [
+          "fore",
+          "aft",
+          "mid",
+          "cg"
+        ],
+        "ref": "CustomPart"
       }
     }
   },
@@ -480,6 +509,20 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
       "thickness": {
         "unitDimension": "length",
         "expr": true
+      }
+    }
+  },
+  "CustomPart": {
+    "uiGroup": "Geometry",
+    "fields": {
+      "mass": {
+        "uiGroup": "Mass",
+        "unitDimension": "mass",
+        "expr": true
+      },
+      "mount": {
+        "uiGroup": "Attachment",
+        "ref": "Mount"
       }
     }
   },
@@ -1429,6 +1472,30 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
       }
     }
   },
+  "Mount": {
+    "fields": {
+      "turn": {
+        "unitDimension": "angle",
+        "expr": true
+      }
+    }
+  },
+  "MountOffset": {
+    "fields": {
+      "x": {
+        "unitDimension": "length",
+        "expr": true
+      },
+      "y": {
+        "unitDimension": "length",
+        "expr": true
+      },
+      "z": {
+        "unitDimension": "length",
+        "expr": true
+      }
+    }
+  },
   "MountedMotor": {
     "fields": {
       "x_fore": {
@@ -1514,6 +1581,83 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
         "unitDimension": "length",
         "expr": true,
         "uiGroup": "Packed"
+      }
+    }
+  },
+  "PartBox": {
+    "fields": {
+      "min": {
+        "unitDimension": "length"
+      },
+      "max": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "PartFrame": {
+    "fields": {
+      "origin": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "PartPlaceIn": {
+    "fields": {
+      "mass": {
+        "unitDimension": "mass",
+        "expr": true
+      }
+    }
+  },
+  "PartPose": {
+    "fields": {
+      "at": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "PartRow": {
+    "fields": {
+      "volume": {
+        "unitDimension": "volume"
+      },
+      "area": {
+        "unitDimension": "area"
+      },
+      "center": {
+        "unitDimension": "length"
+      },
+      "min": {
+        "unitDimension": "length"
+      },
+      "max": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "PartSolid": {
+    "fields": {
+      "volume": {
+        "unitDimension": "volume"
+      },
+      "area": {
+        "unitDimension": "area"
+      },
+      "center": {
+        "unitDimension": "length"
+      },
+      "min": {
+        "unitDimension": "length"
+      },
+      "max": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "PlacedPart": {
+    "fields": {
+      "mass": {
+        "unitDimension": "mass"
       }
     }
   },
@@ -1636,6 +1780,63 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
       },
       "launch_into_wind": {
         "uiGroup": "Launch"
+      }
+    }
+  },
+  "SolidCover": {
+    "fields": {
+      "gap": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "SolidFit": {
+    "fields": {
+      "clearance": {
+        "unitDimension": "length"
+      },
+      "tube_clearance": {
+        "unitDimension": "length"
+      },
+      "beyond": {
+        "unitDimension": "length"
+      },
+      "at": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "SolidMeeting": {
+    "fields": {
+      "volume": {
+        "unitDimension": "volume"
+      },
+      "at": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "SolidOpening": {
+    "fields": {
+      "diameter": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "SolidOpeningEnd": {
+    "fields": {
+      "at": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "SolidWall": {
+    "fields": {
+      "thickness": {
+        "unitDimension": "length"
+      },
+      "size": {
+        "unitDimension": "length"
       }
     }
   },
@@ -2083,6 +2284,12 @@ export const SCHEMA_REGISTRY = [
     "tsName": "HistoryStep"
   },
   {
+    "name": "parts-writing",
+    "file": "parts-writing.json",
+    "iface": "IF8",
+    "tsName": "PartsWriting"
+  },
+  {
     "name": "run-manifest",
     "file": "run-manifest.json",
     "iface": "IF8",
@@ -2455,6 +2662,114 @@ export const SCHEMA_REGISTRY = [
     "tsName": "SchemaGetOut"
   },
   {
+    "name": "tools/part_list.input",
+    "file": "tools/part_list.input.json",
+    "iface": "IF8",
+    "tsName": "PartListIn"
+  },
+  {
+    "name": "tools/part_list.output",
+    "file": "tools/part_list.output.json",
+    "iface": "IF8",
+    "tsName": "PartListOut"
+  },
+  {
+    "name": "tools/part_get.input",
+    "file": "tools/part_get.input.json",
+    "iface": "IF8",
+    "tsName": "PartGetIn"
+  },
+  {
+    "name": "tools/part_get.output",
+    "file": "tools/part_get.output.json",
+    "iface": "IF8",
+    "tsName": "PartGetOut"
+  },
+  {
+    "name": "tools/part_names.input",
+    "file": "tools/part_names.input.json",
+    "iface": "IF8",
+    "tsName": "PartNamesIn"
+  },
+  {
+    "name": "tools/part_names.output",
+    "file": "tools/part_names.output.json",
+    "iface": "IF8",
+    "tsName": "PartNamesOut"
+  },
+  {
+    "name": "tools/part_edit.input",
+    "file": "tools/part_edit.input.json",
+    "iface": "IF8",
+    "tsName": "PartEditIn"
+  },
+  {
+    "name": "tools/part_edit.output",
+    "file": "tools/part_edit.output.json",
+    "iface": "IF8",
+    "tsName": "PartEditOut"
+  },
+  {
+    "name": "tools/part_measure.input",
+    "file": "tools/part_measure.input.json",
+    "iface": "IF8",
+    "tsName": "PartMeasureIn"
+  },
+  {
+    "name": "tools/part_measure.output",
+    "file": "tools/part_measure.output.json",
+    "iface": "IF8",
+    "tsName": "PartMeasureOut"
+  },
+  {
+    "name": "tools/part_render.input",
+    "file": "tools/part_render.input.json",
+    "iface": "IF8",
+    "tsName": "PartRenderIn"
+  },
+  {
+    "name": "tools/part_render.output",
+    "file": "tools/part_render.output.json",
+    "iface": "IF8",
+    "tsName": "PartRenderOut"
+  },
+  {
+    "name": "tools/part_place.input",
+    "file": "tools/part_place.input.json",
+    "iface": "IF8",
+    "tsName": "PartPlaceIn"
+  },
+  {
+    "name": "tools/part_place.output",
+    "file": "tools/part_place.output.json",
+    "iface": "IF8",
+    "tsName": "PartPlaceOut"
+  },
+  {
+    "name": "tools/part_import_body.input",
+    "file": "tools/part_import_body.input.json",
+    "iface": "IF8",
+    "tsName": "PartImportBodyIn"
+  },
+  {
+    "name": "tools/part_import_body.output",
+    "file": "tools/part_import_body.output.json",
+    "iface": "IF8",
+    "tsName": "PartImportBodyOut"
+  },
+  {
+    "name": "tools/part_help.input",
+    "file": "tools/part_help.input.json",
+    "iface": "IF8",
+    "tsName": "PartHelpIn"
+  },
+  {
+    "name": "tools/part_help.output",
+    "file": "tools/part_help.output.json",
+    "iface": "IF8",
+    "tsName": "PartHelpOut"
+  },
+  {
     "name": "tools/engine_design.input",
     "file": "tools/engine_design.input.json",
     "iface": "IF8",
@@ -2821,7 +3136,7 @@ export const MCP_TOOL_CATALOG = [
     "name": "history_restore",
     "input": "tools/history_restore.input",
     "output": "tools/history_restore.output",
-    "approval": "never",
+    "approval": "conditional",
     "hints": {
       "read_only": false,
       "destructive": false,
@@ -2860,6 +3175,123 @@ export const MCP_TOOL_CATALOG = [
     "name": "schema_get",
     "input": "tools/schema_get.input",
     "output": "tools/schema_get.output",
+    "approval": "never",
+    "hints": {
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
+      "open_world": false,
+      "mutating": false
+    }
+  },
+  {
+    "name": "part_list",
+    "input": "tools/part_list.input",
+    "output": "tools/part_list.output",
+    "approval": "never",
+    "hints": {
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
+      "open_world": false,
+      "mutating": false
+    }
+  },
+  {
+    "name": "part_get",
+    "input": "tools/part_get.input",
+    "output": "tools/part_get.output",
+    "approval": "never",
+    "hints": {
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
+      "open_world": false,
+      "mutating": false
+    }
+  },
+  {
+    "name": "part_names",
+    "input": "tools/part_names.input",
+    "output": "tools/part_names.output",
+    "approval": "never",
+    "hints": {
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
+      "open_world": false,
+      "mutating": false
+    }
+  },
+  {
+    "name": "part_edit",
+    "input": "tools/part_edit.input",
+    "output": "tools/part_edit.output",
+    "approval": "conditional",
+    "hints": {
+      "read_only": false,
+      "destructive": false,
+      "idempotent": false,
+      "open_world": false,
+      "mutating": true
+    }
+  },
+  {
+    "name": "part_measure",
+    "input": "tools/part_measure.input",
+    "output": "tools/part_measure.output",
+    "approval": "never",
+    "hints": {
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
+      "open_world": false,
+      "mutating": false
+    }
+  },
+  {
+    "name": "part_render",
+    "input": "tools/part_render.input",
+    "output": "tools/part_render.output",
+    "approval": "never",
+    "hints": {
+      "read_only": false,
+      "destructive": false,
+      "idempotent": false,
+      "open_world": false,
+      "mutating": false
+    }
+  },
+  {
+    "name": "part_place",
+    "input": "tools/part_place.input",
+    "output": "tools/part_place.output",
+    "approval": "never",
+    "hints": {
+      "read_only": false,
+      "destructive": false,
+      "idempotent": false,
+      "open_world": false,
+      "mutating": true
+    }
+  },
+  {
+    "name": "part_import_body",
+    "input": "tools/part_import_body.input",
+    "output": "tools/part_import_body.output",
+    "approval": "always",
+    "hints": {
+      "read_only": false,
+      "destructive": false,
+      "idempotent": false,
+      "open_world": false,
+      "mutating": true
+    }
+  },
+  {
+    "name": "part_help",
+    "input": "tools/part_help.input",
+    "output": "tools/part_help.output",
     "approval": "never",
     "hints": {
       "read_only": true,
@@ -2956,6 +3388,11 @@ export const MCP_RESOURCE_CATALOG = [
   {
     "uri": "rw://project/history",
     "type": "tools/history_list.output",
+    "subscribable": true
+  },
+  {
+    "uri": "rw://project/writing",
+    "type": "parts-writing",
     "subscribable": true
   },
   {

@@ -22,6 +22,7 @@ import { previewTriangles } from "../../render/meshGeometry.ts";
 import { renderSolidThumbs } from "../../render/solidThumbs.ts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
+import { exportBasis } from "./customPart.ts";
 import { partRequest, requestKey } from "./model.ts";
 import { clearPreviews, fetchPreview, solidsRequest } from "./previewFetch.ts";
 
@@ -87,10 +88,12 @@ async function fetchThumbs(client: RpcLike, key: string, params: RpcParams<"expo
 export function useRowThumbs(store: AppStore, client: RpcLike | null): RowThumbs {
   const projectId = useAppState(store, (s) => s.project.projectId);
   const components = useAppState(store, (s) => s.fabricate.components);
+  const part = useAppState(store, (s) => s.fabricate.part);
+  const at = useAppState(store, (s) => s.fabricate.at);
   const panel = useAppState(store, (s) => s.fabricate.panel);
-  const hash = useAppState(store, (s) => s.project.snapshot?.evaluated?.model_hash ?? null);
+  const hash = useAppState(store, (s) => exportBasis(s, s.fabricate.part));
   const answered = useAppState(store, (s) => s.fabricate.dry.status === "ready" || s.fabricate.result !== null);
-  const request = useMemo(() => solidsRequest(components, panel), [components, panel]);
+  const request = useMemo(() => solidsRequest(components, panel, part, at), [components, panel, part, at]);
   const key = projectId === null ? null : requestKey(request, hash);
   const [thumbs, setThumbs] = useState<{ key: string | null; value: RowThumbs }>({ key: null, value: NO_THUMBS });
   useEffect(() => {

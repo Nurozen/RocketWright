@@ -445,6 +445,11 @@ describe("ui", () => {
     store.getState().ui.setView({ explode: -2 });
     store.getState().ui.toggleHidden("lug");
     expect(store.getState().ui).toMatchObject({ explode: 0, hidden: [] });
+    const sectionAt = (at: number) => {
+      store.getState().ui.setView({ sectionAt: at });
+      return store.getState().ui.sectionAt;
+    };
+    expect([store.getState().ui.sectionAt, sectionAt(0.4), sectionAt(9), sectionAt(-9), sectionAt(Number.NaN)]).toEqual([0, 0.4, 1, -1, 0]);
   });
 });
 

@@ -23,9 +23,14 @@ import type {
   RwRef,
   SimulateOut,
 } from "./types.ts";
+import type { PartWriting, ProjectCopy } from "./coedit.ts";
 import type {
   CfdDataset,
   CfdImportOut,
+  ComponentFacesIn,
+  ComponentFacesOut,
+  ComponentOutlinesIn,
+  ComponentOutlinesOut,
   ComponentRemoveIn,
   EngineDesignOut,
   ExportFileIn,
@@ -37,6 +42,21 @@ import type {
   MotorSearchIn,
   MotorSearchOut,
   MotorShowOut,
+  PartEditIn,
+  PartEditOut,
+  PartGetIn,
+  PartGetOut,
+  PartHelpIn,
+  PartHelpOut,
+  PartImportBodyIn,
+  PartImportBodyOut,
+  PartListOut,
+  PartMeasureIn,
+  PartMeasureOut,
+  PartNamesIn,
+  PartNamesOut,
+  PartSketchIn,
+  PartSketchOut,
   RenderIn,
   RenderResult,
   ThrustcurveFetchOut,
@@ -79,6 +99,13 @@ export const VISUAL_RUN_PATH = "/api/projects/:projectId/runs/:sim/:runId/visual
  * `provenance` `cfd`, units, and every step's columns; M5.4, R6.15).
  */
 export const CFD_RUN_PATH = "/api/projects/:projectId/runs/:sim/:runId/cfd.json" as const;
+/**
+ * One body of a custom part as triangles (`partMesh.ts`), by the key a part
+ * tool's `meshes` or a part's row names it with: the BLAKE3 of the file, so an
+ * answer never changes. 404 once the cache has let it go; building the part
+ * again brings it back. Never on a WebSocket frame.
+ */
+export const PART_MESH_PATH = "/api/projects/:projectId/parts/meshes/:key" as const;
 
 // ---- shared shapes -------------------------------------------------------------
 
@@ -129,6 +156,8 @@ export interface ProjectSnapshot {
   history: HistoryListOut;
   runs: RunListOut;
   jobs: JobInfo[];
+  /** Custom parts that are being written to (the sidecar's `rw://project/writing`). Absent: the Session does not say. */
+  writing?: PartWriting[];
 }
 
 /** Keys of the snapshot replaced wholesale by a patch push. */
@@ -235,8 +264,8 @@ export interface RpcMethods {
   /** Pushes `project.snapshot` once, then `project.patch` on every change. */
   "project.subscribe": { params: P; result: { subscriptionId: string; snapshot: ProjectSnapshot } };
   "project.unsubscribe": { params: { subscriptionId: string }; result: Record<string, never> };
-  /** UI edits: origin `ui`, thread `ui`. `dry_run` previews the delta. */
-  "model.patch": { params: P & { ops: PatchOp[]; dry_run?: boolean; label?: string }; result: MutationOut };
+  /** UI edits: origin `ui`, thread `ui`. `dry_run` previews the delta; with `solids` it waits, for seconds, says how custom parts would fit, and has in `diagnostics` the whole check as it would be. */
+  "model.patch": { params: P & { ops: PatchOp[]; dry_run?: boolean; solids?: boolean; label?: string }; result: MutationOut };
   /** The evaluated model at a version (`live`, `step:N`, `rev:NN`, `run:<id>`; Compare, M2.7). */
   "model.get": { params: P & { version?: string; config?: string }; result: ModelGetOut };
   "check.run": { params: P & { config?: string; strict?: boolean }; result: CheckReport };
@@ -273,6 +302,69 @@ export interface RpcMethods {
   "motor.thrustcurveFetch": { params: P & { motor: string; manufacturer?: string; format?: "eng" | "rse"; dry_run?: boolean }; result: ThrustcurveFetchOut };
   /** The sidecar's `component_remove`. */
   "component.remove": { params: P & ComponentRemoveIn & { label?: string }; result: MutationOut };
+  /** The sidecar's `part_list`: the project's custom parts, and where each stands. */
+  "part.list": { params: P; result: PartListOut };
+  /** The sidecar's `part_get`: one part's parameters, its features and what they came to. A mesh is named by its hash (`PART_MESH_PATH`). */
+  "part.get": { params: P & PartGetIn; result: PartGetOut };
+  /**
+   * The sidecar's `part_edit`, a person's own edit: a delete is not held up
+   * (`confirm_delete` is the agent's). A refused edit is an ordinary answer,
+   * `applied: false` with why, and records no step.
+   */
+  "part.edit": { params: P & Omit<PartEditIn, "confirm_delete">; result: PartEditOut };
+  /** The sidecar's `part_measure`: sizes of one thing on a part, and the distance and angle to another. */
+  "part.measure": { params: P & PartMeasureIn; result: PartMeasureOut };
+  /** The sidecar's `part_names`: what can be referred to on a part, each with the feature that made it. */
+  "part.names": { params: P & PartNamesIn; result: PartNamesOut };
+  /**
+   * The sidecar's `component_faces`: the faces of one of the rocket's own
+   * components, by the names a mount may use, with their frames and a mesh to
+   * pick on (`PART_MESH_PATH`), in the rocket's axes. `measured` is for the
+   * in-page core: `applyAndEval` takes it as `faces`, and a mount on any of
+   * these faces is then placed before it is written. A custom part has
+   * `part.get` and `part.names`. No tool of an agent's.
+   */
+  "component.faces": { params: P & ComponentFacesIn; result: ComponentFacesOut };
+  /**
+   * The sidecar's `component_outlines`: every edge and flat face of a component
+   * that a sketch can project, as curves in the sketch's axes, by the names a
+   * `projected` entity takes. Which sketch, as in `part.sketch`; it need not be
+   * saved. `rocket` has where the mesh of `component.faces` goes round the
+   * part. No tool of an agent's.
+   */
+  "component.outlines": { params: P & ComponentOutlinesIn; result: ComponentOutlinesOut };
+  /**
+   * The sidecar's `part_import_body`: a STEP file of another program into
+   * `lib/bodies/`, for a boolean feature to name. Reads any path, as
+   * `import.file` does; a file it cannot use is refused with `RW-E079`.
+   */
+  "part.importBody": { params: P & PartImportBodyIn; result: PartImportBodyOut };
+  /**
+   * How a sketch solves, the saved one or as the window has it, at rest, with
+   * something of it dragged, or after a tool changed it (`change.sketch` is
+   * what to draw on with; a tool that cannot fails as any call does). Nothing is
+   * written. A sketch the part does not have yet goes without `feature`, with
+   * the place it will have in `after` or `before`. `frame` has its axes when
+   * they are at hand: on a face, a plane through points or a mate frame they
+   * take a build, which `place: true` waits for and which is kept. For a drag,
+   * send the whole request for every frame with another `drag.to`; when the
+   * answer's `solved.drag.more` is set, the same request again goes further. A
+   * frame that a newer one overtook fails with `conflict` and is to be dropped.
+   * No tool of an agent's: it has `part.edit`'s op `sketch_tool`.
+   */
+  "part.sketch": { params: P & PartSketchIn; result: PartSketchOut };
+  /** The sidecar's `part_help`: the kinds of feature, and the schema of one, which the Parts page draws its dialog from. */
+  "part.help": { params: P & PartHelpIn; result: PartHelpOut };
+  /**
+   * The parts this window holds unsaved changes to; the whole list each time,
+   * and none when the window goes. The sidecar's `part_draft` gets the parts
+   * of every window, so an agent's edit can be told a person is editing.
+   */
+  "part.draft": { params: P & { parts: string[] }; result: Record<string, never> };
+  /** The sidecar's `snapshot_list`: the copies taken before an agent's turn wrote, newest first. */
+  "snapshot.list": { params: P; result: { snapshots: ProjectCopy[] } };
+  /** The sidecar's `snapshot_restore`: every file as it is in the copy, as one step of the history. The Session deletes the parts the copy does not have without asking a window, so the window asks. */
+  "snapshot.restore": { params: P & { id: string; dry_run?: boolean }; result: MutationOut };
   /**
    * The sidecar's `import_file` into the open project. Reads any path in both
    * modes: an import only writes inside the project (D18).
@@ -378,6 +470,19 @@ export const RPC_METHODS = [
   "motor.thrustcurveSearch",
   "motor.thrustcurveFetch",
   "component.remove",
+  "part.list",
+  "part.get",
+  "part.edit",
+  "part.measure",
+  "part.names",
+  "component.faces",
+  "component.outlines",
+  "part.importBody",
+  "part.sketch",
+  "part.help",
+  "part.draft",
+  "snapshot.list",
+  "snapshot.restore",
   "import.file",
   "export.file",
   "export.preview",

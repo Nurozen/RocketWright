@@ -26,7 +26,14 @@ pub(crate) fn od_id(shape: &EvalShape) -> (Option<f64>, Option<f64>) {
         | EvalShape::EngineBlock { od, id, .. }
         | EvalShape::LaunchLug { od, id, .. }
         | EvalShape::RailButton { od, id, .. } => (Some(od), Some(id)),
-        _ => (None, None),
+        // Of any shape: its box says how big it is.
+        EvalShape::Part(_) => (None, None),
+        EvalShape::TrapezoidalFinSet { .. }
+        | EvalShape::EllipticalFinSet { .. }
+        | EvalShape::FreeformFinSet { .. }
+        | EvalShape::Parachute { .. }
+        | EvalShape::Streamer { .. }
+        | EvalShape::ShockCord { .. } => (None, None),
     };
     (od, id.filter(|d| *d > 0.0))
 }

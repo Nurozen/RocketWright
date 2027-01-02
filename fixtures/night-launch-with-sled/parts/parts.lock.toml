@@ -1,0 +1,32 @@
+# What RocketWright built from each custom part. Keep it with the parts: with
+# it a project has its numbers on a machine that cannot build them. It is
+# written for you; an edit here is lost.
+format = 1
+
+[parts.sled]
+name = "Electronics sled"
+document = "05f141d48bd6be79620ad135e35618587b7f0d3cbd3c346be308a1cf1afb6965"
+record = "624d8c39be029ba3852beaf7e7929c02a733228cf1619fdf16b91c9fd0589379"
+uses = []
+
+[parts.sled.params]
+sled_length = { value = "150 mm", dim = "length" }
+wall_height = { value = "20 mm", dim = "length" }
+wall_length = { value = "70 mm", dim = "length" }
+
+[[parts.sled.rows]]
+key = "00b58dff83f7031fbb942f9be18c2f758e66f69b1aefb40e1bf9eae0e0119ffb"
+pin = "v0.79.0@5aa5a2321c2b3c37799ce69174d7ccbf438618ff"
+bodies = 1
+volume = 4.873111908e-5
+area = 0.03777593852
+center = [0.079006532, 0.0, -0.00238207]
+inertia = [1.80455835e-8, 9.19573158e-8, 1.06536498e-7, 0.0, -2.5121003e-9, 0.0]
+min = [0.0, -0.029, -0.013]
+max = [0.15, 0.029, 0.02]
+names = { count = 221, hash = "8f91bccd6d659bff30b6038db1c5961111be0641930209d5d0067ee526cc8650" }
+
+[parts.sled.rows.inputs]
+"params.sled_length" = "0.15 m"
+"params.wall_height" = "0.02 m"
+"params.wall_length" = "0.07 m"

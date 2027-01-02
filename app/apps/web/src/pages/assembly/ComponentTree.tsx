@@ -10,7 +10,7 @@ import { Icon, type IconName } from "../../shell/Icon.tsx";
 import { PartThumb } from "../../render/PartThumb.tsx";
 import { matchesRailSearch } from "../../shell/railSearch.ts";
 import type { DeepReadonly } from "../../state/index.ts";
-import type { PartKind } from "../../state/ops/parts.ts";
+import type { LoosePart, PartMark } from "./partMarks.ts";
 
 type EvalComponent = schema.EvalComponent;
 
@@ -26,9 +26,11 @@ export interface TreeRow {
   collapsed: boolean;
   /** Rendered part thumbnail (M3.6), when cached; the line icon otherwise. */
   thumb?: string;
+  /** Set on a custom part. */
+  custom?: PartMark;
 }
 
-const KIND_ICON: Partial<Record<PartKind, IconName>> = {
+const KIND_ICON: Partial<Record<schema.ComponentType, IconName>> = {
   nose_cone: "nose-cone",
   body_tube: "body-tube",
   transition: "transition",
@@ -44,11 +46,22 @@ const KIND_ICON: Partial<Record<PartKind, IconName>> = {
   rail_button: "rail-button",
   tank: "tank",
   engine_block: "motor",
+  part: "part",
 };
 
 /** The line icon of a part kind (a palette tile; a tree row refines it with `iconFor`). */
-export function kindIcon(kind: PartKind): IconName {
+export function kindIcon(kind: schema.ComponentType): IconName {
   return KIND_ICON[kind] ?? (kind.endsWith("fin_set") ? "fin-set" : "body-tube");
+}
+
+/** The icon of a custom part by what it is like: parts of one rocket are told apart before there is a picture of each. */
+function partIcon(shape: DeepReadonly<schema.PlacedPart>): IconName {
+  if (shape.solid?.looks?.some((l) => l.look.emission != null && (l.look.emission_strength ?? 1) > 0)) return "part-light";
+  const box = shape.solid ?? shape.last_box;
+  if (box == null) return "part";
+  const [long, wide, thin] = box.max.map((v, i) => v - box.min[i]!).sort((a, b) => b - a) as [number, number, number];
+  if (thin < 0.35 * wide) return "part-plate";
+  return long > 2.5 * wide && thin > 0.8 * wide ? "part-rod" : "part";
 }
 
 /** Part icon for a component (by kind, refined by name and look). */
@@ -58,6 +71,7 @@ export function iconFor(c: DeepReadonly<EvalComponent>): IconName {
   if (kind === "body_tube" && (/recovery|payload/.test(name) || c.appearance?.preset === "clear_polycarbonate")) return "recovery-bay";
   if (kind === "inner_tube" && /motor|casing/.test(name)) return "motor";
   if (kind === "mass_component" && (/electronic|avionic|altimeter/.test(name) || c.appearance?.preset === "pcb_green")) return "electronics-bay";
+  if (c.shape.type === "part") return partIcon(c.shape);
   return kindIcon(kind);
 }
 
@@ -190,7 +204,10 @@ export function ComponentTree({ rows, onSelect, onToggleHidden, onToggleCollapse
           </button>
           <span className="rw-asm-tree__indent" style={{ width: r.depth * 18 }} aria-hidden />
           <PartThumb url={r.thumb} icon={r.icon} size={r.depth > 0 ? 26 : 28} width={r.depth > 0 ? 18 : 20} testId="tree.thumbnail" className="rw-asm-tree__thumb" />
-          <span className="rw-asm-tree__label">{r.label}</span>
+          <span className="rw-asm-tree__label" title={r.custom === undefined ? undefined : r.label}>
+            {r.label}
+          </span>
+          {r.custom !== undefined && <CustomMark mark={r.custom} />}
           {r.hasChildren && (
             <button
               type="button"
@@ -208,6 +225,46 @@ export function ComponentTree({ rows, onSelect, onToggleHidden, onToggleCollapse
         </li>
       ))}
     </ul>
+  );
+}
+
+const BUILD_ICON = { building: "spinner", failed: "alert", differs: "alert" } as const;
+
+/** That the row is a custom part, that it is the agent's work (the person's own has no icon, as in the Parts tab's list), and anything that is wrong with it. The words say all of it, for whoever cannot see the icons. */
+function CustomMark({ mark, chip = true }: { mark: PartMark; chip?: boolean }) {
+  return (
+    <span className="rw-custom" data-testid="tree.custom" data-author={mark.author ?? undefined} data-build={mark.build} title={mark.title}>
+      {mark.build !== "built" && <Icon name={BUILD_ICON[mark.build]} size={16} className={mark.build === "building" ? "rw-custom__state rw-spin" : "rw-custom__state"} />}
+      <span className={chip ? "rw-custom__chip" : "rw-custom__chip rw-custom__chip--bare"}>
+        {mark.author === "agent" && <Icon name="agent" size={12} />}
+        {chip && <span aria-hidden>Custom</span>}
+        <span className="rw-visually-hidden">{mark.title}</span>
+      </span>
+    </span>
+  );
+}
+
+/** The project's custom parts that are not in the rocket, each with the way in. */
+export function LooseParts({ parts, placing, onPlace }: { parts: readonly LoosePart[]; placing: string | null; onPlace: (document: string) => void }) {
+  if (parts.length === 0) return null;
+  return (
+    <section className="rw-loose" aria-label="Not in the rocket" data-testid="tree.loose">
+      <h3 className="rw-loose__title">Not in the rocket</h3>
+      <ul className="rw-list">
+        {parts.map((p) => (
+          <li key={p.document} className="rw-loose__row" data-testid="tree.loose-part" data-part={p.document} data-placing={p.document === placing ? "true" : undefined}>
+            <Icon name="part" size={18} className="rw-nav-row__part" />
+            <span className="rw-asm-tree__label" title={p.name}>
+              {p.name}
+            </span>
+            <CustomMark mark={p.mark} chip={false} />
+            <button type="button" className="rw-loose__place" aria-label={`Place ${p.name} in the rocket`} aria-pressed={p.document === placing} onClick={() => onPlace(p.document)}>
+              Place
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

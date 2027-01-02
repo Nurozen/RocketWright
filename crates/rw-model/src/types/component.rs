@@ -6,6 +6,8 @@
 //! fields carry `x-ui-group` where they belong to a group other than the
 //! enclosing object's (component kinds default to `Geometry`).
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +16,7 @@ use rw_units::{
 };
 
 use super::ID_PATTERN;
+use super::source::ParamValue;
 
 /// One `[c.<id>]` table. Common fields first; the `type` key selects the kind.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -56,6 +59,15 @@ pub struct Component {
     pub import: Option<ImportInfo>,
     #[serde(flatten)]
     pub kind: ComponentKind,
+}
+
+impl Component {
+    /// True for a component that takes material from its parent. A custom part
+    /// never does, whatever its source says (`RW-E057`).
+    #[must_use]
+    pub fn is_cut(&self) -> bool {
+        self.cut && !matches!(self.kind, ComponentKind::Part(_))
+    }
 }
 
 /// `attach = { to = "<id>.<anchor>", at = "<anchor>", offset, spin, radial }`.
@@ -155,7 +167,7 @@ pub enum FinishPreset {
 }
 
 /// Renderer appearance (R2.5). Presets map to PBR materials.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct Appearance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<AppearancePreset>,
@@ -172,6 +184,23 @@ pub struct Appearance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
     pub transmission: Option<f64>,
+    /// How strongly a clear part bends light: 1 for air, about 1.5 for plastic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1.0, max = 3.0))]
+    pub refractive_index: Option<f64>,
+    /// `#rrggbb`: the colour light takes on inside a clear part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("pattern" = "^#[0-9a-fA-F]{6}$"))]
+    pub tint: Option<String>,
+    /// `#rrggbb`: the colour it gives off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("pattern" = "^#[0-9a-fA-F]{6}$"))]
+    pub emission: Option<String>,
+    /// How strongly it glows, 1 (the default with `emission`) being as bright
+    /// as white paper in daylight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub emission_strength: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -303,6 +332,7 @@ component_kinds! {
     ShockCord(ShockCord) => "shock_cord", ["attach"];
     MassComponent(MassComponent) => "mass_component", ["fore", "aft", "cg"];
     Tank(Tank) => "tank", ["fore", "aft", "inner", "outlet"];
+    Part(CustomPart) => "part", ["fore", "aft", "mid", "cg"];
 }
 
 /// Nose and transition profile shapes.
@@ -666,6 +696,94 @@ pub struct TankFill {
     pub fraction: Option<QNumber>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<QVolume>,
+}
+
+/// A custom part: a part document of the project (`parts/<document>.part.toml`)
+/// placed in the rocket. Its shape, volume and centre of mass come from the CAD
+/// build recorded in `parts/parts.lock.toml`; its own +X points aft, and its
+/// own X axis lies on the component's axis. It never takes part in
+/// aerodynamics and cannot be a `cut`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(extend("x-ui-group" = "Geometry"))]
+pub struct CustomPart {
+    /// The part document's id.
+    #[schemars(extend("pattern" = ID_PATTERN))]
+    pub document: String,
+    /// Values for the document's parameters, in place of its defaults: a
+    /// number, a quantity, or an expression over the rocket.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, ParamValue>,
+    /// Mass of one copy, in place of volume times density. (`override.mass`
+    /// is the mass of all copies together.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-ui-group" = "Mass"))]
+    pub mass: Option<QMass>,
+    /// Joins a frame of the part to a frame of what it sits on. `attach` still
+    /// says which tube the part is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-ui-group" = "Attachment"))]
+    pub mount: Option<Mount>,
+}
+
+/// `mount = { frame = "f7", on = "carrier.f9", offset = { z = "0.2 mm" }, turn,
+/// flip }`: the part's frame comes to lie on the other one, then is moved,
+/// turned and flipped in it. The patterns of `instances` and `attach.spin` then
+/// turn the whole about the rocket's axis.
+///
+/// The x axis of a component's own frames points aft. The z axis points up for
+/// `fore`, `mid`, `aft` and `axis`, which are on the component's axis, out of
+/// the surface for `outer`, and towards the axis for `bore`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Mount {
+    /// The part's side: the id of a mate frame of the document, or `fore`,
+    /// `mid`, `aft` or `axis`. By default the point `attach.at`, with the
+    /// part's own axes; with `on` and no `attach.at`, `fore`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<String>,
+    /// The other side. By default the anchor `attach.to` names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<MountTarget>,
+    /// Moves the part along the axes of the other frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<MountOffset>,
+    /// Turns the part about the z axis of the other frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<QAngle>,
+    /// Turns the part half round about its frame's x axis, so that the two z
+    /// axes point against each other: two faces that touch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum MountTarget {
+    /// `<id>.<frame>`: `fore`, `mid`, `aft`, `axis`, `bore` or `outer`, or the
+    /// id of a mate frame of another custom part.
+    Frame(#[schemars(extend("pattern" = r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$"))] String),
+    Face(MountFace),
+}
+
+/// A face of a component that is no custom part.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MountFace {
+    #[schemars(extend("pattern" = ID_PATTERN))]
+    pub component: String,
+    /// Its lasting name.
+    pub face: String,
+    /// The face in words, as it was when it was picked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct MountOffset {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<QLength>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<QLength>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<QLength>,
 }
 
 /// Default anchor kind of each named anchor.

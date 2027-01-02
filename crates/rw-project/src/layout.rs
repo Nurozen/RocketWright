@@ -5,23 +5,37 @@
 //! rocketwright.toml        manifest; [lib] sha256 per library file
 //! rocket.rw.toml           the model (or the manifest's `model`)
 //! parts/*.rw.toml          reusable parts, merged by `include` (ids stay unique)
+//! parts/<id>.part.toml     a custom part's own document (`rw_part::document`)
+//! parts/parts.lock.toml    what was last built from each custom part
 //! configs/ sims/ engines/  one document per id
 //! lib/components/*.rw.toml component presets (`[c.<id>]`), searchable
 //! lib/materials/*.rw.toml  `[materials.<id>]`, merged into evaluation
 //! lib/motors/*.eng|*.rse   motor files, kept verbatim
+//! lib/bodies/<id>.step     solids from other programs, for custom parts
+//! lib/fonts/*.ttf|*.otf    fonts that texts of custom parts are set in
 //! renders/ runs/ .rw/      outputs and state (never sources)
 //! artifacts/               agents' planning and scratch files (never sources)
 //! ```
 //!
-//! Sources are the files the [`crate::TomlStore`] edits. Library files are
+//! Which file is which is [`source_kind`]'s to say, here and in the WASM
+//! build; this module adds where files are looked for. Sources are the files
+//! the [`crate::TomlStore`] keeps: they are snapshotted, undone, formatted,
+//! watched, and never replaced by an export. Library files are
 //! read-only inputs: their sha256 must match `rocketwright.toml [lib]`
 //! ([`crate::library`]).
+//!
+//! The STEP files in `lib/bodies/` are sources, though they lie in `lib/`: a
+//! part is made from one as from its own document, so an import is a step that
+//! can be undone, every snapshot holds the file, and the part lock, not
+//! `[lib]`, says which contents a part was built from.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use rw_model::source::doc_kind;
+use rw_model::source::{SourceKind, source_kind};
 use sha2::Digest;
+
+use crate::text;
 
 /// The manifest file name.
 pub const MANIFEST: &str = "rocketwright.toml";
@@ -31,6 +45,7 @@ pub const MANIFEST_JSON: &str = "rocketwright.json";
 pub const LIB_COMPONENTS: &str = "lib/components";
 pub const LIB_MATERIALS: &str = "lib/materials";
 pub const LIB_MOTORS: &str = "lib/motors";
+pub const LIB_FONTS: &str = "lib/fonts";
 
 /// Top-level directories that never hold sources.
 const OUTPUT_DIRS: [&str; 6] = [
@@ -132,10 +147,10 @@ pub fn is_source(rel: &str) -> bool {
     {
         return false;
     }
-    if segs.len() > 1 && OUTPUT_DIRS.contains(&segs[0]) {
-        return false;
+    match source_kind(rel) {
+        Some(SourceKind::Body) => true,
+        kind => kind.is_some() && (segs.len() == 1 || !OUTPUT_DIRS.contains(&segs[0])),
     }
-    doc_kind(rel).is_some()
 }
 
 /// True when `seg`, a top-level folder under exactly this name, never
@@ -159,7 +174,7 @@ pub fn may_be_source(rel: &str, output_top: bool) -> bool {
     if segs.len() > 1 && output_top {
         return false;
     }
-    doc_kind(&rel.to_lowercase()).is_some()
+    source_kind(&rel.to_lowercase()).is_some()
 }
 
 /// True when a project-relative path is a library file.
@@ -173,6 +188,7 @@ pub fn is_lib_file(rel: &str) -> bool {
     match segs[1] {
         "components" | "materials" => name.ends_with(".rw.toml") || name.ends_with(".rw.json"),
         "motors" => name.ends_with(".eng") || name.ends_with(".rse"),
+        "fonts" => name.ends_with(".ttf") || name.ends_with(".otf"),
         _ => false,
     }
 }
@@ -191,7 +207,10 @@ pub fn may_hold_relevant(rel: &str) -> bool {
         return false;
     }
     match segs[0] {
-        "lib" => segs.len() == 1 || matches!(segs[1], "components" | "materials" | "motors"),
+        "lib" => {
+            let dirs = ["components", "materials", "motors", "bodies", "fonts"];
+            segs.len() == 1 || dirs.contains(&segs[1])
+        }
         top => !OUTPUT_DIRS.contains(&top),
     }
 }
@@ -268,8 +287,7 @@ pub fn read_project(root: &Path) -> std::io::Result<DiskProject> {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e),
             };
-            out.sources
-                .insert(rel, String::from_utf8_lossy(&bytes).into_owned());
+            out.sources.insert(rel, text::decode(&bytes));
         } else if is_lib_file(&rel) {
             match std::fs::read(root.join(&rel)) {
                 Ok(b) => {
@@ -297,6 +315,11 @@ mod tests {
             "configs/baseline.rw.toml",
             "sims/baseline.rw.json",
             "engines/main.rw.toml",
+            "parts/sled.part.toml",
+            "parts/parts.lock.toml",
+            "lib/bodies/battery.step",
+            // Not a name it can have: reported, not passed over.
+            "lib/bodies/Battery Pack.STP",
         ] {
             assert!(is_source(p), "{p}");
             assert!(!is_lib_file(p), "{p}");
@@ -306,6 +329,7 @@ mod tests {
             "lib/components/bt55.rw.toml",
             "lib/motors/RW_A8G.eng",
             "lib/motors/vendor/X.rse",
+            "lib/fonts/Inter.ttf",
         ] {
             assert!(is_lib_file(p), "{p}");
             assert!(!is_source(p), "{p}");
@@ -317,12 +341,18 @@ mod tests {
             "artifacts/plan.md",
             "artifacts/draft.rw.toml",
             "artifacts/notes/draft.rw.toml",
+            "artifacts/parts/sled.part.toml",
+            "sled.part.toml",
+            "parts/.sled.part.toml.rw-tmp-12",
             "parts/.fin_can.rw.toml.swp",
             "parts/.fin_can.rw.toml.rw-tmp-12",
             "rocket.rw.toml~",
             "notes.md",
             "lib/motors/PROVENANCE.md",
             "lib/other/x.rw.toml",
+            "lib/bodies/notes.md",
+            "lib/bodies/old/battery.step",
+            "lib/battery.step",
         ] {
             assert!(!is_relevant(p), "{p}");
         }
@@ -332,6 +362,7 @@ mod tests {
             "lib",
             "lib/materials",
             "lib/motors/vendor",
+            "lib/bodies",
         ] {
             assert!(may_hold_relevant(d), "{d}");
         }
@@ -405,6 +436,7 @@ mod tests {
         let ctx = rw_api::CallCtx {
             origin: rw_api::Origin::Cli,
             thread: None,
+            turn: None,
             tool_call: None,
             label: None,
         };

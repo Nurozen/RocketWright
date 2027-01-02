@@ -62,7 +62,7 @@ export type StatusSubject =
   /** Missing-inputs badge over a diagnostic list (liquid W200-249). */
   | { kind: "inputs"; diagnostics: readonly Diagnostic[] }
   /** Unsaved UI edits. */
-  | { kind: "draft"; ops: readonly PatchOp[] }
+  | { kind: "draft"; ops: readonly PatchOp[]; /** What is open beside it and not saved either. */ open?: number }
   /** One component: Modified when a draft op touches `/c/<id>`. */
   | { kind: "component"; id: string; ops: readonly PatchOp[] };
 
@@ -164,7 +164,7 @@ export function statusOf(subject: StatusSubject): StatusView {
     case "inputs":
       return ofInputs(subject.diagnostics) ?? view(S.checked);
     case "draft":
-      return subject.ops.length > 0 ? view(S.modified) : view(S.saved);
+      return subject.ops.length > 0 || (subject.open ?? 0) > 0 ? view(S.modified) : view(S.saved);
     case "component":
       return subject.ops.some((op) => opTouchesComponent(op, subject.id)) ? view(S.modified) : view(S.saved);
   }

@@ -17,14 +17,17 @@ import type { ViewId } from "@rw/contracts";
 import type { MarkMap } from "./marks.ts";
 import { SELECTION_TEAL } from "./materials.ts";
 import { crispOutline, loadStudioRig, readCanvas, STUDIO, STUDIO_RIG } from "./lighting.ts";
+import { NIGHT_BRIGHTNESS, type Look } from "./look.ts";
+import { dusk, isLit, NIGHT, NightView } from "./night.ts";
 import { analyzeOutput, type OutputProbe } from "./outputProbe.ts";
 import { freshCapture, nextRenderFrame } from "./renderFrame.ts";
 import { bakeStage, POOL_GRADIENT, STAGE_LOOK, type StageBake } from "./stage.ts";
-import { type AssemblyModel, pickPart } from "./scene.ts";
-import { alignOffset, fitPlacement, footprintClear, unionRect } from "./fit.ts";
-import { cameraBasis, fitDistance, isoTiltFor, viewPose, type Vec3, type ViewPose } from "./views.ts";
+import { type AssemblyModel, hitPart, pickPart } from "./scene.ts";
+import { alignOffset, FOCUS_SHARE, fitPlacement, focusPlacement, footprintClear, unionRect } from "./fit.ts";
+import { lightEdges, placingLight } from "./presets.ts";
+import { cameraBasis, fitDistance, isoTiltFor, reachToward, scaledDistance, viewPose, type Vec3, type ViewPose } from "./views.ts";
 import { explodeAt, ExplodeAnimator } from "./explodeAnim.ts";
-import { CAP_LAYER } from "../render/section.ts";
+import { CAP_LAYER, HATCH_PITCH_PX } from "../render/section.ts";
 import type { StillOutput, StillRequest } from "../render/still.ts";
 
 /**
@@ -43,12 +46,22 @@ export interface EngineState {
   view: ViewId;
   explode: number;
   section: boolean;
+  /** Where the section plane is (`PartStateInput.sectionAt`); absent: on the centre line. */
+  sectionAt?: number;
   showInternals: boolean;
   shadows: boolean;
   hidden: readonly string[];
   selected: readonly string[];
   /** Compare marks (M2.7): id → removed/changed/added, the rest dimmed; absent or null = normal look. */
   marks?: MarkMap | null;
+  /** Night lights the rocket by its own parts (`night.ts`); a rocket with no light of its own stays in the studio. */
+  look?: Look;
+  /** How bright those parts are drawn at Night, 0 to 1. */
+  brightness?: number;
+  /** Parts the section leaves whole (`PartStateInput.uncut`). */
+  uncut?: readonly string[];
+  /** Frame these, with what is next to them, and not the whole rocket; the preset gives the direction. Null: all of it, in either look. */
+  focus?: readonly string[] | null;
   /**
    * M3.2: ease a change of `explode` (Assembled/Exploded buttons, agent
    * requests) instead of jumping to it (slider drags). The camera eases
@@ -122,6 +135,8 @@ export const FIT_MARGIN: FitMargin = { left: 40, top: 28, right: 32, bottom: 40,
 const FIT_CLEARANCE = 14;
 /** Vertices sampled per mesh for the screen footprints. */
 const FOOTPRINT_SAMPLES = 600;
+/** Places looked at on a part's surface, about (`surfaceSpots`). */
+const SURFACE_SPOTS = 64;
 
 export class ViewportEngine {
   readonly scene = new THREE.Scene();
@@ -151,16 +166,34 @@ export class ViewportEngine {
   private readonly aoCamera = new THREE.PerspectiveCamera();
   private readonly outlineCamera = new THREE.PerspectiveCamera();
   private controls: OrbitControls | null = null;
+  /** The Night look, made when it is first asked for. */
+  private night: NightView | null = null;
+  /** It could not be made here: the plain scene is drawn in its place. */
+  private nightFailed = false;
+  private readonly sky = new THREE.HemisphereLight(0xe4ecf5, 0x1a1d21, STUDIO_RIG.hemisphere);
+  private readonly rim = new THREE.DirectionalLight(0xa9c8ff, STUDIO_RIG.rim);
+  /** From the viewer, into the cut: the rig lights the rocket's outside. */
+  private readonly front = new THREE.DirectionalLight(0xffffff, STUDIO_RIG.cutFill);
+  private environmentLight: number = STUDIO.envIntensity;
+  /** What the camera last framed. */
+  private readonly framedSphere = new THREE.Sphere();
+  private readonly points = new WeakMap<THREE.Object3D, { at: THREE.Matrix4; points: Float64Array }>();
   private readonly key = new THREE.DirectionalLight(0xfff8f0, STUDIO_RIG.key);
   private readonly ground: THREE.Mesh;
   /** The baked floor (`stage.ts`): the contact shadow (the light pool is a backdrop layer, `poolOnScreen`). */
   private readonly stageTexture = new THREE.DataTexture(new Uint8Array(STAGE_LOOK.resolution * STAGE_LOOK.resolution * 4), STAGE_LOOK.resolution, STAGE_LOOK.resolution, THREE.RGBAFormat, THREE.UnsignedByteType);
   /** Floor shadow strength (1 = the studio's; `setShadowOpacity`). */
   private readonly floorOpacity = uniform(1);
+  /** What is left of it from where the camera is (`syncCut`). */
+  private readonly floorFade = uniform(1);
+  /** Pitch of the hatch at the last framing (m). */
+  private hatch = 0.0035;
   /** World y of the floor (set when the camera frames). */
   private stageFloor: number | null = null;
   /** Parts moved, hid, or reframed since the last bake. */
   private stageDirty = true;
+  /** Whether the shadow was asked for at the last state. */
+  private shadows: boolean | null = null;
   /** The last bake (tests and the probe). */
   private stageBake: StageBake | null = null;
   private readonly raycaster = new THREE.Raycaster();
@@ -168,7 +201,9 @@ export class ViewportEngine {
   private readonly target = new THREE.Vector3();
   private readonly listeners = new Set<() => void>();
   private state: EngineState | null = null;
-  private framed: { view: ViewId; explode: number; model: AssemblyModel } | null = null;
+  private framed: { view: ViewId; explode: number; model: AssemblyModel; focus: string } | null = null;
+  /** The camera is where a person or an agent put it, and no longer where a framing did. */
+  private moved = false;
   /** M3.2 exploded-view tween (explodeAnim.ts) and the camera framings it eases between. */
   private readonly anim = new ExplodeAnimator();
   /** Camera framings at key times of the tween (piecewise-linear in t between them). */
@@ -190,14 +225,14 @@ export class ViewportEngine {
     this.camera.layers.enable(CAP_LAYER);
     this.raycaster.layers.enableAll();
     // No scene background: the canvas is transparent over the CSS viewport vignette (bg/viewport tokens).
-    this.scene.add(new THREE.HemisphereLight(0xe4ecf5, 0x1a1d21, STUDIO_RIG.hemisphere));
+    this.scene.add(this.sky);
     // The floor shadow is baked (`stage.ts`): the key light lights, it casts no shadow map.
     this.key.castShadow = false;
     this.scene.add(this.key, this.key.target);
-    const rim = new THREE.DirectionalLight(0xa9c8ff, STUDIO_RIG.rim);
-    rim.position.set(-3, 1.5, -2);
-    rim.castShadow = false;
-    this.scene.add(rim);
+    this.rim.position.set(-3, 1.5, -2);
+    this.rim.castShadow = false;
+    this.front.visible = false;
+    this.scene.add(this.rim, this.front, this.front.target);
     // Studio floor (BC5): a baked soft contact shadow on a quad under the model.
     this.stageTexture.magFilter = THREE.LinearFilter;
     this.stageTexture.minFilter = THREE.LinearFilter;
@@ -206,7 +241,7 @@ export class ViewportEngine {
     // Unlit black with the baked alpha (a basic material would pick up the studio environment).
     const floor = new THREE.NodeMaterial();
     floor.side = THREE.DoubleSide;
-    floor.fragmentNode = vec4(0, 0, 0, texture(this.stageTexture).a.mul(this.floorOpacity));
+    floor.fragmentNode = vec4(0, 0, 0, texture(this.stageTexture).a.mul(this.floorOpacity).mul(this.floorFade));
     // Drawn first and without depth writes, so parts that dip below the floor (fin tips) draw over it.
     // Normal blending, spelled out: in the opaque list three only blends `transparent` materials.
     floor.transparent = false;
@@ -248,8 +283,9 @@ export class ViewportEngine {
       try {
         // The studio rig (BC5): the panorama plus HDR softboxes; the procedural room is the fallback.
         this.scene.environment = await loadStudioRig();
+        this.environmentLight = STUDIO_RIG.envIntensity;
         this.scene.environmentIntensity = STUDIO_RIG.envIntensity;
-        if (this.model) boostGlass(this.model.root, this.scene.environment, STUDIO_RIG.glassReflection);
+        if (this.model) for (const g of drawnGroups(this.model)) boostGlass(g, this.scene.environment, STUDIO_RIG.glassReflection);
       } catch {
         try {
           this.scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
@@ -297,7 +333,13 @@ export class ViewportEngine {
       controls.target.copy(this.target);
       controls.update();
       controls.addEventListener("change", () => this.invalidate());
+      // A person's: `update` after a framing starts none.
+      const pose = () => [...this.camera.position.toArray(), ...this.camera.quaternion.toArray(), ...this.controls!.target.toArray()].join();
+      let before = "";
+      controls.addEventListener("start", () => (before = pose()));
+      controls.addEventListener("end", () => (this.moved ||= pose() !== before));
       this.controls = controls;
+      this.applyLook();
       this.applySelection();
       renderer.setAnimationLoop(() => this.tick());
     } catch (e) {
@@ -339,7 +381,9 @@ export class ViewportEngine {
     if (m) {
       m.setMarks(s.marks ?? null);
       const f = this.framed;
-      const reframe = f === null || f.model !== m || f.view !== s.view;
+      const turned = f === null || f.model !== m || f.view !== s.view;
+      if (turned) this.moved = false;
+      const reframe = turned || f.focus !== this.focusKey();
       if (!reframe && s.explodeAnimate === true && this.renderer !== null && target !== this.anim.target) {
         this.startExplodeTween(target);
       } else if (reframe || target !== this.anim.target || (s.explodeAnimate !== true && this.anim.running)) {
@@ -349,15 +393,55 @@ export class ViewportEngine {
         this.animT = 1;
       }
       if (m.apply(this.partState(this.anim.value))) this.stageDirty = true;
-      if (reframe) this.frame(s.view, false);
+      // A view that was not moved is the preset's, to the last digit.
+      if (reframe) this.frame(s.view, !turned && this.moved);
       else if (!this.anim.running && this.framed?.explode !== m.explode) this.frame(s.view, true);
     } else {
       this.anim.jump(target);
     }
-    if (this.ground.visible !== s.shadows) this.stageDirty = true;
-    this.ground.visible = s.shadows;
+    if (this.shadows !== s.shadows) this.stageDirty = true;
+    this.shadows = s.shadows;
+    this.ground.visible = s.shadows && this.look() === "studio";
+    this.applyLook();
     this.applySelection();
     this.invalidate();
+  }
+
+  /** The look on screen: the one asked for, or the studio while nothing of the rocket gives off light. */
+  look(): Look {
+    return this.state?.look === "night" && isLit(this.model) ? "night" : "studio";
+  }
+
+  /** How many of the rocket's lights are on. */
+  lamps(): number {
+    return this.night?.lit() ?? 0;
+  }
+
+  /** Sets what the two looks share. The studio's side is what it is without a Night. */
+  private applyLook(): void {
+    const on = this.look() === "night";
+    if (on && this.night === null && !this.nightFailed && this.renderer !== null) {
+      try {
+        this.night = new NightView(this.renderer, this.scene, { view: this.camera, opaque: this.aoCamera, outline: this.outlineCamera }, this.stageTexture);
+        this.stageDirty = true;
+      } catch {
+        this.nightFailed = true;
+      }
+    }
+    this.sky.intensity = STUDIO_RIG.hemisphere * (on ? NIGHT.hemisphere : 1);
+    this.key.intensity = STUDIO_RIG.key * (on ? NIGHT.key : 1);
+    this.rim.intensity = STUDIO_RIG.rim * (on ? NIGHT.rim : 1);
+    this.scene.environmentIntensity = this.environmentLight * (on ? NIGHT.environment : 1);
+    if (this.model)
+      for (const g of drawnGroups(this.model)) {
+        dimGlass(g, on ? NIGHT.glass : 1);
+        lightEdges(g, !on && this.model.section ? 1 : 0);
+        placingLight(g, !on && this.model.section && (this.state?.uncut ?? []).length > 0);
+        dusk(g, on);
+      }
+    this.front.visible = !on && this.model?.section === true;
+    this.model?.showLamps(!on && this.model.section);
+    this.night?.set(this.model, on ? (this.state?.brightness ?? NIGHT_BRIGHTNESS) : null);
   }
 
   resize(w: number, h: number, insetRight = this.insetRight): void {
@@ -395,7 +479,8 @@ export class ViewportEngine {
    */
   poolOnScreen(): PoolScreen | null {
     const b = this.stageBake;
-    if (!b || !this.ground.visible || this.stageFloor === null) return null;
+    // At Night the floor is lit by the rocket, in the picture itself.
+    if (!b || !this.ground.visible || this.stageFloor === null || this.floorFade.value < 0.5) return null;
     const y = this.stageFloor;
     const c = this.project(new THREE.Vector3(b.pool.cx, y, b.pool.cz));
     if (c.z > 1) return null;
@@ -422,7 +507,7 @@ export class ViewportEngine {
   /** Parts the outline pass currently draws (empty without a render pipeline). */
   outlinedParts(): string[] {
     const ids = new Set<string>();
-    for (const o of this.outlinePass?.selectedObjects ?? []) {
+    for (const o of this.drawing()?.outline.selectedObjects ?? []) {
       const id = this.model?.partOf(o);
       if (id) ids.add(id);
     }
@@ -446,7 +531,7 @@ export class ViewportEngine {
 
   /** Whether the studio floor (contact shadow, and with it the light pool) shows. */
   shadowsOn(): boolean {
-    return this.ground.visible;
+    return this.shadows === true;
   }
 
   /** Canvas size in CSS px. */
@@ -459,6 +544,43 @@ export class ViewportEngine {
     if (!this.model) return null;
     const ndc = { x: (x / this.size.w) * 2 - 1, y: -(y / this.size.h) * 2 + 1 };
     return pickPart(this.model, this.camera, ndc, this.raycaster);
+  }
+
+  /** The parts seen under canvas px, nearest first: the clear ones, and the first that is not. */
+  seenAt(x: number, y: number): string[] {
+    const m = this.model;
+    if (!m) return [];
+    const ndc = { x: (x / this.size.w) * 2 - 1, y: -(y / this.size.h) * 2 + 1 };
+    const out = new Set<string>();
+    for (;;) {
+      const id = hitPart(m, this.camera, ndc, this.raycaster, out)?.id;
+      if (id === undefined) break;
+      out.add(id);
+      if (m.parts.get(id)?.look.clear !== true) break;
+    }
+    return [...out];
+  }
+
+  /** The nearest surface under canvas px, in the body frame as the rocket is put together (`mates.ts`). */
+  surfaceAt(x: number, y: number, skip: ReadonlySet<string>): { id: string; point: THREE.Vector3; normal: THREE.Vector3; distance: number } | null {
+    const m = this.model;
+    if (!m) return null;
+    const found = hitPart(m, this.camera, { x: (x / this.size.w) * 2 - 1, y: -(y / this.size.h) * 2 + 1 }, this.raycaster, skip);
+    if (found === null) return null;
+    const { id, hit } = found;
+    const back = m.body.matrixWorld.clone().invert();
+    const normal = (hit.face?.normal ?? new THREE.Vector3(0, 0, 1)).clone().transformDirection(hit.object.matrixWorld).transformDirection(back);
+    return { id, point: hit.point.clone().applyMatrix4(back).sub(m.parts.get(id)!.node.position), normal, distance: hit.distance };
+  }
+
+  /** Where a body-frame point of part `id` is on the canvas, wherever the exploded view has moved the part; null when it is not shown. */
+  see(id: string, point: THREE.Vector3): { x: number; y: number; distance: number } | null {
+    const m = this.model;
+    const part = m?.parts.get(id);
+    if (!m || !part?.node.visible) return null;
+    const world = point.clone().add(part.node.position).applyMatrix4(m.body.matrixWorld);
+    const s = this.project(world);
+    return s.z > 1 ? null : { x: s.x, y: s.y, distance: this.camera.position.distanceTo(world) };
   }
 
   /** World point -> canvas px (y down); `z > 1` means behind the camera. */
@@ -514,7 +636,7 @@ export class ViewportEngine {
     }
     for (const part of sources) {
       if (!part.node.visible) continue;
-      box.setFromObject(part.node, true);
+      if (m.partBounds(part.id, box) === null) box.setFromObject(part.node, true);
       if (box.isEmpty()) continue;
       const a = this.project(new THREE.Vector3(box.min.x, (box.min.y + box.max.y) / 2, (box.min.z + box.max.z) / 2));
       const b = this.project(new THREE.Vector3(box.max.x, (box.min.y + box.max.y) / 2, (box.min.z + box.max.z) / 2));
@@ -522,25 +644,20 @@ export class ViewportEngine {
       const bins = Array.from({ length: n }, () => [Infinity, Infinity, -Infinity, -Infinity]);
       const span = box.max.x - box.min.x;
       let sampled = 0;
-      part.node.updateWorldMatrix(true, true);
-      for (const mesh of part.meshes) {
-        const pos = mesh.geometry.getAttribute("position");
-        if (!pos || pos.count === 0) continue;
-        const stride = Math.max(1, Math.ceil(pos.count / FOOTPRINT_SAMPLES));
-        for (let i = 0; i < pos.count; i += stride) {
-          p.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
-          const k = span > 1e-9 ? Math.min(n - 1, Math.max(0, Math.floor(((p.x - box.min.x) / span) * n))) : 0;
-          p.project(this.camera);
-          if (p.z > 1) continue;
-          const sx = ((p.x + 1) / 2) * W;
-          const sy = ((1 - p.y) / 2) * H;
-          const bin = bins[k]!;
-          bin[0] = Math.min(bin[0]!, sx);
-          bin[1] = Math.min(bin[1]!, sy);
-          bin[2] = Math.max(bin[2]!, sx);
-          bin[3] = Math.max(bin[3]!, sy);
-          sampled++;
-        }
+      const points = this.pointsOf(part.node, part.meshes);
+      for (let i = 0; i < points.length; i += 3) {
+        p.fromArray(points, i);
+        const k = span > 1e-9 ? Math.min(n - 1, Math.max(0, Math.floor(((p.x - box.min.x) / span) * n))) : 0;
+        p.project(this.camera);
+        if (p.z > 1) continue;
+        const sx = ((p.x + 1) / 2) * W;
+        const sy = ((1 - p.y) / 2) * H;
+        const bin = bins[k]!;
+        bin[0] = Math.min(bin[0]!, sx);
+        bin[1] = Math.min(bin[1]!, sy);
+        bin[2] = Math.max(bin[2]!, sx);
+        bin[3] = Math.max(bin[3]!, sy);
+        sampled++;
       }
       if (sampled > 0) {
         for (const [x0, y0, x1, y1] of bins)
@@ -563,6 +680,54 @@ export class ViewportEngine {
       }
     }
     return out;
+  }
+
+  /** Places on the surface of a part (canvas px), in view or behind others: the middles of some of its triangles. */
+  surfaceSpots(id: string): { x: number; y: number }[] {
+    const part = this.model?.parts.get(id);
+    if (part === undefined) return [];
+    part.node.updateWorldMatrix(true, true);
+    const out: { x: number; y: number }[] = [];
+    const p = new THREE.Vector3();
+    for (const mesh of part.meshes) {
+      const g = mesh.geometry as THREE.BufferGeometry;
+      const pos = g.getAttribute("position");
+      const count = g.index?.count ?? pos?.count ?? 0;
+      const step = 3 * Math.max(1, Math.ceil(count / 3 / Math.max(8, SURFACE_SPOTS / part.meshes.length)));
+      for (let i = 0; i + 2 < count; i += step) {
+        p.set(0, 0, 0);
+        for (let k = i; k < i + 3; k++) {
+          const v = g.index ? g.index.getX(k) : k;
+          p.x += pos!.getX(v) / 3;
+          p.y += pos!.getY(v) / 3;
+          p.z += pos!.getZ(v) / 3;
+        }
+        const s = this.project(p.applyMatrix4(mesh.matrixWorld));
+        if (s.z <= 1 && s.x >= 0 && s.y >= 0 && s.x <= this.size.w && s.y <= this.size.h) out.push({ x: s.x, y: s.y });
+      }
+    }
+    return out;
+  }
+
+  /** Some of the vertices of `meshes` in the world, kept while `node` stays where it is: an orbit asks with every frame and moves nothing. */
+  private pointsOf(node: THREE.Object3D, meshes: readonly THREE.Mesh[]): Float64Array {
+    node.updateWorldMatrix(true, true);
+    const known = this.points.get(node);
+    if (known?.at.equals(node.matrixWorld)) return known.points;
+    const out: number[] = [];
+    const p = new THREE.Vector3();
+    for (const mesh of meshes) {
+      const pos = mesh.geometry.getAttribute("position");
+      if (!pos || pos.count === 0) continue;
+      const stride = Math.max(1, Math.ceil(pos.count / FOOTPRINT_SAMPLES));
+      for (let i = 0; i < pos.count; i += stride) {
+        p.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        out.push(p.x, p.y, p.z);
+      }
+    }
+    const points = new Float64Array(out);
+    this.points.set(node, { at: node.matrixWorld.clone(), points });
+    return points;
   }
 
   /**
@@ -611,7 +776,7 @@ export class ViewportEngine {
       part.node.updateWorldMatrix(true, true);
       const s = span.get(anchor) ?? [Infinity, -Infinity];
       for (const mesh of part.meshes) {
-        let drawn = !Array.isArray(mesh.material) && (mesh.material as THREE.Material).visible;
+        let drawn = [mesh.material as THREE.Material | THREE.Material[]].flat().some((m) => m.visible);
         mesh.traverseAncestors((a) => (drawn &&= a.visible));
         if (!drawn || !mesh.visible) continue;
         const pos = mesh.geometry.getAttribute("position");
@@ -695,7 +860,17 @@ export class ViewportEngine {
     const rect = { x: mg.left, y: mg.top, w: Math.max(40, W - mg.left - right), h: Math.max(40, H - mg.top - mg.bottom) };
     const camRight = new THREE.Vector3();
     const camUp = new THREE.Vector3();
+    /** How much nearer than the target the parts named come (all of them: null). */
+    const reachOf = (ids: ReadonlySet<string> | null): number => {
+      const b = new THREE.Box3();
+      if (ids === null) b.copy(box);
+      else for (const id of ids) b.union(m.partBounds(id) ?? new THREE.Box3());
+      if (b.isEmpty()) return 0;
+      const size = b.getSize(new THREE.Vector3());
+      return b.getCenter(new THREE.Vector3()).sub(target).dot(dir) + reachToward([dir.x, dir.y, dir.z], [size.x, size.y, size.z]);
+    };
     // Scale and centre on the projected footprint (a few rounds converge under perspective).
+    const reach = reachOf(null);
     for (let i = 0; i < 5; i++) {
       const b = unionRect(this.partFootprints(16));
       if (!b) break;
@@ -703,8 +878,35 @@ export class ViewportEngine {
       camRight.setFromMatrixColumn(this.camera.matrixWorld, 0);
       camUp.setFromMatrixColumn(this.camera.matrixWorld, 1);
       target.addScaledVector(camRight, (b.x + b.w / 2 - W / 2) * worldPerPx).addScaledVector(camUp, -(b.y + b.h / 2 - H / 2) * worldPerPx);
-      dist /= Math.min(rect.w / b.w, rect.h / b.h);
+      dist = scaledDistance(dist, Math.min(rect.w / b.w, rect.h / b.h), reach);
       place();
+    }
+    const focus = this.focusIds();
+    const near = (n: number) => this.partFootprints(n).filter((r) => focus.has(r.id));
+    if (focus.size > 0) {
+      // On what is in focus instead, as large as its share of the view.
+      const nearest = reachOf(focus);
+      for (let i = 0; i < 6; i++) {
+        const b = unionRect(near(16));
+        if (!b) break;
+        const worldPerPx = (2 * dist * Math.tan((this.camera.fov * Math.PI) / 360)) / H;
+        camRight.setFromMatrixColumn(this.camera.matrixWorld, 0);
+        camUp.setFromMatrixColumn(this.camera.matrixWorld, 1);
+        target.addScaledVector(camRight, (b.x + b.w / 2 - W / 2) * worldPerPx).addScaledVector(camUp, -(b.y + b.h / 2 - H / 2) * worldPerPx);
+        dist = scaledDistance(dist, Math.min((FOCUS_SHARE.w * rect.w) / b.w, (FOCUS_SHARE.h * rect.h) / b.h), nearest);
+        place();
+      }
+      const plan = focusPlacement(near(24), this.partFootprints(24), rect, { w: W, h: H }, this.occluders, FIT_CLEARANCE);
+      dist /= plan.scale;
+      place();
+      const b = unionRect(near(24));
+      if (b) {
+        const [tx, ty] = alignOffset(b, rect, plan.ax, plan.ay);
+        this.camera.setViewOffset(W, H, -tx, -ty, W, H);
+        this.camera.updateProjectionMatrix();
+      }
+      this.settle(view, target, m, sphere);
+      return;
     }
     // Largest scale and an alignment in the rect clear of the occluders (fit.ts), then verify on the real projection.
     let offset = { x: 0, y: 0 };
@@ -734,18 +936,62 @@ export class ViewportEngine {
       this.camera.setViewOffset(W, H, offset.x, offset.y, W, H);
       this.camera.updateProjectionMatrix();
     }
+    this.settle(view, target, m, sphere);
+  }
+
+  /** Ends a framing: what the camera turns about, the floor under the rocket, and the hatch at the size it is now drawn. */
+  private settle(view: ViewId, target: THREE.Vector3, m: AssemblyModel, sphere: THREE.Sphere): void {
     this.target.copy(target);
     if (this.controls) {
       this.controls.target.copy(target);
       this.controls.update();
     }
     this.placeStage(m.bounds(new THREE.Box3()), sphere);
-    this.framed = { view, explode: m.explode, model: m };
+    this.hatch = HATCH_PITCH_PX * this.metresPerPx();
+    this.framed = { view, explode: m.explode, model: m, focus: this.focusKey() };
+  }
+
+  private metresPerPx(): number {
+    return (2 * this.camera.position.distanceTo(this.target) * Math.tan((this.camera.fov * Math.PI) / 360)) / this.size.h;
+  }
+
+  /** The parts in focus that are on the model and shown. */
+  private focusIds(): Set<string> {
+    return new Set((this.state?.focus ?? []).filter((id) => this.model?.isVisible(id) === true));
+  }
+
+  /** What a framing is for: with another one the camera frames again. The look is no part of it: Night is the same view in the dark. */
+  private focusKey(): string {
+    return [...this.focusIds()].sort().join();
+  }
+
+  /** What of the rocket's length the view shows, seen from the side or from above (m from the nose tip); null from elsewhere. */
+  span(): [number, number] | null {
+    if (Math.abs(this.axisOnScreen()[0]) < 0.99 || this.model === null) return null;
+    const [a, b] = [this.project(new THREE.Vector3(0, 0, 0)).x, this.project(new THREE.Vector3(1, 0, 0)).x];
+    if (!(Math.abs(b - a) > 1e-6)) return null;
+    const at = (x: number) => (x - a) / (b - a);
+    return [Math.min(at(0), at(this.size.w)), Math.max(at(0), at(this.size.w))];
   }
 
   /** Screen rectangles (canvas px) the fit keeps the model clear of. */
   setOccluders(rects: readonly { x: number; y: number; w: number; h: number }[]): void {
     this.occluders = rects.map((r) => ({ ...r }));
+  }
+
+  /**
+   * `setOccluders` for what has just changed its size over the view: what now
+   * lies over the model has it framed again, clear of it. Nothing moves for an
+   * overlay that only got smaller, nor in a view the person has moved.
+   */
+  makeWay(rects: readonly { x: number; y: number; w: number; h: number }[]): void {
+    this.setOccluders(rects);
+    if (this.model === null || this.state === null || this.framed === null || this.moved || this.anim.running) return;
+    const { w, h } = this.size;
+    const seen = this.partFootprints(24).filter((r) => r.x < w && r.x + r.w > 0 && r.y < h && r.y + r.h > 0);
+    if (footprintClear(seen, 0, 0, this.occluders, 0)) return;
+    this.frame(this.state.view, false);
+    this.invalidate();
   }
 
   /**
@@ -768,7 +1014,8 @@ export class ViewportEngine {
       this.controls.target.copy(this.target);
       this.controls.update();
     }
-    if (this.model && this.state) this.framed = { view: this.state.view, explode: this.model.explode, model: this.model };
+    if (this.model && this.state) this.framed = { view: this.state.view, explode: this.model.explode, model: this.model, focus: this.focusKey() };
+    this.moved = true;
     this.invalidate();
   }
 
@@ -858,12 +1105,11 @@ export class ViewportEngine {
    * task). Null without a render pipeline.
    */
   async probeOutput(): Promise<OutputProbe | null> {
-    if (!this.renderer || !this.pipeline || !this.outlinePass) return null;
-    const pipeline = this.pipeline;
-    const o = this.outlinePass;
+    if (!this.renderer || this.drawing() === null) return null;
+    const { pipeline, outline: o } = this.drawing()!;
     const render = async () => {
       await this.freshFrame();
-      if (this.stageDirty && this.ground.visible) this.bakeStage();
+      if (this.stageDirty && this.floorShows()) this.bakeStage();
       this.syncCameras();
       pipeline.render();
       return readCanvas(this.canvas);
@@ -901,6 +1147,7 @@ export class ViewportEngine {
       this.renderer.dispose();
     }
     this.pipeline?.dispose();
+    this.night?.dispose();
     this.model?.dispose();
   }
 
@@ -910,7 +1157,7 @@ export class ViewportEngine {
    * output). Null without the pipeline.
    */
   async probeAO(): Promise<{ darkened: number; meanDelta: number; maxDelta: number } | null> {
-    if (!this.renderer || !this.pipeline || !this.aoStrength) return null;
+    if (!this.renderer || !this.pipeline || !this.aoStrength || this.look() === "night") return null;
     const pipeline = this.pipeline;
     const strength = this.aoStrength;
     const luma = (d: Uint8ClampedArray, i: number) => 0.2126 * d[i]! + 0.7152 * d[i + 1]! + 0.0722 * d[i + 2]!;
@@ -972,15 +1219,16 @@ export class ViewportEngine {
     const m = this.model;
     if (!this.renderer || !m) return null;
     const was = m.caps.cap.visible;
+    const show = (on: boolean) => m.caps.caps.forEach((c) => (c.visible = on));
     this.probing = true;
     try {
       // Each render in a new render-loop frame, so the scene pass redraws with the cap toggled (B7e).
       await this.freshFrame();
-      m.caps.cap.visible = was;
+      show(was);
       this.renderFrame();
       const on = readCanvas(this.canvas);
       await this.freshFrame();
-      m.caps.cap.visible = false;
+      show(false);
       this.renderFrame();
       const off = readCanvas(this.canvas);
       let n = 0;
@@ -990,7 +1238,7 @@ export class ViewportEngine {
       }
       return n;
     } finally {
-      m.caps.cap.visible = was;
+      show(was);
       this.probing = false;
       this.invalidate();
     }
@@ -998,13 +1246,42 @@ export class ViewportEngine {
 
   // ---- internals --------------------------------------------------------------
 
+  /** The pipeline of the look on screen, with its selection outline; null where none could be made. */
+  private drawing(): { pipeline: THREE.RenderPipeline; outline: ReturnType<typeof outline> } | null {
+    if (this.look() === "night") return this.night;
+    return this.pipeline && this.outlinePass ? { pipeline: this.pipeline, outline: this.outlinePass } : null;
+  }
+
+  /** Whether the floor's shadow is drawn, in either look. */
+  private floorShows(): boolean {
+    return this.ground.visible || this.night?.floor.visible === true;
+  }
+
   /** Renders one frame through the pipeline (or plainly), with the helper cameras synced. */
   private renderFrame(): void {
     if (!this.renderer) return;
-    if (this.stageDirty && this.ground.visible) this.bakeStage();
+    // Asked for before there was a renderer to make it with.
+    if (this.night === null && this.look() === "night") this.applyLook();
+    if (this.stageDirty && this.look() === "night") this.night?.moved();
+    if (this.stageDirty && this.floorShows()) this.bakeStage();
     this.syncCameras();
-    if (this.pipeline) this.pipeline.render();
+    this.syncCut();
+    const drawing = this.drawing();
+    if (drawing) drawing.pipeline.render();
     else this.renderer.render(this.scene, this.camera);
+  }
+
+  /** What of a cut rocket's picture goes with the camera: the light into it, and the hatch, which keeps its lines through a turn and takes others when the view has come twice as near. */
+  private syncCut(): void {
+    const back = this.camera.getWorldDirection(new THREE.Vector3()).negate();
+    // Seen along the floor, the shadow is a line across the picture.
+    this.floorFade.value = THREE.MathUtils.smoothstep(Math.abs(back.y), 0.03, 0.16);
+    if (this.model?.section !== true) return;
+    this.front.position.copy(this.target).add(back);
+    this.front.target.position.copy(this.target);
+    this.front.target.updateMatrixWorld();
+    const now = HATCH_PITCH_PX * this.metresPerPx();
+    this.model.caps.setPitch(this.hatch * 2 ** Math.round(Math.log2(now / this.hatch)));
   }
 
   private syncCameras(): void {
@@ -1021,7 +1298,7 @@ export class ViewportEngine {
 
   private partState(explode: number) {
     const s = this.state;
-    return { explode, hidden: s?.hidden ?? [], showInternals: s?.showInternals ?? false, section: s?.section ?? false };
+    return { explode, hidden: s?.hidden ?? [], showInternals: s?.showInternals ?? false, section: s?.section ?? false, sectionAt: s?.sectionAt ?? 0, uncut: s?.uncut ?? [] };
   }
 
   private camPose(): CamPose {
@@ -1108,6 +1385,7 @@ export class ViewportEngine {
 
   private placeStage(box: THREE.Box3, sphere: THREE.Sphere): void {
     const r = sphere.radius;
+    this.framedSphere.copy(sphere);
     // The floor sits a little under the body (`contactFloor`), not under the fin tips,
     // so the shadow pools under the model instead of a fin-span lower (a detached diagonal copy).
     this.stageFloor = this.floorFor && this.model ? this.floorFor(box, this.model) : this.model ? contactFloor(this.model, box) : box.min.y;
@@ -1126,9 +1404,10 @@ export class ViewportEngine {
     const m = this.model;
     if (!m || this.stageFloor === null) return;
     m.root.updateMatrixWorld(true);
-    const tris = drawnTriangles(m.root, STAGE_MAX_TRIANGLES);
+    const tris = drawnTriangles(drawnGroups(m), STAGE_MAX_TRIANGLES);
     const bake = bakeStage(tris, this.stageFloor, Math.max(1e-3, this.shadowRadiusFor ? this.shadowRadiusFor(m) : m.plan.diameter / 2));
     this.stageBake = bake;
+    if (!bake || this.shadows !== true) this.night?.place(this.stageFloor, this.framedSphere, null);
     if (!bake) return;
     const { grid } = bake;
     const tex = this.stageTexture;
@@ -1137,6 +1416,7 @@ export class ViewportEngine {
     this.ground.position.set(grid.x0 + (grid.nx * grid.cell) / 2, this.stageFloor, grid.z0 + (grid.nz * grid.cell) / 2);
     this.ground.scale.set(grid.nx * grid.cell, grid.nz * grid.cell, 1);
     this.ground.updateMatrixWorld(true);
+    if (this.shadows === true) this.night?.place(this.stageFloor, this.framedSphere, { x: grid.x0, z: grid.z0, w: grid.nx * grid.cell, d: grid.nz * grid.cell });
   }
 
   /** Optical centre shifted left by half the right inset (the model centres in the free area). */
@@ -1147,7 +1427,7 @@ export class ViewportEngine {
   }
 
   private applySelection(): void {
-    if (!this.outlinePass || !this.model || !this.state) return;
+    if (!this.model || !this.state) return;
     const sel = new Set(this.state.selected);
     const objs: THREE.Object3D[] = [];
     for (const p of this.model.parts.values()) if (sel.has(p.id) && p.node.visible) objs.push(...p.meshes);
@@ -1155,12 +1435,16 @@ export class ViewportEngine {
   }
 
   private setOutlined(objs: THREE.Object3D[]): void {
-    if (!this.outlinePass) return;
-    this.outlinePass.selectedObjects = objs;
-    if (this.outlineOn) this.outlineOn.value = objs.length > 0 ? 1 : 0;
+    for (const [pass, on] of [
+      [this.outlinePass, this.outlineOn],
+      [this.night?.outline ?? null, this.night?.outlineOn ?? null],
+    ] as const) {
+      if (pass) pass.selectedObjects = objs;
+      if (on) on.value = objs.length > 0 ? 1 : 0;
+    }
   }
 
-  private invalidate(): void {
+  invalidate(): void {
     this.dirty = true;
     // Without a render loop, listeners still need to hear about the change.
     if (this.renderer === null && !this.disposed) queueMicrotask(() => this.notify());
@@ -1178,7 +1462,14 @@ export class ViewportEngine {
     try {
       this.renderFrame();
     } catch (e) {
-      if (this.pipeline) {
+      if (this.night !== null && this.look() === "night") {
+        // As below: the dark scene without the glow.
+        this.night.dispose();
+        this.scene.remove(this.night.floor);
+        this.night = null;
+        this.nightFailed = true;
+        this.dirty = true;
+      } else if (this.pipeline) {
         // Keep the plain scene render if the post pipeline cannot compile here.
         this.pipeline = null;
         this.outlinePass = null;
@@ -1210,6 +1501,9 @@ export function contactFloor(model: AssemblyModel, all: THREE.Box3): number {
   return median - Math.abs(median) * STUDIO_RIG.floorGap;
 }
 
+/** What of the model draws parts: those the section cuts, and those it leaves whole. */
+const drawnGroups = (m: AssemblyModel): THREE.Object3D[] => [m.root, m.whole];
+
 /**
  * Scales the environment reflection of clear glass under `root` (once per
  * material): the studio rig's room is darker than the panorama, and the bay
@@ -1231,6 +1525,22 @@ export function boostGlass(root: THREE.Object3D, env: THREE.Texture | null, gain
   });
 }
 
+/** The share of the clear glass's reflections that shows (`boostGlass` sets the whole; without it the scene's environment does). */
+function dimGlass(root: THREE.Object3D, share: number): void {
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    for (const m of (Array.isArray(o.material) ? o.material : [o.material]) as THREE.MeshPhysicalNodeMaterial[]) {
+      const base = m.userData["rwGlassEnv"] as number | undefined;
+      if (base !== undefined) m.envMapIntensity = base * STUDIO_RIG.glassReflection * share;
+      if (m.userData["rwClear"] !== true) continue;
+      // The end of a clear tube lies on the face of the part it stands against. In the dark one of the two is lit
+      // and the other is not, and a line of dots runs round the joint: the face behind the glass is the one drawn.
+      m.polygonOffset = share < 1;
+      m.polygonOffsetFactor = m.polygonOffsetUnits = share < 1 ? 1 : 0;
+    }
+  });
+}
+
 /**
  * Puts every opaque mesh under `root` on the GTAO layer as well (M3.1): clear
  * transmissive parts, the section writers, and the cap stay off it.
@@ -1248,11 +1558,11 @@ export function markAoLayer(root: THREE.Object3D): void {
 const STAGE_MAX_TRIANGLES = 120_000;
 
 /**
- * World-space triangles (9 floats each) of every mesh under `root` that is
+ * World-space triangles (9 floats each) of every mesh under `roots` that is
  * drawn: visible up the chain, with a visible material. Clear glass and the
  * section writers are skipped (the bay's contents and caps cast instead).
  */
-export function drawnTriangles(root: THREE.Object3D, maxTriangles = STAGE_MAX_TRIANGLES): Float32Array {
+export function drawnTriangles(roots: THREE.Object3D | readonly THREE.Object3D[], maxTriangles = STAGE_MAX_TRIANGLES): Float32Array {
   const meshes: { mesh: THREE.Mesh; count: number }[] = [];
   let total = 0;
   const visit = (o: THREE.Object3D) => {
@@ -1270,7 +1580,7 @@ export function drawnTriangles(root: THREE.Object3D, maxTriangles = STAGE_MAX_TR
     }
     for (const c of o.children) visit(c);
   };
-  visit(root);
+  for (const root of [roots].flat() as THREE.Object3D[]) visit(root);
   const step = Math.max(1, Math.ceil(total / Math.max(1, maxTriangles)));
   const out = new Float32Array(Math.ceil(total / step) * 9 + 9 * meshes.length);
   let n = 0;

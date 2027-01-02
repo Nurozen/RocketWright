@@ -6,13 +6,14 @@
 #                              templates built in; OpenCascade linked statically, or with
 #                              RW_OCCT_LINK=shared its libraries beside it in bin/)
 #   bin/rw -> rocketwright
+#   bin/rw-cad-worker          the CAD kernel's program, which the CLI finds beside itself
 #   bin/rocketwright-render    launcher for the unsigned renderer app below
 #   lib/RocketWright Render.app  electron-builder --dir build of apps/desktop/src/render-main.ts
 #                              with the web bundle at Contents/Resources/app/web
 #   share/rocketwright/cea/    thermo.lib + trans.lib, the relocatable NASA CEA databases the
 #                              binary finds beside itself (`<bin>/../share/rocketwright/cea/`),
 #                              so non-tabulated propellants (CEA species such as "N2O(L)") work
-#   docs/                      docs/agents/{rocketwright-model,SKILL,diagnostics}.md
+#   docs/                      docs/agents/{rocketwright-model,custom-parts,SKILL,diagnostics}.md
 #   data/                      `A simple model rocket.ork` (copied from ../openrocket at build
 #                              time), case1-generic.ork (the cached variant,
 #                              tests/oracle/cache/), case1-generic.json (the golden)
@@ -25,7 +26,7 @@
 # gitignored). Any missing input fails the build, naming the file. Last, scripts/kit/test-kit.sh
 # designs a custom N2O(L)/IPA(L) engine with the kit binary through native CEA and
 # exports a STEP part.
-# Needs gfortran and cmake (the CEA build; docs/dev/environment.md) and the
+# Needs the CAD worker `make cad-worker` builds, gfortran and cmake (the CEA build; docs/dev/environment.md) and the
 # OpenCascade install `make occt` builds (RW_OCCT_ROOT and RW_OCCT_LINK, as
 # crates/rw-occt-sys reads them).
 #
@@ -39,6 +40,7 @@
 #                      which has no OpenRocket checkout and no oracle cache)
 #   RW_OCCT_ROOT       the OpenCascade install root (default third_party/occt/install)
 #   RW_OCCT_LINK       static (default) or shared (R9.9: libraries staged beside bin/)
+#   RW_PACKAGE_CAD_WORKER  the CAD worker to ship (default: `make cad-worker`'s build)
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
@@ -75,7 +77,7 @@ if [ "$no_data" != 1 ]; then
   [ -f "$variant" ] || missing+=("$variant (the cached generic-curve variant; \`make parity\` or the oracle regenerates it; or RW_KIT_NO_DATA=1)")
   [ -f "$golden" ] || missing+=("$golden")
 fi
-for f in rocketwright-model.md SKILL.md diagnostics.md; do
+for f in rocketwright-model.md custom-parts.md SKILL.md diagnostics.md; do
   [ -f "$root/docs/agents/$f" ] || missing+=("$root/docs/agents/$f")
 done
 for f in LICENSE NOTICE.md LICENSES third_party/cea/LICENSE.txt third_party/cea/NOTICE.txt; do
@@ -94,6 +96,9 @@ case "$occt_link" in
 esac
 [ -f "$occt_root/$occt_link/include/opencascade/Standard_Version.hxx" ] \
   || missing+=("$occt_root/$occt_link (the OpenCascade install for --features step: make occt OCCT_KINDS=$occt_link)")
+# Not built here: compiling the kernel can take hours.
+cad_worker=${RW_PACKAGE_CAD_WORKER:-${CARGO_TARGET_DIR:-$root/cad/target}/release/rw-cad-worker}
+[ -x "$cad_worker" ] || missing+=("$cad_worker (the CAD worker: make cad-worker, or set RW_PACKAGE_CAD_WORKER)")
 if [ ${#missing[@]} -gt 0 ]; then
   printf 'make kit: missing input:\n' >&2
   printf '  %s\n' "${missing[@]}" >&2
@@ -112,6 +117,8 @@ bin=$tmp/rocketwright
 cp "$target/release/rocketwright" "$bin"
 case "$("$bin" --version)" in *cea*) ;; *) die "$bin was not built with native CEA ($("$bin" --version))" ;; esac
 case "$("$bin" --version)" in *step*) ;; *) die "$bin was not built with the STEP backend ($("$bin" --version))" ;; esac
+# Before the slow part: a worker made from another pin would be refused.
+RW_CAD_WORKER="$cad_worker" "$bin" cad doctor || die "$cad_worker does not work with this build"
 
 # ---- renderer app (D20: unsigned electron-builder --dir) ----------------------------------
 app_out=$out/lib/$app_name.app
@@ -180,6 +187,7 @@ cp -R "$root/LICENSES" "$out/LICENSES"
 cp "$root/third_party/cea/LICENSE.txt" "$out/LICENSES/NASA-CEA-Apache-2.0.txt"
 cp "$root/third_party/cea/NOTICE.txt" "$out/LICENSES/NASA-CEA-NOTICE.txt"
 cp "$bin" "$out/bin/rocketwright"
+cp "$cad_worker" "$out/bin/rw-cad-worker"
 if [ "$occt_link" = shared ]; then
   # The libraries the binary loads, beside it, and its run path left relative
   # only; fails on a statically linked binary.
@@ -205,7 +213,7 @@ kit=$(cd "$(dirname "$self")/.." && pwd -P)
 exec env -u ELECTRON_RUN_AS_NODE "$kit/lib/RocketWright Render.app/Contents/MacOS/RocketWright Render" "$@" -ApplePersistenceIgnoreState YES
 SH
 chmod 755 "$out/bin/rocketwright-render"
-for f in rocketwright-model.md SKILL.md diagnostics.md; do cp "$root/docs/agents/$f" "$out/docs/$f"; done
+for f in rocketwright-model.md custom-parts.md SKILL.md diagnostics.md; do cp "$root/docs/agents/$f" "$out/docs/$f"; done
 if [ "$no_data" = 1 ]; then
   echo "make kit: no data/ (RW_KIT_NO_DATA=1)"
 else

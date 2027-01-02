@@ -25,6 +25,9 @@ import { createLiquidUi, liquidSlots } from "../pages/liquid/LiquidPage.tsx";
 import type { HostApi } from "../host/HostApi.ts";
 import { createCfdUi } from "../pages/propsim/cfd.tsx";
 import { createEngineeringUi } from "../pages/propsim/engineering.tsx";
+import { createPartsUi } from "../pages/parts/partsUi.ts";
+import { STEP_FILTERS } from "../pages/parts/BodiesDialog.tsx";
+import { partsSlots } from "../pages/parts/PartsPage.tsx";
 import { propSimSlots } from "../pages/propsim/PropSimPage.tsx";
 import { createVisualUi } from "../pages/propsim/visual.tsx";
 import { ResultsPage } from "../pages/results/ResultsPage.tsx";
@@ -32,12 +35,15 @@ import { RunSnapshots } from "../pages/results/RunSnapshots.tsx";
 import { RunsRail } from "../pages/results/RunsRail.tsx";
 import type { RunDataSource } from "../pages/results/source.ts";
 import { ThumbnailBaker } from "../render/ThumbnailBaker.tsx";
-import { flushProject, hasUnsavedWork, onDirtyFieldsChanged, watchDirty } from "../state/dirtyFields.ts";
+import { flushAll, flushProject, hasUnsavedWork, onDirtyFieldsChanged, watchDirty } from "../state/dirtyFields.ts";
 import { exportChoices } from "../state/selectors.ts";
 import type { RpcLike } from "../state/rpc.ts";
 import { createAppStore, useAppState } from "../state/store.ts";
 import { restoredViewOptions, viewOptionsOf } from "../state/slices/ui.ts";
 import { browserGlbDeps } from "../viewport/glb-source.ts";
+import { browserKernelMeshDeps } from "../viewport/kernel-source.ts";
+import { projectComponentFaces } from "../viewport/componentFaces.ts";
+import { projectPartShapes } from "../viewport/part-shapes.ts";
 import { ConnectedShell, type PageSlots } from "./ConnectedShell.tsx";
 import type { CommandHandlers } from "./commands.ts";
 import type { ProjectMenuModel } from "./model.ts";
@@ -60,6 +66,7 @@ export interface ProjectSurfaceProps {
   onSidecarState?: ((state: SidecarState | null) => void) | undefined;
   /** A shell action failed: `AppRoot` shows it on the dismissible banner. */
   onError?: ((message: string) => void) | undefined;
+  onFileNotes?: ((notes: readonly string[]) => void) | undefined;
   projectMenu?: ProjectMenuModel | undefined;
   /** Filled while this surface is mounted: what `AppRoot` needs before it can leave the project. */
   surfaceRef?: RefObject<SurfaceHandle | null> | undefined;
@@ -68,6 +75,8 @@ export interface ProjectSurfaceProps {
   /** Saved view options to start from (R3.4). */
   initialView?: DesktopPrefs["view"] | undefined;
   onViewOptions?: ((view: DesktopPrefs["view"]) => void) | undefined;
+  /** The Parts tab's setting; `AppRoot` holds it, since the dialog that changes it is there. */
+  partsWorkspace?: boolean | undefined;
   /** Header Settings; `AppRoot` owns the dialog. */
   onOpenSettings?: (() => void) | undefined;
   /** Native pickers on the desktop; absent in the tests that render a surface on its own. */
@@ -78,10 +87,11 @@ export interface ProjectSurfaceProps {
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export function ProjectSurface({ client, projectId, initialPage, runSource, httpBase, onPageChange, onOpenFailed, onSwitchProject, onProjectInfo, onSidecarState, onError, projectMenu, surfaceRef, commandsRef, onOpenHelp, initialView, onViewOptions, onOpenSettings, host = undefined, exportParts }: ProjectSurfaceProps) {
+export function ProjectSurface({ client, projectId, initialPage, runSource, httpBase, onPageChange, onOpenFailed, onSwitchProject, onProjectInfo, onSidecarState, onError, onFileNotes, projectMenu, surfaceRef, commandsRef, onOpenHelp, initialView, onViewOptions, onOpenSettings, host = undefined, exportParts, partsWorkspace = true }: ProjectSurfaceProps) {
   const [store] = useState(() => {
     const st = createAppStore();
     st.getState().ui.navigate(initialPage);
+    st.getState().ui.setPartsWorkspace(partsWorkspace);
     if (initialView !== undefined) st.getState().ui.setView(restoredViewOptions(initialView));
     return st;
   });
@@ -113,9 +123,13 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
   useEffect(() => () => store.getState().project.disconnect(), [store]);
 
   useEffect(() => {
+    store.getState().ui.setPartsWorkspace(partsWorkspace);
+  }, [store, partsWorkspace]);
+
+  useEffect(() => {
     if (surfaceRef === undefined) return;
     const handle: SurfaceHandle = {
-      flush: () => flushProject(store),
+      flush: (leaving = true) => (leaving ? flushAll(store) : flushProject(store)),
       hasUnsavedWork: () => hasUnsavedWork(store.getState()),
       exportChoices: () => exportChoices(store.getState()),
       disconnect: () => store.getState().project.disconnect(),
@@ -167,11 +181,15 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
   }, [sidecar, onSidecarState]);
   useEffect(() => () => onSidecarState?.(null), [onSidecarState]);
 
-  const glbDeps = useMemo(() => browserGlbDeps(import.meta.env.BASE_URL), []);
-  const assembly = useMemo(() => assemblySlots(store, glbDeps, client, httpBase), [store, glbDeps, client, httpBase]);
+  const meshDeps = useMemo(browserKernelMeshDeps, []);
+  const glbDeps = useMemo(() => browserGlbDeps(import.meta.env.BASE_URL, projectPartShapes(client, projectId, httpBase, meshDeps)), [client, projectId, httpBase, meshDeps]);
+  const faces = useMemo(() => projectComponentFaces(client, projectId, httpBase, meshDeps), [client, projectId, httpBase, meshDeps]);
+  const assembly = useMemo(() => assemblySlots(store, glbDeps, client, httpBase, faces), [store, glbDeps, client, httpBase, faces]);
   const [componentsUi] = useState(createComponentsUi);
   const [previewUi] = useState(() => createPreviewUi());
   const components = useMemo(() => componentsSlots(store, client, glbDeps, componentsUi), [store, client, glbDeps, componentsUi]);
+  const [partsUi] = useState(createPartsUi);
+  const parts = useMemo(() => partsSlots(store, partsUi, httpBase, meshDeps, host === undefined ? null : () => host.pickFile({ title: "Import a STEP body", filters: STEP_FILTERS })), [store, partsUi, httpBase, meshDeps, host]);
   const [configurationsUi] = useState(createConfigurationsUi);
   const configurations = useMemo(() => configurationsSlots(store, client, configurationsUi), [store, client, configurationsUi]);
   const [liquidUi] = useState(createLiquidUi);
@@ -238,7 +256,9 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
               ? { nav: liquid.nav, navAdd: liquid.navAdd, agentExtra: liquid.agentExtra }
               : p === "propulsion-sim"
                 ? { nav: propsim.nav, navAdd: propsim.navAdd }
-                : null;
+                : p === "parts"
+                  ? { railNav: parts.railNav, toolbar: parts.toolbar, agentExtra: parts.agentExtra }
+                  : null;
   const renderPage = (p: PageId) =>
     p === "assembly"
       ? assembly.content
@@ -254,13 +274,15 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
               ? liquid.content
               : p === "propulsion-sim"
                 ? propsim.content
-                : null;
+                : p === "parts"
+                  ? parts.content
+                  : null;
   const renderCompare = () => <ComparePage store={store} client={client} glbDeps={glbDeps} />;
   // The tree menu's Quick export flyout dry-runs and writes as Fabricate does (R7.4).
   const quickExport: QuickExportDeps = useMemo(() => ({ client, writeParts, refusal: exportRefusal }), [client, writeParts, exportRefusal]);
   return (
     <QuickExportContext.Provider value={quickExport}>
-      <ConnectedShell store={store} client={client} renderPage={renderPage} renderCompare={renderCompare} pageSlots={pageSlots} onSwitchProject={onSwitchProject} onError={onError} projectMenu={projectMenu} commandsRef={commandsRef} onOpenHelp={onOpenHelp} onOpenSettings={onOpenSettings} />
+      <ConnectedShell store={store} client={client} renderPage={renderPage} renderCompare={renderCompare} pageSlots={pageSlots} onSwitchProject={onSwitchProject} onError={onError} onFileNotes={onFileNotes} projectMenu={projectMenu} commandsRef={commandsRef} onOpenHelp={onOpenHelp} onOpenSettings={onOpenSettings} />
       <ThumbnailBaker store={store} glbDeps={glbDeps} />
     </QuickExportContext.Provider>
   );

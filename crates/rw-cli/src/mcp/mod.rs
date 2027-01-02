@@ -39,6 +39,7 @@ pub mod doubles;
 pub mod export_preview;
 pub mod meta;
 pub mod picture;
+pub mod preflight;
 pub mod presentation;
 pub mod relay;
 pub mod resources;

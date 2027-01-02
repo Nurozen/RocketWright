@@ -9,22 +9,24 @@
  * broker, test hooks (I12), series over HTTP, and sidecar restart with
  * backoff. (B17 removed the old chat's `thread.*` and `approval.*` methods.)
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { JsonObject, ProjectInfo, ProjectPatch, ProjectSnapshot, ServerFrame } from "@rw/contracts";
+import { decodePartMesh, TEST_HOOK_OPS, type JsonObject, type ProjectInfo, type ProjectPatch, type ProjectSnapshot, type ServerFrame } from "@rw/contracts";
 import { TestClient, makeValidator } from "@rw/contracts/mock/harness";
 import { request } from "node:http";
 import { AppServer, allowedOrigin } from "../src/rpc/AppServer.ts";
+import { seedThreadsFromEnv, testHooksFromEnv, ViewportBroker } from "../src/broker/ViewportBroker.ts";
 import { fixture, sidecarBin, tempProject } from "./helpers/harness.ts";
 
 const validator = makeValidator();
 
-async function startServer(opts: { testHooks?: boolean } = {}): Promise<AppServer> {
+async function startServer(opts: { testHooks?: boolean; seedThreads?: boolean } = {}): Promise<AppServer> {
   return AppServer.start({
     bin: sidecarBin(),
     stderr: "ignore",
     testHooks: opts.testHooks ?? false,
+    seedThreads: opts.seedThreads ?? false,
     jobPollMs: 50,
     backoff: { initialMs: 50, maxMs: 400 },
   });
@@ -33,6 +35,41 @@ async function startServer(opts: { testHooks?: boolean } = {}): Promise<AppServe
 const since = (c: TestClient): number => c.frames.length;
 const patches = (c: TestClient, from: number): ProjectPatch[] => c.pushes("project.patch", from).map((p) => p.patch);
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+describe("thread seeding alone (RW_TEST_SEED_THREADS)", () => {
+  it("reads its own variable, apart from RW_TEST_HOOKS", () => {
+    expect(seedThreadsFromEnv({ RW_TEST_SEED_THREADS: "1" })).toBe(true);
+    expect(seedThreadsFromEnv({ RW_TEST_HOOKS: "1" })).toBe(false);
+    expect(testHooksFromEnv({ RW_TEST_SEED_THREADS: "1" })).toBe(false);
+  });
+
+  it("serves app_seed_thread and no other hook", () => {
+    const hooks = (o: { testHooks: boolean; seedThreads: boolean }) => new ViewportBroker(o).hookOps();
+    expect(hooks({ testHooks: false, seedThreads: false })).toEqual([]);
+    expect(hooks({ testHooks: false, seedThreads: true })).toEqual(["app_seed_thread"]);
+    expect(hooks({ testHooks: true, seedThreads: false })).toEqual([...TEST_HOOK_OPS]);
+  });
+
+  it("refuses the other hooks over RPC, and reaches the seed handler", async () => {
+    const dir = mkdtempSync("/tmp/rwsrv-");
+    const server = await startServer({ seedThreads: true });
+    const c = await TestClient.connect(server.rpcUrl, validator);
+    try {
+      const { projectId } = await server.openProject(dir);
+      expect(c.frames[0]).toMatchObject({ kind: "hello", testHooks: false });
+      const navigate = await c.request("test.call", { projectId, op: "app_navigate", args: { page: "results" } });
+      expect(navigate).toMatchObject({ ok: false, error: { code: "hooks_disabled" } });
+      expect(navigate.ok ? "" : navigate.error.message).toContain("app_seed_thread alone");
+      // No Lecturn here: the hook's own handler answers, which is as far as this test needs it to get.
+      const seed = await c.request("test.call", { projectId, op: "app_seed_thread", args: { bundle: {} } });
+      expect(seed.ok ? "" : seed.error.message).toContain("bundles need the Lecturn connection");
+    } finally {
+      c.close();
+      await server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 600_000);
+});
 
 describe("app server RPC (M1.45)", () => {
   let server: AppServer;
@@ -208,6 +245,27 @@ describe("app server RPC (M1.45)", () => {
     expect((await fetch(`${server.url}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(404);
   });
 
+  it("serves a custom part's mesh by its hash, and nothing else of the cache", async () => {
+    const wedge = readFileSync(new URL("../../../../crates/rw-part/tests/mesh/wedge.rwmesh", import.meta.url));
+    const key = "7ba4b0bb2c82263510178dd53d19c06ac186a4489323fdc5363d95e993e37a7a";
+    const cache = join(dir, ".rw/cache/parts");
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(join(cache, `${key}.rwmesh`), wedge);
+    const pid = project.projectId;
+    const at = (k: string) => `${server.url}/api/projects/${pid}/parts/meshes/${k}`;
+    const r = await fetch(at(key), { headers: { origin: "http://127.0.0.1:5173" } });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("access-control-allow-origin")).toBe("http://127.0.0.1:5173");
+    expect(r.headers.get("cache-control")).toContain("immutable");
+    expect(decodePartMesh(new Uint8Array(await r.arrayBuffer())).faces.map((f) => f.name)).toEqual(["f1/end", "f1/side/c1"]);
+    // A key it does not have, one that is no hash, a way out of the folder, and another project.
+    writeFileSync(join(dir, "secret.txt"), "secret");
+    const link = "1".repeat(64);
+    symlinkSync(join(dir, "secret.txt"), join(cache, `${link}.rwmesh`));
+    for (const k of ["0".repeat(64), "abc", key.toUpperCase(), "..%2F..%2Frocket.rw.toml", link]) expect((await fetch(at(k))).status, k).toBe(404);
+    expect((await fetch(at(key).replace(pid, "nope"))).status).toBe(404);
+  });
+
   it("requires the per-launch RPC token on the upgrade and refuses foreign origins (REV-srv)", async () => {
     expect(["http://127.0.0.1:5173", "http://localhost:1", "app://rocketwright"].map((o) => allowedOrigin(o))).toEqual([true, true, true]);
     expect(["https://evil.example", "null", "file://", "http://127.0.0.1.evil.example", "", undefined].map((o) => allowedOrigin(o))).toEqual([false, false, false, false, false, false]);
@@ -364,7 +422,7 @@ describe("app server RPC over a real project Session (M1.26 x M1.40 x M1.45)", (
     const check = snapshot.check as unknown as { status: string; mass: { liftoff: number }; stability: { liftoff: number } };
     expect(check.status).toBe("clean");
     expect(check.mass.liftoff).toBeGreaterThan(0.05);
-    expect(snapshot.history.steps.map((s) => s.title)).toEqual(["Initial snapshot"]);
+    expect(snapshot.history.steps.map((s) => s.title)).toEqual(["Project opened"]);
     expect(await c.call("check.run", { projectId: pid })).toEqual(snapshot.check);
 
     const from = since(c);

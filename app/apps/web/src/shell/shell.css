@@ -205,8 +205,9 @@ h2 {
   white-space: nowrap;
 }
 
+/* Pointed at, and still not as bright as the page that is open. */
 .rw-tab:hover {
-  color: var(--rw-text-primary);
+  color: color-mix(in srgb, var(--rw-text-primary) 45%, var(--rw-text-secondary));
 }
 
 .rw-tab[aria-selected="true"] {
@@ -316,6 +317,42 @@ h2 {
   overflow: hidden auto;
   background: var(--rw-bg-canvas);
   border-right: var(--rw-hairline) solid var(--rw-line);
+}
+
+/* The list goes on below: a fade over the last row, which ends where the list does. It takes no room, and a rail with nothing to scroll has no scroll timeline and so no fade. */
+.rw-rail__more {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  flex: none;
+  place-items: end center;
+  height: 44px;
+  margin-top: -44px;
+  padding-bottom: 2px;
+  background: linear-gradient(to bottom, transparent, var(--rw-bg-canvas) 60%);
+  color: var(--rw-text-secondary);
+  opacity: 0;
+  pointer-events: none;
+  animation: rw-rail-more linear both;
+}
+
+/* In a rule of its own: the bundler would fold it into the shorthand, which no browser reads. */
+@supports (animation-timeline: scroll()) {
+  .rw-rail__more {
+    animation-timeline: scroll(nearest block);
+  }
+}
+
+@keyframes rw-rail-more {
+  0%,
+  92% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
 }
 
 .rw-rail__threads {
@@ -559,36 +596,90 @@ h2 {
   white-space: nowrap;
 }
 
+/* A row of labels with an arrow at each end while it has more than fits. One
+   that does not fit whole is taken out, and the rest close up (Strip.tsx). */
+.rw-strip {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.rw-strip__arrow {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rw-radius-sm);
+  background: none;
+  color: var(--rw-text-primary);
+  cursor: pointer;
+}
+
+.rw-strip__arrow:hover:not(:disabled) {
+  background: var(--rw-panel);
+}
+
+.rw-strip__arrow:disabled {
+  color: var(--rw-text-secondary);
+  opacity: 0.4;
+  cursor: default;
+}
+
+.rw-strip__arrow[data-way="before"] .rw-icon {
+  transform: scaleX(-1);
+}
+
+.rw-strip [data-cut="true"] {
+  display: none;
+}
+
+.rw-history__strip {
+  flex: 1;
+  height: 100%;
+  max-height: 44px;
+  padding-left: 24px;
+  border-left: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-history__strip[data-scrolls="true"] {
+  gap: 6px;
+}
+
+/* The arrow is drawn in the row's own padding: whether it is there changes nothing of what the row has room for. */
+.rw-history__strip > .rw-strip__arrow[data-way="before"] {
+  margin-left: -16px;
+}
+
+/* The run of steps reaches from one arrow to the other. */
+.rw-history__strip[data-scrolls="true"] .rw-step__link {
+  max-width: none;
+}
+
+.rw-history__steps::-webkit-scrollbar {
+  display: none;
+}
+
 .rw-history__steps {
   flex: 1;
   display: flex;
   align-items: center;
-  /* Clipped to the row: with many steps the wrapped labels would otherwise
-     spill up over the viewport toolbar and take its clicks. */
-  max-height: 100%;
-  overflow: hidden;
   min-width: 0;
   margin: 0;
-  padding: 0 0 0 24px;
-  border-left: var(--rw-hairline) solid var(--rw-line);
+  padding: 0;
+  overflow: auto hidden;
   list-style: none;
-  container: rw-steps / inline-size;
+  scrollbar-width: none;
 }
 
 .rw-step {
   display: flex;
-  flex: 0 1 auto;
+  flex: none;
   align-items: center;
   gap: 10px;
-  min-width: 76px;
   cursor: pointer;
-}
-
-/* Short of room, the newest step (the longest meta: date, revision, name)
-   gives way first: its shrink weight dwarfs the others (their share rounds to
-   0 px), so the earlier steps truncate only once it is at its minimum. */
-.rw-step:last-child {
-  flex-shrink: 100000;
 }
 
 /* Steps are joined by visible hairlines (concept 01). Each connector is its
@@ -596,10 +687,10 @@ h2 {
    free width, and its margins keep it clear of the labels on both sides. */
 .rw-step__link {
   flex: 1 1 0;
-  min-width: 24px;
+  min-width: 12px;
   max-width: 120px;
   height: var(--rw-hairline);
-  margin: 0 12px;
+  margin: 0 8px;
   background: color-mix(in srgb, var(--rw-text-secondary) 40%, var(--rw-bg-canvas));
 }
 
@@ -620,19 +711,18 @@ h2 {
   background: var(--rw-bg-canvas);
 }
 
-/* Name and meta stay on one line while the strip has room and wrap within the
-   step's width when it does not (title has the full text, including the
-   revision name). A narrow window has no room to wrap into: see below. */
+/* A label keeps to one line, a long name to a second. Steps that have no room
+   beside the others scroll; no label is cut short. */
 .rw-step__text {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 0;
+  width: max-content;
+  max-width: 260px;
 }
 
 .rw-step__name,
 .rw-step__date {
-  overflow-wrap: anywhere;
   line-height: 1.3;
 }
 
@@ -643,24 +733,6 @@ h2 {
 .rw-step__date {
   color: var(--rw-text-secondary);
   font-size: var(--rw-font-size-secondary);
-}
-
-/* Windows under about 1270 px: a step is too narrow to wrap a label without
-   breaking its words ("conce / pt"), so labels end in an ellipsis instead and
-   the connectors give up their width first. */
-@container rw-steps (max-width: 479.98px) {
-  .rw-step__name,
-  .rw-step__date {
-    overflow: hidden;
-    overflow-wrap: normal;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
-  .rw-step__link {
-    min-width: 8px;
-    margin: 0 6px;
-  }
 }
 
 /* ---- agent pane ---------------------------------------------------------- */
@@ -740,6 +812,11 @@ h2 {
   overflow: auto;
   padding: 0 24px 12px;
   border-bottom: var(--rw-hairline) solid var(--rw-line);
+}
+
+/* A page with nothing to say here takes no strip, and no second rule under the pane's head. */
+.rw-agent-extras:empty {
+  display: none;
 }
 
 .rw-start-chat {
@@ -1037,6 +1114,58 @@ button:disabled {
   background: var(--rw-panel);
 }
 
+.rw-step__agent {
+  display: inline-block;
+  margin-right: 5px;
+  color: var(--rw-accent);
+  vertical-align: -2px;
+}
+
+.rw-snapshots {
+  width: 360px;
+  max-width: calc(100vw - 48px);
+  padding: 12px;
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-snapshots__about {
+  margin: 0 0 8px;
+  color: var(--rw-text-secondary);
+}
+
+.rw-snapshots__list {
+  max-height: min(320px, 50vh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.rw-snapshots__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-snapshots__text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rw-snapshots__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-snapshots__date {
+  color: var(--rw-text-secondary);
+}
+
 .rw-history__item {
   display: block;
   width: 100%;
@@ -1082,6 +1211,39 @@ button:disabled {
 /* Components has no toolbar row: the editor runs down to a taller history strip (regions.json 02). */
 .rw-shell[data-page="components"] {
   --rw-history-h: 123px;
+}
+
+/* A short window has no height for the empty band under the steps: the work area and the rail take it.
+   Results keeps its own, where its runs are. */
+@media (max-height: 919.98px) {
+  .rw-shell:not([data-page="results"]) {
+    --rw-history-h: var(--rw-history-row-h);
+  }
+
+  /* So that an exchange in the chat is in sight from its request on (the embed's own part: desktop `paneStyle.ts`). */
+  .rw-agent[data-embedded="true"] :is(.rw-agent__head, .rw-agent-cover__head) {
+    height: 56px;
+  }
+
+  .rw-agent[data-embedded="true"] .rw-agent__provenance {
+    padding-block: 6px 8px;
+  }
+}
+
+/* A narrow window: the strip takes the row's own room, for the step before the newest two. */
+@media (max-width: 1365.98px) {
+  .rw-history__row {
+    gap: 14px;
+    padding-right: 14px;
+  }
+
+  .rw-history__strip {
+    padding-left: 20px;
+  }
+
+  .rw-step__link {
+    margin-inline: 6px;
+  }
 }
 
 /* The static shell's agent pane picture (no server; `chat/placeholder.ts`, D19). */

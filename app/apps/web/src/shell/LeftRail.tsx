@@ -73,6 +73,9 @@ export function LeftRail({ threads, selectedThreadId, nav, selectedNavId, onSele
       </section>
       {navSlot}
       {!navSlot && nav && <NavSection key={nav.title} nav={nav} selectedNavId={selectedNavId} {...(onSelectNav ? { onSelectNav } : {})} {...(onToggleNav ? { onToggleNav } : {})} {...(onOpenNavThread ? { onOpenNavThread } : {})} navAdd={navAdd} navBody={navBody} />}
+      <div className="rw-rail__more" data-testid="rail.more" aria-hidden>
+        <Icon name="chevron-down" size={16} />
+      </div>
       {footer !== undefined && (
         <footer className="rw-rail__footer" data-rw-region="rail-footer" data-testid="rail.footer">
           {footer}

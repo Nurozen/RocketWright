@@ -138,37 +138,74 @@ export function projectFraction(p: Vec3, eye: Vec3, pose: Pose, fovDeg: number, 
   return { x: (nx + 1) / 2, y: (1 - ny) / 2, depth };
 }
 
+/** The same for a view without perspective: `height` is what the canvas shows from its top to its bottom. */
+export function fitFlat(points: readonly Vec3[], pose: Pose, aspect: number, fit: FitRect): { target: Vec3; up: Vec3; height: number } {
+  if (points.length === 0) throw new Error("fitFlat: no points");
+  const span = (way: Vec3): [number, number] => points.reduce<[number, number]>(([a, b], p) => [Math.min(a, dot(p, way)), Math.max(b, dot(p, way))], [Infinity, -Infinity]);
+  const [x, y, z] = [span(pose.right), span(pose.up), span(pose.back)];
+  const height = Math.max((x[1] - x[0]) / ((fit.x1 - fit.x0) * aspect), (y[1] - y[0]) / (fit.y1 - fit.y0), 1e-4);
+  const middle = (s: [number, number]): number => (s[0] + s[1]) / 2;
+  // The subject's centre on the rect's.
+  const right = middle(x) - ((fit.x0 + fit.x1) / 2 - 0.5) * aspect * height;
+  const up = middle(y) + ((fit.y0 + fit.y1) / 2 - 0.5) * height;
+  return { target: add(add(add([0, 0, 0], pose.right, right), pose.up, up), pose.back, middle(z)), up: pose.up, height };
+}
+
+/** How far from the plane of the eye (along `back`) the nearest point is kept, as a share of the subject's size. */
+const CLEAR = 0.01;
+
 /**
- * Solves target and distance so the projected `points` fill `fit` (the
- * tighter axis touches its edges; the other is centred). A few Newton-style
- * passes of scale-then-shift converge for any convex-ish subject.
+ * Where the eye stands so that the projected `points` fill `fit` (the tighter
+ * axis touches its edges; the other is centred). Each edge of the rectangle is
+ * a plane through the eye, so the nearest distance follows from the points
+ * that are farthest out. Working towards it by turns of scale and shift does
+ * not settle for a long part seen from its end: what is near grows much faster
+ * than the middle by which it would be moved.
  */
-export function fitCamera(points: readonly Vec3[], pose: Pose, fovDeg: number, aspect: number, fit: FitRect, passes = 12): CameraFit {
+export function fitCamera(points: readonly Vec3[], pose: Pose, fovDeg: number, aspect: number, fit: FitRect): CameraFit {
   if (points.length === 0) throw new Error("fitCamera: no points");
-  const c: Vec3 = points.reduce<Vec3>((a, p) => add(a, p, 1 / points.length), [0, 0, 0]);
-  let radius = 0;
-  for (const p of points) radius = Math.max(radius, Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]));
-  let target: Vec3 = c;
-  let dist = (Math.max(radius, 1e-4) * 2.2) / Math.tan((fovDeg * Math.PI) / 360);
   const t = Math.tan((fovDeg * Math.PI) / 360);
-  let b: FitRect = { x0: 0, y0: 0, x1: 1, y1: 1 };
-  for (let k = 0; k < passes; k++) {
-    const eye = add(target, pose.back, dist);
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const p of points) {
-      const f = projectFraction(p, eye, pose, fovDeg, aspect);
-      x0 = Math.min(x0, f.x);
-      y0 = Math.min(y0, f.y);
-      x1 = Math.max(x1, f.x);
-      y1 = Math.max(y1, f.y);
+  const deep = points.map((p) => dot(p, pose.back));
+  /** One axis of the screen: the points along it, and the slopes its two edges have. */
+  const axis = (way: Vec3, from: number, to: number) => {
+    const at = points.map((p) => dot(p, way));
+    let low = Infinity;
+    let high = -Infinity;
+    for (let i = 0; i < at.length; i++) {
+      low = Math.min(low, at[i]! + from * deep[i]!);
+      high = Math.max(high, at[i]! + to * deep[i]!);
     }
-    b = { x0, y0, x1, y1 };
-    const s = Math.max((x1 - x0) / (fit.x1 - fit.x0), (y1 - y0) / (fit.y1 - fit.y0));
-    // Shift so the subject centre lands on the rect centre (at the target depth).
-    const dfx = (x0 + x1) / 2 - (fit.x0 + fit.x1) / 2;
-    const dfy = (y0 + y1) / 2 - (fit.y0 + fit.y1) / 2;
-    target = add(add(target, pose.right, dfx * 2 * t * aspect * dist), pose.up, -dfy * 2 * t * dist);
-    dist *= s;
+    /** The eye's place for its distance: between the two edges, where the subject's middle is the rectangle's. */
+    const place = (eye: number): number => {
+      let [a, b] = [high - to * eye, low - from * eye];
+      for (let k = 0; k < 40 && b - a > 1e-9 * Math.abs(eye); k++) {
+        const e = (a + b) / 2;
+        let [x0, x1] = [Infinity, -Infinity];
+        for (let i = 0; i < at.length; i++) {
+          const x = (at[i]! - e) / (eye - deep[i]!);
+          x0 = Math.min(x0, x);
+          x1 = Math.max(x1, x);
+        }
+        if (x0 + x1 > from + to) a = e;
+        else b = e;
+      }
+      return (a + b) / 2;
+    };
+    return { nearest: (high - low) / (to - from), place };
+  };
+  const across = axis(pose.right, (2 * fit.x0 - 1) * t * aspect, (2 * fit.x1 - 1) * t * aspect);
+  const upward = axis(pose.up, (1 - 2 * fit.y1) * t, (1 - 2 * fit.y0) * t);
+  const c: Vec3 = points.reduce<Vec3>((a, p) => add(a, p, 1 / points.length), [0, 0, 0]);
+  const radius = points.reduce((r, p) => Math.max(r, Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2])), 1e-4);
+  const eye = Math.max(across.nearest, upward.nearest, deep.reduce((a, b) => Math.max(a, b), -Infinity) + CLEAR * radius);
+  const position = add(add(add([0, 0, 0], pose.right, across.place(eye)), pose.up, upward.place(eye)), pose.back, eye);
+  const b: FitRect = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (const p of points) {
+    const f = projectFraction(p, position, pose, fovDeg, aspect);
+    b.x0 = Math.min(b.x0, f.x);
+    b.y0 = Math.min(b.y0, f.y);
+    b.x1 = Math.max(b.x1, f.x);
+    b.y1 = Math.max(b.y1, f.y);
   }
-  return { position: add(target, pose.back, dist), target, up: pose.up, bounds: b };
+  return { position, target: add(position, pose.back, dot(c, pose.back) - eye), up: pose.up, bounds: b };
 }

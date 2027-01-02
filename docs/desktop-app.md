@@ -86,6 +86,14 @@ its code, message and **Go to part**. **2D drawing** on the Assembly toolbar
 makes a dimensioned drawing, and you can tag a version from the history strip to
 find it again.
 
+## Custom parts
+
+When no part type fits, make your own: a sled, a camera mount, a carrier for a
+row of lights. On the **Parts** tab of **Design** you build them from sketches
+and features, with the agent or by hand. A finished part gets a material and a place in the rocket, is checked
+for fit and overlap, and exports like any other.
+[Custom parts](custom-parts.md) has the whole of it.
+
 ## Flying it
 
 On **Results**, every simulation has a row, including ones you have not flown.
@@ -164,9 +172,10 @@ straight to the save dialog. **Options…** opens Fabricate with the same choice
 ## Preferences
 
 **Settings** (the gear in the header, or Cmd-,) sets the default units for new
-projects and opens **Agent providers**. Each project keeps its own units, and
-the **Units** control changes them for the project that is open. RocketWright
-also remembers your window size and position, view options and last tab.
+projects, shows or hides the **Parts** tab and opens **Agent providers**. Each
+project keeps its own units, and the **Units** control changes them for the
+project that is open. RocketWright also remembers your window size and position,
+view options and last tab.
 
 Shortcuts: Cmd-N new project, Cmd-O open folder, Cmd-W close project, Cmd-1 to
 Cmd-4 the tabs, Cmd-Z undo, Shift-Cmd-Z redo, Cmd-, settings, and Delete removes

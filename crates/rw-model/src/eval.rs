@@ -18,11 +18,12 @@ use serde_json::Value;
 use rw_units::DimKind;
 
 use crate::anchors::{RelAnchor, anchors, extent, inner_radius, outer_radius_at};
-use crate::attach::{self, Tree};
+use crate::attach::{self, Node, Tree};
 use crate::components;
 use crate::diag::{self, Diagnostic, Severity};
 use crate::expr::Scope;
 use crate::params::{apply_overrides, eval_params};
+use crate::parts::{self, PartLock};
 use crate::patch::merge;
 use crate::shape::{Fields, ParentInfo, eval_shape};
 use crate::types::*;
@@ -254,12 +255,55 @@ fn replicate(
         .collect()
 }
 
+/// The parent of a component that is copied into each of the parent's copies.
+fn copied_in<'t>(placed: &BTreeMap<String, Placed>, node: &'t Node) -> Option<&'t str> {
+    let parent = node.parent.as_deref()?;
+    (node.containment == AnchorKind::Inner && placed.get(parent)?.instances.len() > 1)
+        .then_some(parent)
+}
+
 fn surface_radial(shape: &EvalShape, parent_r: f64) -> f64 {
     match shape {
         EvalShape::LaunchLug { od, .. } => parent_r + od / 2.0,
         _ if is_fin_set(shape).is_some() => 0.0,
+        // A custom part's own axis lies on the surface, +Y outward.
         _ => parent_r,
     }
+}
+
+/// The look of a placed component, as [`parts`] would find it in the
+/// finished model.
+fn look<'a>(
+    placed: &'a BTreeMap<String, Placed>,
+    tree: &'a Tree,
+    components: &BTreeMap<String, Component>,
+    id: &str,
+) -> Option<parts::Look<'a>> {
+    let p = placed.get(id)?;
+    let mut cuts: Vec<(&str, &Placed)> = tree
+        .children(id)
+        .into_iter()
+        .filter(|k| components[*k].is_cut())
+        .filter_map(|k| Some((k, placed.get(k)?)))
+        .collect();
+    cuts.sort_by(|a, b| a.1.x_fore.total_cmp(&b.1.x_fore).then_with(|| a.0.cmp(b.0)));
+    let up = |id: &str| tree.nodes.get(id)?.parent.as_deref();
+    let holders = std::iter::successors(up(id), |id| up(id));
+    let on_surface = tree.nodes[id].containment == AnchorKind::Surface && p.radial <= 0.0;
+    Some(parts::Look {
+        shape: &p.shape,
+        ground: parts::ground(
+            &p.shape,
+            p.x_fore,
+            on_surface,
+            holders.filter_map(|h| placed.get(h).map(|h| (&h.shape, h.x_fore))),
+        ),
+        x_fore: p.x_fore,
+        radial: p.radial,
+        roll: p.roll,
+        instances: &p.instances,
+        cuts: cuts.into_iter().map(|(k, _)| k).collect(),
+    })
 }
 
 fn find<'a>(rel: &'a [RelAnchor], name: &str) -> Option<&'a RelAnchor> {
@@ -344,40 +388,62 @@ fn needs_sim(expr: &str) -> bool {
     !STATIC_ROOTS.contains(&root.as_str())
 }
 
-/// Evaluates parsed source documents into the SI [`EvaluatedModel`] (IF2).
+/// Evaluates parsed source documents into the SI [`EvaluatedModel`] (IF2), for
+/// a project without custom parts.
 pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
+    eval_with_parts(sources, &PartLock::default(), opts)
+}
+
+/// The model value of a project with the variant and the `--set` values of
+/// `opts`, and the rocket in it; without them when they make no rocket.
+pub(crate) fn overridden(
+    base: serde_json::Value,
+    opts: &EvalOptions,
+    diags: &mut Vec<Diagnostic>,
+) -> (serde_json::Value, RocketDoc) {
+    let mut value = base.clone();
+    apply_overrides(&mut value, opts.variant.as_deref(), &opts.set, diags);
+    match serde_json::from_value(value.clone()) {
+        Ok(r) => return (value, r),
+        Err(e) if value != base => diags.push(
+            Diagnostic::new(
+                diag::E_SET,
+                None,
+                format!("the overrides make the model invalid: {e}"),
+            )
+            .with_hint("check the values given with --set or in the variant"),
+        ),
+        Err(_) => {}
+    }
+    let rocket = serde_json::from_value(base.clone()).unwrap_or_default();
+    (base, rocket)
+}
+
+/// [`eval`] with what is known of the project's custom parts: the rows of its
+/// part lock, which hold what an evaluator cannot build.
+pub fn eval_with_parts(sources: &SourceSet, lock: &PartLock, opts: &EvalOptions) -> EvaluatedModel {
     let (mv, origins, mut diags) = merge(sources);
-    let base_value = mv.0;
-    let mut value = base_value.clone();
-    apply_overrides(&mut value, opts.variant.as_deref(), &opts.set, &mut diags);
-    let rocket: RocketDoc = match serde_json::from_value(value.clone()) {
-        Ok(r) => r,
-        Err(e) => {
-            if value != base_value {
-                diags.push(
-                    Diagnostic::new(
-                        diag::E_SET,
-                        None,
-                        format!("the overrides make the model invalid: {e}"),
-                    )
-                    .with_hint("check the values given with --set or in the variant"),
-                );
-                value = base_value.clone();
-            }
-            serde_json::from_value(value.clone()).unwrap_or_default()
-        }
-    };
+    let (value, rocket) = overridden(mv.0, opts, &mut diags);
     let manifest: Option<ProjectManifest> = value
         .get("project")
         .and_then(|p| serde_json::from_value(p.clone()).ok());
 
     let mut fields = Fields::new(Scope::new(&value));
+    // The tree comes first, for a param that reads what reads its parent.
+    let mut attach_diags = Vec::new();
+    let tree: Tree = attach::derive(&rocket.c, &mut attach_diags);
+    (fields.scope).set_parents(
+        (tree.nodes.iter())
+            .filter_map(|(id, n)| Some((id.clone(), n.parent.clone()?)))
+            .collect(),
+    );
     let params = eval_params(&value, &mut fields.scope, &mut diags);
-    let tree: Tree = attach::derive(&rocket.c, &mut diags);
+    diags.append(&mut attach_diags);
 
     // ---- shapes and placement, targets first
     let mut placed: BTreeMap<String, Placed> = BTreeMap::new();
-    for id in &tree.order {
+    let order = parts::place_order(&tree, &rocket.c, lock);
+    for id in &order.ids {
         let node = &tree.nodes[id];
         let c = &rocket.c[id];
         let pinfo = node
@@ -388,7 +454,12 @@ pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
                 inner_r: inner_radius(&p.shape),
             })
             .unwrap_or_default();
-        let shape = eval_shape(id, c, &mut fields, pinfo);
+        let known = parts::Known {
+            lock,
+            look: &|id| look(&placed, &tree, &rocket.c, id),
+            cyclic: order.cyclic.contains(id),
+        };
+        let mut shape = eval_shape(id, c, &mut fields, pinfo, &known);
         let b = format!("c.{id}");
         let att = c.attach.as_ref();
         let offset = fields.opt(
@@ -408,6 +479,16 @@ pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
         let own = anchors(&shape, 0.0, cg_dx);
         let mut x_fore = 0.0;
         let mut eval_attach = None;
+        let mut site = parts::Attached {
+            to: None,
+            x: 0.0,
+            r: 0.0,
+            at_dx: 0.0,
+            at_given: att.is_some_and(|a| a.at.is_some()),
+            radial_given: att.is_some_and(|a| a.radial.is_some()),
+            copied_in: copied_in(&placed, node),
+            cyclic: order.mounted_in_circle.contains(id),
+        };
         if let (Some((tid, tanchor)), Some(at)) = (&node.target, &node.at) {
             let t = &placed[tid];
             let tx = match find(&t.rel, tanchor) {
@@ -439,12 +520,38 @@ pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
                 }
             };
             x_fore = tx + offset - own_dx;
+            site.to = Some((tid, tanchor));
+            site.x = tx + offset;
+            site.r = find(&t.rel, tanchor).map_or(0.0, |a| {
+                let own_radius = match tree.nodes[tid].containment {
+                    AnchorKind::Surface => a.r - t.radial,
+                    _ => a.r,
+                };
+                match (a.kind, tanchor.as_str()) {
+                    (AnchorKind::Surface, _) => own_radius,
+                    // The bore of a nose cone is no surface to lie on.
+                    (_, "inner") if tree.nodes[tid].ty != ComponentType::NoseCone => own_radius,
+                    _ => 0.0,
+                }
+            });
+            site.at_dx = own_dx;
             eval_attach = Some(EvalAttach {
                 to: format!("{tid}.{tanchor}"),
                 at: at.clone(),
                 offset,
             });
         }
+        // A mount puts the part where its frames meet, whatever is worked out
+        // for an attachment below.
+        if let (ComponentKind::Part(src), EvalShape::Part(p)) = (&c.kind, &mut shape)
+            && let Some(m) = &src.mount
+        {
+            parts::mount(id, m, p, &site, &known, &mut fields);
+            if p.mounted().is_some() {
+                x_fore = p.span().map_or(x_fore, |[fore, _]| fore);
+            }
+        }
+        let mounted = matches!(&shape, EvalShape::Part(p) if p.mounted().is_some());
         let parent_r = node
             .parent
             .as_ref()
@@ -457,6 +564,7 @@ pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
             .and_then(|p| placed.get(p))
             .map_or(0.0, |p| inner_radius(&p.shape));
         let radial = match att.and_then(|a| a.radial.as_ref()) {
+            _ if mounted => 0.0,
             Some(Radial::Keyword(RadialKeyword::Axis)) => 0.0,
             Some(Radial::Keyword(RadialKeyword::Outer)) => surface_radial(&shape, parent_r),
             Some(Radial::Keyword(RadialKeyword::Inner)) => {
@@ -469,11 +577,9 @@ pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
         let inst = instances(id, c, &shape, &mut fields);
         // Inside an instanced parent (a clustered motor tube), a part repeats
         // in every parent instance (M2.2).
-        let inst = match node.parent.as_ref().and_then(|p| placed.get(p)) {
-            Some(p) if node.containment == AnchorKind::Inner && p.instances.len() > 1 => {
-                replicate(&p.instances, p.radial, p.roll, &inst)
-            }
-            _ => inst,
+        let inst = match copied_in(&placed, node).map(|p| &placed[p]) {
+            Some(p) => replicate(&p.instances, p.radial, p.roll, &inst),
+            None => inst,
         };
         let overrides = ov.map(|o| EvalOverride {
             mass: o
@@ -487,7 +593,18 @@ pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
                 .map(|q| fields.at(q, &format!("{b}.override.cd"))),
             subtree: o.subtree,
         });
-        if c.cut && node.parent.is_none() {
+        if c.cut && !c.is_cut() {
+            fields.diags.push(
+                Diagnostic::new(
+                    diag::E_CUT,
+                    format!("/c/{id}/cut"),
+                    format!("`{id}` is a custom part, which cannot be a cut"),
+                )
+                .with_hint(
+                    "take `cut` out; to cut with its shape, use a boolean feature in a part",
+                ),
+            );
+        } else if c.cut && node.parent.is_none() {
             fields.diags.push(
                 Diagnostic::new(
                     diag::E_CUT,
@@ -613,16 +730,26 @@ pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
         let node = &tree.nodes[id];
         let c = &rocket.c[id];
         let roughness = components::finish::eval_roughness(id, c.finish.as_ref(), &mut fields);
-        let aero = matches!(node.containment, AnchorKind::Axial | AnchorKind::Surface) && !c.cut;
+        // Nothing is known of a custom part's drag (R2.7): the check says so
+        // of one on the outside.
+        let aero = matches!(node.containment, AnchorKind::Axial | AnchorKind::Surface)
+            && !c.cut
+            && !matches!(p.shape, EvalShape::Part(_));
+        // A custom part has a name already, the one its document gives it.
+        let part_name = match &p.shape {
+            EvalShape::Part(p) => lock.parts.get(&p.document).map(|l| &l.name),
+            _ => None,
+        };
+        let name = c.name.as_ref().or(part_name.filter(|n| !n.is_empty()));
         components.push(EvalComponent {
             id: id.clone(),
-            name: c.name.clone().unwrap_or_else(|| id.clone()),
+            name: name.unwrap_or(id).clone(),
             parent: node.parent.clone(),
             children: children[id].clone(),
             stage: stage_of(id),
             containment: node.containment,
             aero,
-            cut: c.cut,
+            cut: c.is_cut(),
             x_fore: p.x_fore,
             x_aft: p.x_fore + extent(&p.shape),
             radial: p.radial,
@@ -863,6 +990,8 @@ pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
         }
     }
 
+    let parts = parts::evaluate(lock, &mut fields.scope, &components);
+
     let mut model = EvaluatedModel {
         schema: SchemaTag,
         model_hash: String::new(),
@@ -882,6 +1011,7 @@ pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
         materials,
         asserts,
         engines,
+        parts,
         report: rocket
             .report
             .as_ref()
@@ -899,11 +1029,22 @@ pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
 
 /// blake3 hex of the canonical JSON of the model with an empty `model_hash`.
 /// Source comments and formatting never reach the model, so they cannot change it.
+/// Unplaced custom parts are left out: editing one leaves every run as good as
+/// it was. A placed one counts through its component's shape, which has the key
+/// and the numbers of its row and not the kernel that made them.
 pub fn model_hash(m: &EvaluatedModel) -> String {
     let mut m = m.clone();
     m.model_hash = String::new();
-    let bytes = serde_json::to_vec(&m).unwrap_or_default();
-    blake3::hash(&bytes).to_hex().to_string()
+    m.parts.clear();
+    for c in &mut m.components {
+        if let EvalShape::Part(p) = &mut c.shape {
+            p.last_box = None;
+        }
+    }
+    // By way of `Value`, which keeps the order of the fields: the same bytes,
+    // and WASM needs one serializer for the types of the model, not two.
+    let text = serde_json::to_value(&m).unwrap_or_default().to_string();
+    blake3::hash(text.as_bytes()).to_hex().to_string()
 }
 
 #[cfg(test)]

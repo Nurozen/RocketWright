@@ -47,6 +47,8 @@ pub struct Hub {
     /// Changed resource URIs, drained by the sidecar's notifier task.
     updates: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<String>>>>,
     watcher: Mutex<Option<rw_project::Watcher>>,
+    /// Builds the custom parts the watcher finds changed.
+    filler: Mutex<Option<rw_project::PartFiller>>,
     /// `.rw/lock`, while no session holds it (an empty directory).
     lock: Mutex<Option<rw_project::ProjectLock>>,
     /// Relays (`clientInfo.name` [`RELAY_CLIENT`]) attached over the socket;
@@ -57,6 +59,10 @@ pub struct Hub {
     clients: Mutex<BTreeMap<u64, String>>,
     /// The session's job queue (read without the session lock).
     jobs: OnceLock<rw_project::JobQueue>,
+    /// The connection that said last which parts a person has a draft on.
+    drafter: AtomicU64,
+    /// What people were asked about calls that delete custom parts.
+    questions: super::preflight::Questions,
 }
 
 /// `clientInfo.name` a relay sends upstream; the owner treats such socket
@@ -86,10 +92,13 @@ impl Hub {
             subs: Mutex::new(BTreeMap::new()),
             updates: Mutex::new(None),
             watcher: Mutex::new(None),
+            filler: Mutex::new(None),
             lock: Mutex::new(None),
             relays: AtomicUsize::new(0),
             clients: Mutex::new(BTreeMap::new()),
             jobs: OnceLock::new(),
+            drafter: AtomicU64::new(0),
+            questions: super::preflight::Questions::default(),
         }
     }
 
@@ -181,7 +190,8 @@ impl Hub {
     }
 
     /// Installs the session: its change events and job updates feed the
-    /// notifier, and (with `watch`) the project watcher starts (M1.29).
+    /// notifier, and (with `watch`) the project watcher starts (M1.29), with
+    /// the thread that builds the custom parts it finds changed.
     /// A second call is ignored.
     pub fn attach_session(self: &Arc<Self>, s: SharedSession, watch: bool) {
         if self.session.set(s.clone()).is_err() {
@@ -204,6 +214,10 @@ impl Hub {
             });
         }
         if watch {
+            match rw_project::PartFiller::start(&s) {
+                Ok(f) => *self.filler.lock().unwrap_or_else(|e| e.into_inner()) = Some(f),
+                Err(e) => eprintln!("rocketwright mcp: not building changed parts: {e}"),
+            }
             match rw_project::Watcher::start(s, |_| {}) {
                 Ok(w) => *self.watcher.lock().unwrap_or_else(|e| e.into_inner()) = Some(w),
                 Err(e) => eprintln!("rocketwright mcp: not watching the project: {e}"),
@@ -245,8 +259,26 @@ impl Hub {
     }
 
     /// Forgets a closed connection's subscriptions.
-    pub fn drop_conn(&self, conn: u64) {
+    pub fn drop_conn(self: &Arc<Self>, conn: u64) {
         self.lock().remove(&conn);
+        // A window that is gone has no drafts, and cannot say so any more.
+        if self.drafter.load(Ordering::SeqCst) == conn
+            && let Some(s) = self.session().cloned()
+        {
+            let hub = self.clone();
+            // The session may be at work for a while; the next window may have
+            // told of its own drafts by then, and those stay.
+            std::thread::spawn(move || {
+                let mut s = s.lock().unwrap_or_else(|e| e.into_inner());
+                if hub
+                    .drafter
+                    .compare_exchange(conn, 0, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+                {
+                    s.forget_drafts();
+                }
+            });
+        }
     }
 
     /// Number of subscribed URIs across connections (diagnostics, tests).
@@ -290,6 +322,17 @@ fn exit_for_tests(var: &str, tool: &str) {
         std::process::exit(70);
     }
 }
+
+/// Commands of the desktop app that are no agent's: they are in no
+/// `tools/list`, and a call Lecturn proxied finds them unknown.
+const APP_COMMANDS: &[&str] = &[
+    "component_faces",
+    "component_outlines",
+    "part_draft",
+    "part_sketch",
+    "snapshot_list",
+    "snapshot_restore",
+];
 
 /// One connection's handler.
 #[derive(Clone)]
@@ -380,6 +423,37 @@ fn ui_card(uri: &str) -> Result<ReadResourceResult, McpError> {
             .with_mime_type(resources::UI_MIME)
             .with_meta(MetaObject(m.as_object().cloned().unwrap_or_default())),
     ]))
+}
+
+/// Starts the URI of a mesh file, or of what is left of one: `<key>/<from>`, in
+/// bytes. For the app server, when the file is not on the disk; unlisted.
+const MESH_URI: &str = "rw://internal/part-mesh/";
+/// The most of a file in one answer: the client reads 10 MiB a line, in base64.
+const MESH_PIECE: usize = 6 << 20;
+
+/// `resources/read` of a piece of a mesh file. The last one is the first that is
+/// shorter than [`MESH_PIECE`].
+fn mesh_piece(session: Option<&SharedSession>, uri: &str) -> Result<ReadResourceResult, McpError> {
+    use base64::Engine as _;
+    let piece = || {
+        let (key, from) = uri.strip_prefix(MESH_URI)?.split_once('/')?;
+        let from: usize = from.parse().ok()?;
+        let session = session?.lock().unwrap_or_else(|e| e.into_inner());
+        let file = session.part_mesh(key)?;
+        let rest = file.get(from..)?;
+        let piece = &rest[..rest.len().min(MESH_PIECE)];
+        Some(base64::engine::general_purpose::STANDARD.encode(piece))
+    };
+    let Some(piece) = piece() else {
+        return Err(McpError::new(
+            ErrorCode::RESOURCE_NOT_FOUND,
+            format!("unknown resource `{uri}`"),
+            None,
+        ));
+    };
+    Ok(ReadResourceResult::new(vec![ResourceContents::blob(
+        piece, uri,
+    )]))
 }
 
 /// Puts the call's one-line `lecturn/summary` in the result `_meta`
@@ -592,11 +666,17 @@ impl ServerHandler for RwServer {
             }
             .into());
         }
-        // Socket clients (CLI forwarding, D4) may also run CLI-only commands.
+        // Socket clients (CLI forwarding, D4) may also run CLI-only commands,
+        // and the desktop app its own.
         let def: Option<&'static CommandDef> = catalog::mcp_command(&request.name).or_else(|| {
-            (self.origin(&context) == Origin::Socket)
-                .then(|| rw_api::command_def(&request.name))
-                .flatten()
+            let agents = || {
+                let (_, m) = self.ctx(&request, &context);
+                m.contains_key(meta::LECTURN_CONTEXT)
+            };
+            (self.origin(&context) == Origin::Socket
+                || (APP_COMMANDS.contains(&&*request.name) && !agents()))
+            .then(|| rw_api::command_def(&request.name))
+            .flatten()
         });
         let Some(def) = def else {
             return Err(McpError::new(
@@ -616,13 +696,23 @@ impl ServerHandler for RwServer {
         // the call that runs: one the tool would refuse (a misspelled
         // `dryRun`, A9) is refused before anyone is asked. The refusal for an
         // outside path comes next and covers every agent path.
+        // Last, a call that deletes custom parts asks the project what for.
+        let mut answer = None;
         let gate = match dispatch::command(def.name, args.clone()) {
             Err(e) => Some(approval::Gate::Refuse(e)),
-            Ok(_) => approval::refuse_outside(def, &args, ctx.origin)
+            Ok(cmd) => approval::refuse_outside(def, &args, ctx.origin)
                 .map(approval::Gate::Refuse)
                 .or_else(|| {
-                    m.get(meta::LECTURN_APPROVAL)
-                        .and_then(|a| approval::gate(def, &args, a))
+                    let a = m.get(meta::LECTURN_APPROVAL)?;
+                    approval::gate(def, &args, a).or_else(|| {
+                        let session = self.hub.session()?;
+                        let ask = || self.hub.questions.gate(session, &cmd, a);
+                        match tokio::task::block_in_place(ask) {
+                            Ok(p) => answer = p,
+                            Err(g) => return Some(g),
+                        }
+                        None
+                    })
                 }),
         };
         let outcome = match gate {
@@ -637,8 +727,11 @@ impl ServerHandler for RwServer {
             None => {
                 let hub = self.hub.clone();
                 exit_for_tests(TEST_EXIT_BEFORE, def.name);
+                if def.name == "part_draft" {
+                    hub.drafter.store(self.conn, Ordering::SeqCst);
+                }
                 let outcome = tokio::task::block_in_place(|| {
-                    super::tools::call(&hub, def, args.clone(), &ctx)
+                    super::tools::call(&hub, def, args.clone(), &ctx, answer.as_ref())
                 });
                 exit_for_tests(TEST_EXIT_AFTER, def.name);
                 outcome
@@ -700,6 +793,10 @@ impl ServerHandler for RwServer {
             return ui_card(&request.uri).map(Into::into);
         }
         let session = self.hub.session();
+        if request.uri.starts_with(MESH_URI) {
+            return tokio::task::block_in_place(|| mesh_piece(session, &request.uri))
+                .map(Into::into);
+        }
         let v = tokio::task::block_in_place(|| dispatch::read_resource(session, &request.uri))
             .map_err(|e| mcp_error(&e))?;
         let text = serde_json::to_string(&v).unwrap_or_default();

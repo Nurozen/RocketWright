@@ -1,0 +1,26 @@
+[package]
+name = "rw-cad-worker"
+description = "The program RocketWright runs the CAD kernel in"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# It has no tests of its own (tests/ drives the program), and a test build of it
+# would take minutes to link.
+[[bin]]
+name = "rw-cad-worker"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+rw-cad = { path = "../rw-cad" }
+# The wire, shared with the `rocketwright` binary, which names nothing of the
+# kernel's. Never with its `doubles` feature, which is for tests.
+rw-part = { path = "../../../crates/rw-part" }
+serde_json = "1"
+blake3 = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

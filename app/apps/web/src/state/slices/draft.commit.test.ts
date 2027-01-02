@@ -1,11 +1,11 @@
 /** A commit that overlaps a newer edit: rapid spinner clicks, and the push that follows a landed write. */
-import type { MutationOut, PatchOp } from "@rw/contracts";
+import type { MutationOut, PatchOp, schema } from "@rw/contracts";
 import { type MockServer, SEED_PROJECT_ID, startMockServer } from "@rw/contracts/mock";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RpcClient } from "../rpc.ts";
 import { type AppStore, createAppStore } from "../store.ts";
 import type { AppState } from "../types.ts";
-import type { PreviewCore } from "../wasm.ts";
+import type { PreviewCore, PreviewReq } from "../wasm.ts";
 
 const P = SEED_PROJECT_ID;
 const CORE = "0.0.0-mock";
@@ -22,11 +22,15 @@ interface Held {
   release: () => Promise<MutationOut>;
 }
 
-/** A store on the mock server whose real (non-dry-run) writes wait until released. */
-async function setup(): Promise<{ store: AppStore; held: Held[]; srv: MockServer }> {
+/** A store on the mock server whose real (non-dry-run) writes wait until released, and whose pushes come `late` ms after they were sent. */
+async function setup(more: Partial<PreviewCore> = {}, late = 0): Promise<{ store: AppStore; held: Held[]; srv: MockServer }> {
   const srv = await startMockServer({ tickMs: 5, coreVersion: CORE });
   const client = await RpcClient.connect(srv.url);
-  const core: PreviewCore = { coreVersion: () => CORE };
+  if (late > 0) {
+    const on = client.on.bind(client) as (e: string, fn: (p: unknown) => void) => () => void;
+    vi.spyOn(client, "on").mockImplementation(((e: string, fn: (p: unknown) => void) => on(e, e === "project.patch" ? (p) => void setTimeout(() => fn(p), late) : fn)) as never);
+  }
+  const core: PreviewCore = { coreVersion: () => CORE, ...more };
   const store = createAppStore({ loadWasm: async () => core, now: () => 1000 });
   await store.getState().project.connect(client, P);
   cleanup.push(
@@ -119,6 +123,26 @@ describe("a second commit while the first is on its way", () => {
     expect(draft().baseHash).toBe(landed.model_hash);
   });
 
+  it("what was written stays in view from the answer until the mirror has it", async () => {
+    const evaluated = { schema: "rw/1", model_hash: "x", name: "p", config: null, configs: {}, components: [], diagnostics: [] };
+    const { store, held } = await setup({ applyAndEval: () => evaluated as never }, 50);
+    await until(store, (s) => s.draft.engine.state === "ready");
+    const draft = () => store.getState().draft;
+    const start = hashOf(store.getState());
+    await draft().edit([span("90 mm")], "Set span");
+    expect(draft().preview).not.toBeNull();
+    const wentBack: boolean[] = [];
+    store.subscribe((s) => void wentBack.push(s.draft.preview === null && hashOf(s) === start));
+    const first = draft().commit();
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    await held[0]!.release();
+    await first;
+    expect(draft().ops).toEqual([]);
+    expect(hashOf(store.getState())).toBe(start);
+    await until(store, (s) => hashOf(s) !== start && s.draft.preview === null);
+    expect(wentBack).not.toContain(true);
+  });
+
   it("settled() waits for the write on its way and reports its hash", async () => {
     const { store, held } = await setup();
     const draft = () => store.getState().draft;
@@ -130,6 +154,42 @@ describe("a second commit while the first is on its way", () => {
     await expect(settled).resolves.toBe(out.model_hash);
     await until(store, (s) => hashOf(s) === out.model_hash);
     await expect(draft().settled()).resolves.toBeNull();
+  });
+});
+
+describe("the preview of a part on a face nothing is mounted on yet", () => {
+  it("is made again once the face is lent, and has it in every preview after that", async () => {
+    const row = { component: "nose", face: "aft bore", key: "k", pin: "p", frame: { origin: [0, 0, 0], x: [1, 0, 0], z: [0, 0, 1] } } satisfies schema.LockedFace;
+    const given: (readonly schema.LockedFace[] | undefined)[] = [];
+    const evaluated = (status: string) => ({ schema: "rw/1", model_hash: "x", name: "p", config: null, configs: {}, components: [{ id: "carrier", shape: { type: "part", mount: { status } } }], diagnostics: [] });
+    const core = {
+      coreVersion: () => CORE,
+      applyAndEval: () => undefined,
+      applyAndCheck: ({ faces }: PreviewReq) => {
+        given.push(faces);
+        return { evaluated: evaluated(faces?.length === 1 ? "current" : "pending"), check: { diagnostics: [] } };
+      },
+    } as unknown as PreviewCore;
+    const srv = await startMockServer({ tickMs: 5, coreVersion: CORE });
+    const client = await RpcClient.connect(srv.url);
+    const store = createAppStore({ loadWasm: async () => core, now: () => 1000 });
+    await store.getState().project.connect(client, P);
+    cleanup.push(
+      () => store.getState().project.disconnect(),
+      () => client.close(),
+      () => srv.close(),
+    );
+    await vi.waitFor(() => expect(store.getState().draft.engine.state).toBe("ready"));
+    const draft = () => store.getState().draft;
+    await draft().edit([span("90 mm")]);
+    expect(draft()).toMatchObject({ previewDeferred: true, previewCheck: null });
+    draft().lendFaces([row]);
+    expect(draft()).toMatchObject({ previewDeferred: false, previewCheck: { diagnostics: [] } });
+    // One that has all it needs is not made again.
+    draft().lendFaces([row]);
+    expect(given).toEqual([[], [row]]);
+    await draft().edit([span("91 mm")]);
+    expect(given.at(-1)).toEqual([row]);
   });
 });
 

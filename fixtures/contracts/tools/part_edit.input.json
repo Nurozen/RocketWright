@@ -1,0 +1,31 @@
+{
+  "provenance": "contract-fixture",
+  "type": "tools/part_edit.input",
+  "payload": {
+    "part": "shroud",
+    "if_revision": "a83a196c2f6bdbec0f4f3095b457bc36068643bb903c8fcb02effbb34bd80e8c",
+    "ops": [
+      {
+        "op": "set_param",
+        "name": "height",
+        "value": "24 mm"
+      },
+      {
+        "op": "change_feature",
+        "feature": "Round",
+        "set": {
+          "radius": "3 mm"
+        }
+      }
+    ],
+    "expect": {
+      "bodies": 1,
+      "features": {
+        "Round": "ok"
+      }
+    },
+    "dry_run": false,
+    "allow_errors": false,
+    "label": "Make the shroud taller"
+  }
+}

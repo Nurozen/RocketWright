@@ -181,9 +181,14 @@ impl std::error::Error for UnitError {}
 
 // ---- parser ------------------------------------------------------------------
 
+/// Parentheses in parentheses of a unit go no deeper: reading them is calls in
+/// calls, and a program that runs out of stack ends.
+const MOST_DEEP: usize = 32;
+
 struct Parser<'a> {
     text: &'a str,
     pos: usize,
+    deep: usize,
 }
 
 /// Characters that may appear in a unit symbol.
@@ -193,7 +198,11 @@ fn is_symbol_char(c: char) -> bool {
 
 impl<'a> Parser<'a> {
     fn new(text: &'a str) -> Self {
-        Self { text, pos: 0 }
+        Self {
+            text,
+            pos: 0,
+            deep: 0,
+        }
     }
 
     fn rest(&self) -> &'a str {
@@ -458,9 +467,14 @@ impl<'a> Parser<'a> {
         let start = self.pos;
         match self.peek() {
             Some('(') => {
+                if self.deep == MOST_DEEP {
+                    return Err(self.syntax_at(start));
+                }
+                self.deep += 1;
                 self.bump();
                 self.ws();
                 let u = self.unit_expr()?;
+                self.deep -= 1;
                 self.ws();
                 if !self.eat(')') {
                     return Err(self.syntax());
@@ -625,6 +639,14 @@ mod tests {
             .code(),
             "RW-E021"
         );
+    }
+
+    #[test]
+    fn parentheses_without_end_are_a_mistake() {
+        let nested = |n: usize| format!("2 {}m{}", "(".repeat(n), ")".repeat(n));
+        assert_eq!(parse_quantity(&nested(20)).unwrap().value, 2.0);
+        let e = parse_quantity(&nested(100_000)).unwrap_err();
+        assert!(matches!(e, UnitError::Syntax { .. }));
     }
 
     #[test]

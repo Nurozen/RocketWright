@@ -25,6 +25,7 @@ an export, and `rw check` never reports them.
 | `RW-E006` | `lib-hash` | error | A file under `lib/` does not match the sha256 recorded in `rocketwright.toml [lib]`, or a recorded file is missing. |
 | `RW-E007` | `locked-by` | error | Another live process owns the project (`.rw/lock`); mutating calls go through its sidecar. |
 | `RW-E008` | `motor-dialect` | error | An imported motor file is neither a RASP `.eng` nor a RockSim `.rse` file, or does not parse as one. |
+| `RW-E009` | `id-invalid` | error | A component id is not lowercase letters, digits and `_`, starting with a letter. |
 | `RW-E010` | `bad-override` | error | A variant or `--set` override names an unknown param or field, or gives an invalid value. |
 | `RW-E011` | `param-out-of-range` | error | A param value lies outside its `min`/`max`. |
 | `RW-E012` | `param-not-a-choice` | error | A param value is not one of its `choices`. |
@@ -44,6 +45,7 @@ an export, and `rw check` never reports them.
 | `RW-E043` | `expr-dimension` | error | An expression mixes dimensions or has the wrong dimension for its field. |
 | `RW-E044` | `expr-not-numeric` | error | An expression refers to a value that is not a number or quantity. |
 | `RW-E045` | `expr-domain` | error | An expression divides by zero or leaves the domain of a function. |
+| `RW-E046` | `expr-chain-too-long` | error | Expressions read one another in a chain too long to follow. |
 | `RW-E050` | `attach-missing` | error | A component other than the first body component has no `attach`. |
 | `RW-E051` | `attach-unknown-target` | error | `attach.to` names a component that does not exist. |
 | `RW-E052` | `attach-unknown-anchor` | error | `attach.to` names an anchor the target component does not have. |
@@ -51,7 +53,7 @@ an export, and `rw check` never reports them.
 | `RW-E054` | `attach-cycle` | error | Components attach to each other in a cycle. |
 | `RW-E055` | `stage-invalid` | error | A `[stage]` names a component that is not on the body chain, or its `override` does not cover the whole stage (`subtree = true`, no `cd`). |
 | `RW-E056` | `instances-invalid` | error | An `instances` pattern is missing its spacing, scale, or a known preset. |
-| `RW-E057` | `cut-invalid` | error | A `cut` component has no parent to cut from. |
+| `RW-E057` | `cut-invalid` | error | A `cut` component has no parent to cut from, or is a custom part, which cannot be a cut. |
 | `RW-E059` | `config-invalid` | error | A configuration names an unknown mount, stage, or recovery component. |
 | `RW-E060` | `sim-unknown-config` | error | A simulation names a configuration that does not exist. |
 | `RW-E061` | `geometry-invalid` | error | A component dimension is out of range: a length that must be positive is not, an inner diameter is not below the outer, or a part does not fit its own shape. |
@@ -59,9 +61,23 @@ an export, and `rw check` never reports them.
 | `RW-E063` | `material-unknown` | error | A component names a material that is not defined under `[materials]`. |
 | `RW-E064` | `material-density` | error | A material lacks the density kind the component needs (bulk for solids, surface for canopies and streamers, line for cords), or a density is not positive. |
 | `RW-E065` | `joint-invalid` | error | A `joint` sits on a component that cannot carry one, or has a zero `count`. |
-| `RW-E066` | `appearance-invalid` | error | An `appearance` color is not `#rrggbb`, or roughness, metalness, or transmission is outside 0..1. |
+| `RW-E066` | `appearance-invalid` | error | An `appearance` color is not `#rrggbb`, or one of its numbers is outside its range. |
 | `RW-E067` | `sim-conditions-invalid` | error | A simulation condition is out of range (rail length, rod angle, site, atmosphere, wind, gravity, or integrator settings). |
 | `RW-E068` | `visual-flow-invalid` | error | A `kind = "visual_flow"` study is inconsistent: it has no `[visual_flow]` table (or a flight has one), names an unknown engine or tank, has a duration or period that is not positive or a tilt outside 0..90 deg, or its `run` attitude names no flight sim to replay. |
+| `RW-E070` | `part-unknown-kind` | error | A part document names a kind of feature, sketch entity, constraint, dimension or quantity that does not exist, or an option its field does not have. |
+| `RW-E071` | `part-duplicate` | error | Two features of a part share an id or a name, or two items of one sketch share an id. |
+| `RW-E072` | `part-reference-kind` | error | A reference in a part document points at the wrong kind of thing, such as an edge where a face is needed. |
+| `RW-E073` | `part-reference-missing` | error | A part document refers to a feature or sketch item that does not exist, or to a feature that comes later in the list. |
+| `RW-E074` | `part-unknown-field` | error | A part document holds a field its place does not have, or one that its other options rule out. |
+| `RW-E075` | `part-format` | error | A part document has no `format`, or one this version does not read. |
+| `RW-E076` | `part-bad-id` | error | An id in a part document, or the name of its file, is not spelt as ids are. |
+| `RW-E077` | `part-value-range` | error | A number in a part document lies outside the range its field allows. |
+| `RW-E078` | `part-cycle` | error | Parts use one another in a circle, so none of them can be built first. |
+| `RW-E079` | `part-body-unusable` | error | A STEP file cannot be a body that parts are made with: it cannot be read, or a solid in it is missing, open or not sound. |
+| `RW-E080` | `part-unknown` | error | A `part` component names a part document that is not in the project. |
+| `RW-E081` | `part-param-unknown` | error | A `part` component gives a value to a parameter its document does not have. |
+| `RW-E082` | `part-place-cycle` | error | A `part` component is made with a component whose place depends on the part itself. |
+| `RW-E083` | `part-mount-invalid` | error | A `part` component's `mount` cannot be followed: it names a frame, a component or a face that is not there, something whose place depends on the part itself, or `attach` says the same thing. |
 | `RW-E100` | `no-reference-diameter` | error | The model has no reference diameter, so stability margins cannot be computed. |
 | `RW-E101` | `unstable` | error | The CP is forward of the CG at liftoff or during the burn (negative stability margin). |
 | `RW-E150` | `coupler-fit` | error | A coupler or shoulder is wider than the inner diameter of the tube it slides into. |
@@ -72,6 +88,9 @@ an export, and `rw check` never reports them.
 | `RW-E155` | `recovery-volume` | error | The packed recovery items need more volume than their bay holds. |
 | `RW-E156` | `overlap` | error | Two internal components occupy the same space. |
 | `RW-E157` | `protrusion` | error | An internal component sticks out of its parent tube. |
+| `RW-E158` | `solid-interference` | error | A custom part shares space with another solid: more than the `interference` of the project's `[cad]` table (0.01 mm^3 unless set). Faces that touch are no interference. |
+| `RW-E159` | `part-bore-fit` | error | A custom part does not fit in the tube it is in: it reaches beyond the wall of the bore, or out of an end where the rocket ends. |
+| `RW-E160` | `part-feature-failed` | error | A feature of a custom part does not build, or refers to something that is no longer there, so the part is without it. Such a part is not exported. |
 | `RW-E200` | `feed-graph-invalid` | error | A liquid engine's feed graph is inconsistent: an edge names an unknown node, a tank node names a component that is not a `tank`, the graph has no single `engine` node, or a tank has no open path to the engine. |
 | `RW-E201` | `engine-input-invalid` | error | A liquid engine input is out of range (a pressure, thrust, ratio, or volume that must be positive is not; a fraction outside 0..1; a tank fill larger than the tank; a node `volume` that disagrees with its tank geometry). |
 | `RW-E220` | `injector-pressure-drop` | error | The injector pressure drop lies outside 15-25% of chamber pressure (SP-125 p 137): lower risks chugging, higher wastes feed pressure. |
@@ -89,10 +108,19 @@ an export, and `rw check` never reports them.
 | `RW-W003` | `lib-unrecorded` | warning | A file under `lib/` has no sha256 in `rocketwright.toml [lib]`. |
 | `RW-W004` | `material-missing` | warning | A component that draws its mass from a material names none, so it has no mass in checks or flights. |
 | `RW-W010` | `import-approximated` | warning | An imported file holds something RocketWright cannot represent exactly; it was approximated or skipped (the message says which). |
+| `RW-W079` | `part-look-lost` | warning | A look of a part document is for a face or body the finished part does not have. |
 | `RW-W101` | `motor-unresolved` | warning | A configured motor was not resolved to a thrust curve, so it is missing from mass and motor checks. |
 | `RW-W102` | `low-thrust-to-weight` | warning | The liftoff thrust-to-weight ratio is below 5. |
 | `RW-W103` | `motor-substituted` | warning | An imported motor had no curve offline, so the nearest built-in generic curve by impulse class and diameter stands in for it. Accept it with `accept_substitution = true` on the configuration's motor. |
 | `RW-W150` | `fin-tab-short` | warning | A fin tab is shallower than the body wall, so it does not reach through it. |
+| `RW-W151` | `part-not-built` | warning | A placed custom part is not built for what the project says now, so its size, its material mass and its centre of mass are missing. |
+| `RW-W152` | `part-drag` | warning | A custom part is on the outside of the airframe, placed there or moved out through the wall, and its drag is not modelled. |
+| `RW-W153` | `part-mount-pending` | warning | What a custom part is mounted on is not worked out for what the project says now, so the part is where `attach` alone puts it. |
+| `RW-W154` | `part-clearance` | warning | A custom part is closer to a wall around it, that of its tube or of something in the tube, than the `clearance` of the project's `[cad]` table. Off until a project sets one. |
+| `RW-W155` | `opening-covered` | warning | Something is within 5 mm of the mouth of a hole that its custom part marks `keep_clear`. |
+| `RW-W156` | `part-thin-wall` | warning | The thinnest wall of a custom part is thinner than the project prints (`min_wall` in the `[cad]` table, 0.8 mm unless set). A part with a stated mass is bought and not measured. |
+| `RW-W157` | `part-too-big` | warning | A custom part is larger than the printer bed, whichever side it stands on and however it is turned (`bed` in the `[cad]` table, 256 x 256 x 256 mm unless set). |
+| `RW-W158` | `solids-not-checked` | warning | The CAD worker could not check a pair of solids, a fit, an opening or a wall, and why. It is not a pass. |
 | `RW-W210` | `fluid-model-missing` | warning | A liquid engine has no `fluid_model`, so its tank and feed analysis cannot run (missing input). |
 | `RW-W211` | `feed-bc-missing` | warning | A feed-graph edge has no boundary condition `bc` (open, closed, check_valve, orifice) (missing input). |
 | `RW-W212` | `engine-input-missing` | warning | A liquid engine lacks an input its design needs (nozzle area ratio or exit pressure, L*, contraction ratio, injector pressure drop, or a tank's fluid, pressure, pressurant, geometry, or fill) (missing input). |
@@ -104,3 +132,4 @@ an export, and `rw check` never reports them.
 | `RW-W304` | `export-sealed-cavity` | warning | An exported part encloses a sealed cavity, which a printer fills with support or trapped material. |
 | `RW-W305` | `export-step-volume-mismatch` | warning | A STEP solid's volume differs from the mesh of the same part by more than the tolerance allows. |
 | `RW-W306` | `export-bed-row` | warning | The solids of one 3MF file in print placement are laid out in one row along X that is longer than the printer bed (`bed`, 256 x 256 x 256 mm unless set). |
+| `RW-W307` | `export-own-values` | warning | A component of the rocket gives the exported custom part values of its own, and the file has those of the part's document. |

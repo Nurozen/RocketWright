@@ -38,7 +38,9 @@ flies them. The full briefing is [rocketwright-model.md](rocketwright-model.md).
 It covers the format, units, expressions, the anchor table for each component
 type, the MCP tools, and five worked edits. The code table is
 [diagnostics.md](diagnostics.md). Read the briefing before your first edit
-in a session.
+in a session. To model a solid part of your own (a bracket, a sled, a shroud),
+read [custom-parts.md](custom-parts.md) first: the working loop, and worked
+examples.
 
 MCP tool names in these docs are bare (design_check). A host may add a
 prefix; in Lecturn every tool is `rw_<tool>` (rw_design_check, for Claude
@@ -61,8 +63,46 @@ provider:
 - Call rw_design_check after every edit and fix errors first. Never claim an
   edit, design, or simulation succeeded without a passing check (and, for a
   simulation, a complete run).
-- Look with rw_render, rw_viewport_render (the live viewport), or
-  rw_plot_render (a Results plot).
+- A custom part is a solid no component type describes (a bracket, a sled,
+  a shroud): a list of features in parts/<id>.part.toml. rw_part_list names
+  them. Read one with rw_part_get and change it only with rw_part_edit;
+  rw_part_help has the fields of every op and kind of feature: name all you
+  will need in topics of one call. rw_part_names has the faces, edges and
+  frames to refer to. In a sketch the op sketch_tool draws whole shapes and
+  trims, rounds, offsets, mirrors and repeats curves, constraints included; its
+  import brings in the curves of a DXF or SVG file of the project.
+  rw_part_render draws it for you, whole or cut open. A through hole starts
+  at the surface of the wall its sketch lies in; from a sketch in a gap
+  between two walls it goes one way unless both_sides is set. A shape made
+  elsewhere (a battery, a motor retainer) comes in from a STEP file with
+  rw_part_import_body; a boolean feature then cuts or joins with it as
+  {part: its id}.
+- Work on a custom part in this order. Read what is there. Work out the
+  bodies, volume and size the result must have. Send the whole change as one
+  rw_part_edit with those numbers in expect. Look at what the reply says
+  changed, and at its picture of the part cut open there. Check the sizes
+  that matter with rw_part_measure, then the part with rw_design_check (part:
+  its id), and the whole rocket when the part is in it. A name the person writes for something that has a size is the name of
+  the parameter that sets that size, even if a feature carries the name too.
+  Only then report the part done, naming what you verified. draft_open in a
+  reply means that the person has unsaved changes to that part: tell them what
+  you changed. If it does not build, or a number is not as asked, say that it is
+  not done and why.
+- Leave a new part out of the rocket unless the person wants it in.
+  rw_part_place puts it in: attach says in which tube and where, params gives
+  this one its own sizes, and mount lays a frame of the part on a tube's wall
+  or on another part. Give it a material or a mass. Colors and light of single
+  faces and bodies are set_appearance in rw_part_edit. After placing or moving
+  parts, check for interference, for fit, and that wire
+  holes, vent holes and the way to fasteners stay clear; fix what you find or
+  report it. rw_design_check with part and openings (the ids of the features
+  that make the holes) answers all three.
+- To look for yourself use rw_render (drawings and 3D views; camera, section,
+  isolate, hide and clear show what is inside) and rw_part_render: neither
+  touches the person's window. Both take look: "night", in the dark and lit by
+  the parts that have an emission; use it to judge lights. To show the person
+  something use rw_viewport_show. rw_viewport_render captures the window as
+  they see it, and rw_plot_render a Results plot.
 - rw_simulate returns a job_id: poll rw_job_status until complete or
   failed. rw_engine_simulate returns the finished run.
 - A thread cannot change projects. In this app, start a new project with
@@ -81,13 +121,18 @@ provider:
   project. Keep all of them inside its artifacts/ folder, in subfolders if
   you like, and create the folder if it is missing. RocketWright ignores
   artifacts/, so nothing there changes the model or its history.
-- Imports, exports, network fetches, and large jobs may need the user's
-  approval. Do not retry a refused or unapproved call unless the user asks.
+- Imports, exports, network fetches, large jobs, and calls that delete a
+  custom part or most of its features (a history restore too) may need the
+  user's approval. Do not retry a refused or unapproved call unless the user
+  asks.
 - To export parts for printing, cutting, or CAD, call rw_export_file with
   components and a format (stl, 3mf, step, dxf, or svg). Name only parts
   with a solid: a parachute, streamer, shock cord, mass, or cut fails the
-  whole call (children of a named part are skipped with a reason). A fin
-  set exports one fin unless you pass instances: all. Quote the sizes,
+  whole call (children of a named part are skipped with a reason). A custom
+  part is exported in a call of its own: pass part (its id) in place of
+  components. A fin set exports one fin unless you pass instances: all. With
+  step, assembly: true writes the components, or without any the whole
+  rocket, as one file with each part in its place. Quote the sizes,
   volumes, and warnings it returns. A model error in what a part is built
   from (its parents, what it is attached to, its cuts and slotted fins)
   refuses the export with those diagnostics: fix them first. The files
@@ -115,8 +160,7 @@ After **every** edit:
 3. Look: run `rw render --view profile` (add `--view anchors` when placing
    parts) and open the PNG. Its printed legend gives each drawn part's
    station range and radial extent and the part-to-parent relations; describe
-   the render from those lines. In the app, use the render or
-   viewport_render tool for 3D views.
+   the render from those lines. Over MCP, use the render tool for 3D views too.
 4. If flight numbers matter, run `rw sim <sim>` and `rw run summary <sim>`, or
    over MCP call simulate and poll job_status until it is complete.
 
@@ -238,11 +282,12 @@ rw run summary baseline --fields apogee,max_velocity,time_to_apogee
    ln -s "$PWD/docs/agents" <project>/.claude/skills/rocketwright
    ```
 
-   Claude Code loads `SKILL.md`. It reads `rocketwright-model.md` and
-   `diagnostics.md` from the same directory on demand.
+   Claude Code loads `SKILL.md`. It reads `rocketwright-model.md`,
+   `custom-parts.md` and `diagnostics.md` from the same directory on demand.
 3. Check it: `rw --version`, then the quick start above in an empty directory.
 
 The briefing is verified in this repository by `cargo xtask docs-check`. It
 runs every `rw` block in this file and the briefing on a temp project, checks
 the stated exit codes, and checks that every `rw` command and flag mentioned
-exists.
+exists. `make docs-check` also runs the worked examples of `custom-parts.md`
+where a CAD worker is installed.

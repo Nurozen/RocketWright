@@ -1,0 +1,32 @@
+[package]
+name = "rw-cad"
+description = "RocketWright's custom parts on the SolidCraft kernel (built into the CAD worker only)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# What needs the kernel is tested in one program, tests/parts: each one that links
+# the kernel takes minutes of every processor to link. The tests beside the code
+# need none of it. `cargo test` leaves them out, and scripts/cad/test.sh asks for
+# them by name.
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+solidcraft-kernel = { workspace = true }
+solidcraft-sketch = { workspace = true }
+solidcraft-doc = { workspace = true }
+# The part document, the mesh file and the wire's types, as the rest of
+# RocketWright has them.
+rw-part = { path = "../../../crates/rw-part" }
+rw-model = { path = "../../../crates/rw-model" }
+serde_json = "1"
+# The same sines on every machine, so the same mesh.
+libm = "0.2"
+blake3 = "1"
+
+[build-dependencies]
+blake3 = "1"

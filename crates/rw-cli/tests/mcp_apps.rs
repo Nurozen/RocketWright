@@ -37,6 +37,9 @@ const CARDS: &[(&str, &[&str])] = &[
         "ui://rw/step-card",
         &[
             "component_add",
+            "part_place",
+            "part_edit",
+            "part_import_body",
             "component_remove",
             "model_patch",
             "import_file",
@@ -44,7 +47,10 @@ const CARDS: &[(&str, &[&str])] = &[
             "history_show",
         ],
     ),
-    ("ui://rw/render-card", &["render", "history_compare"]),
+    (
+        "ui://rw/render-card",
+        &["render", "part_render", "history_compare"],
+    ),
 ];
 
 fn tools(s: &mut Sidecar) -> Vec<Value> {

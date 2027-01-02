@@ -1,0 +1,1210 @@
+
+=== gold sled
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       48731.119 mm3, gold 48731.119, off by +0.0000 % (limit 0.05 %)
+PASS    step size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass 4.007 x 0.000 x -5.882 mm from the middle of the box, gold 4.007 x 0.000 x -5.882, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 28
+PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
+PASS    step b-splines    0 of 51 faces (limit 5 %)
+PASS    stl  manifold     5024 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       48718.984 mm3, gold 48731.119, off by -0.0249 % (limit 0.10 %)
+PASS    stl  size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0001 mm (limit 0.05)
+INFO    stl  orientation  same as gold
+PASS    stl  placement    centre of mass 4.008 x 0.000 x -5.880 mm from the middle of the box, gold 4.007 x 0.000 x -5.882, off by 0.0016 mm (limit 0.05)
+PASS    stl  density      0 of 2496 corners add nothing to the shape, 0.0 % (limit 10 %); 5024 triangles, about 4960 needed (limit 12400)
+PASS    stl  holes        9 holes right through, gold 9
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+PASS    3mf  manifold     1744 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    3mf  bodies       1, gold 1
+PASS    3mf  volume       48701.534 mm3, gold 48731.119, off by -0.0607 % (limit 0.10 %)
+PASS    3mf  size         150.000 x 58.000 x 32.969 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0313 mm (limit 0.05)
+INFO    3mf  orientation  same as gold
+PASS    3mf  placement    centre of mass 4.006 x -0.000 x -5.880 mm from the middle of the box, gold 4.007 x 0.000 x -5.882, off by 0.0021 mm (limit 0.05)
+PASS    3mf  density      0 of 856 corners add nothing to the shape, 0.0 % (limit 10 %); 1744 triangles, about 4960 needed (limit 12400)
+PASS    3mf  holes        9 holes right through, gold 9
+PASS    3mf  slicer       slicer: manifold = yes, no repairs
+PASS    3mf  openscad     OpenSCAD: boolean on the mesh ran with no warning
+sled: PASSED
+
+=== gold led
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       82.260 mm3, gold 82.260, off by -0.0000 % (limit 0.05 %)
+PASS    step size         16.600 x 10.000 x 1.900 mm, gold 16.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass -0.000 x -0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  1 exact cylindrical surfaces, gold 1; faces by type: Cylinder 1, Plane 12
+PASS    step round axes   1 distinct round faces, gold 1, each within 0.02 mm
+PASS    step b-splines    0 of 13 faces (limit 5 %)
+PASS    stl  manifold     140 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       82.323 mm3, gold 82.260, off by +0.0767 % (limit 0.10 %)
+PASS    stl  size         16.600 x 10.000 x 1.900 mm, gold 16.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold
+PASS    stl  placement    centre of mass 0.000 x -0.000 x -0.470 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0009 mm (limit 0.05)
+PASS    stl  density      0 of 72 corners add nothing to the shape, 0.0 % (limit 10 %); 140 triangles, about 376 needed (limit 940)
+PASS    stl  holes        0 holes right through, gold 0
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+led: PASSED
+
+=== gold light-strip
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       1316.163 mm3, gold 1316.163, off by +0.0000 % (limit 0.05 %)
+PASS    step size         265.600 x 10.000 x 1.900 mm, gold 265.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass -0.000 x 0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  16 exact cylindrical surfaces, gold 16; faces by type: Cylinder 16, Plane 102
+PASS    step round axes   16 distinct round faces, gold 16, each within 0.02 mm
+PASS    step b-splines    0 of 118 faces (limit 5 %)
+PASS    stl  manifold     5644 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       1316.275 mm3, gold 1316.163, off by +0.0085 % (limit 0.10 %)
+PASS    stl  size         265.600 x 10.000 x 1.900 mm, gold 265.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold
+PASS    stl  placement    centre of mass -0.000 x -0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0001 mm (limit 0.05)
+PASS    stl  density      0 of 2824 corners add nothing to the shape, 0.0 % (limit 10 %); 5644 triangles, about 5656 needed (limit 14140)
+PASS    stl  holes        0 holes right through, gold 0
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+PASS    3mf  manifold     2060 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    3mf  bodies       1, gold 1
+PASS    3mf  volume       1317.173 mm3, gold 1316.163, off by +0.0767 % (limit 0.10 %)
+PASS    3mf  size         265.600 x 10.000 x 1.900 mm, gold 265.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.05)
+INFO    3mf  orientation  same as gold
+PASS    3mf  placement    centre of mass -0.000 x 0.000 x -0.470 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0009 mm (limit 0.05)
+PASS    3mf  density      0 of 1032 corners add nothing to the shape, 0.0 % (limit 10 %); 2060 triangles, about 5656 needed (limit 14140)
+PASS    3mf  holes        0 holes right through, gold 0
+PASS    3mf  slicer       slicer: manifold = yes, no repairs
+PASS    3mf  openscad     OpenSCAD: boolean on the mesh ran with no warning
+light-strip: PASSED
+
+=== gold carrier
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       42410.663 mm3, gold 42410.663, off by -0.0000 % (limit 0.05 %)
+PASS    step size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold (one of 2 that fit equal sides)
+PASS    step placement    centre of mass 0.280 x 0.000 x -0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  9 exact cylindrical surfaces, gold 9; faces by type: Cylinder 9, Plane 6
+PASS    step round axes   4 distinct round faces, gold 4, each within 0.02 mm
+PASS    step b-splines    0 of 15 faces (limit 5 %)
+PASS    stl  manifold     2030 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       42448.442 mm3, gold 42410.663, off by +0.0891 % (limit 0.10 %)
+PASS    stl  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.304 x -0.000 x -0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0238 mm (limit 0.05)
+PASS    stl  density      0 of 1007 corners add nothing to the shape, 0.0 % (limit 10 %); 2030 triangles, about 1906 needed (limit 4765)
+PASS    stl  holes        5 holes right through, gold 5
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+PASS    3mf  manifold     1392 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    3mf  bodies       1, gold 1
+PASS    3mf  volume       42442.175 mm3, gold 42410.663, off by +0.0743 % (limit 0.10 %)
+PASS    3mf  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.05)
+INFO    3mf  orientation  same as gold (one of 2 that fit equal sides)
+PASS    3mf  placement    centre of mass 0.298 x -0.000 x -0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0187 mm (limit 0.05)
+PASS    3mf  density      0 of 688 corners add nothing to the shape, 0.0 % (limit 10 %); 1392 triangles, about 1906 needed (limit 4765)
+PASS    3mf  holes        5 holes right through, gold 5
+PASS    3mf  slicer       slicer: manifold = yes, no repairs
+PASS    3mf  openscad     OpenSCAD: boolean on the mesh ran with no warning
+carrier: PASSED
+
+=== gold light-assembly
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       6, gold 6
+PASS    step volume       138860.041 mm3, gold 138860.041, off by +0.0000 % (limit 0.05 %)
+PASS    step size         300.000 x 66.000 x 66.000 mm, gold 300.000 x 66.000 x 66.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold (one of 2 that fit equal sides)
+PASS    step placement    centre of mass 0.085 x 0.000 x -0.000 mm from the middle of the box, gold 0.085 x 0.000 x 0.000, off by 0.0000 mm (limit 0.02)
+PASS    step each body    worst body volume off by 0.0000 % (limit 0.05 %), worst distance between two bodies off by 0.0000 mm (limit 0.02)
+PASS    step round faces  75 exact cylindrical surfaces, gold 75; faces by type: Cylinder 75, Plane 416
+PASS    step round axes   38 distinct round faces, gold 38, each within 0.02 mm
+PASS    step b-splines    0 of 491 faces (limit 5 %)
+PASS    stl  manifold     25618 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       6, gold 6
+PASS    stl  volume       138879.880 mm3, gold 138860.041, off by +0.0143 % (limit 0.10 %)
+PASS    stl  size         300.000 x 66.000 x 66.000 mm, gold 300.000 x 66.000 x 66.000, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.093 x -0.000 x -0.000 mm from the middle of the box, gold 0.085 x 0.000 x 0.000, off by 0.0073 mm (limit 0.05)
+PASS    stl  each body    worst body volume off by 0.0891 % (limit 0.10 %), worst distance between two bodies off by 0.0238 mm (limit 0.05)
+PASS    stl  density      0 of 12809 corners add nothing to the shape, 0.0 % (limit 10 %); 25618 triangles, about 25250 needed (limit 63125)
+PASS    stl  holes        6 holes right through, gold 6
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+PASS    3mf  manifold     10368 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    3mf  bodies       6, gold 6
+PASS    3mf  volume       138824.719 mm3, gold 138860.041, off by -0.0254 % (limit 0.10 %)
+PASS    3mf  size         300.000 x 66.000 x 66.000 mm, gold 300.000 x 66.000 x 66.000, worst side off by 0.0000 mm (limit 0.05)
+INFO    3mf  orientation  same as gold (one of 2 that fit equal sides)
+PASS    3mf  placement    centre of mass 0.091 x -0.000 x -0.000 mm from the middle of the box, gold 0.085 x 0.000 x 0.000, off by 0.0058 mm (limit 0.05)
+PASS    3mf  each body    worst body volume off by 0.0777 % (limit 0.10 %), worst distance between two bodies off by 0.0187 mm (limit 0.05)
+PASS    3mf  density      0 of 5184 corners add nothing to the shape, 0.0 % (limit 10 %); 10368 triangles, about 25250 needed (limit 63125)
+PASS    3mf  holes        6 holes right through, gold 6
+PASS    3mf  slicer       slicer: manifold = yes, yes, yes, yes, yes, yes, no repairs
+PASS    3mf  openscad     OpenSCAD: boolean on the mesh ran with no warning
+light-assembly: PASSED
+
+=== gold variant sled-L170
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       54471.987 mm3, gold 54471.987, off by -0.0000 % (limit 0.05 %)
+PASS    step size         170.000 x 58.000 x 33.000 mm, gold 170.000 x 58.000 x 33.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass 4.497 x 0.000 x -6.054 mm from the middle of the box, gold 4.497 x 0.000 x -6.054, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 28
+PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
+PASS    step b-splines    0 of 51 faces (limit 5 %)
+PASS    stl  manifold     5024 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       54458.307 mm3, gold 54471.987, off by -0.0251 % (limit 0.10 %)
+PASS    stl  size         170.000 x 58.000 x 33.000 mm, gold 170.000 x 58.000 x 33.000, worst side off by 0.0001 mm (limit 0.05)
+INFO    stl  orientation  same as gold
+PASS    stl  placement    centre of mass 4.498 x 0.000 x -6.052 mm from the middle of the box, gold 4.497 x 0.000 x -6.054, off by 0.0016 mm (limit 0.05)
+PASS    stl  density      0 of 2496 corners add nothing to the shape, 0.0 % (limit 10 %); 5024 triangles, about 4960 needed (limit 12400)
+PASS    stl  holes        9 holes right through, gold 9
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+sled-L170: PASSED
+
+=== gold variant light-strip-n12
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       987.122 mm3, gold 987.122, off by -0.0000 % (limit 0.05 %)
+PASS    step size         199.200 x 10.000 x 1.900 mm, gold 199.200 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass -0.000 x 0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  12 exact cylindrical surfaces, gold 12; faces by type: Cylinder 12, Plane 78
+PASS    step round axes   12 distinct round faces, gold 12, each within 0.02 mm
+PASS    step b-splines    0 of 90 faces (limit 5 %)
+PASS    stl  manifold     4236 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       987.206 mm3, gold 987.122, off by +0.0085 % (limit 0.10 %)
+PASS    stl  size         199.200 x 10.000 x 1.900 mm, gold 199.200 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold
+PASS    stl  placement    centre of mass 0.000 x -0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0001 mm (limit 0.05)
+PASS    stl  density      0 of 2120 corners add nothing to the shape, 0.0 % (limit 10 %); 4236 triangles, about 4248 needed (limit 10620)
+PASS    stl  holes        0 holes right through, gold 0
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+light-strip-n12: PASSED
+
+=== gold variant light-assembly-tube320
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       6, gold 6
+PASS    step volume       144939.023 mm3, gold 144939.023, off by +0.0000 % (limit 0.05 %)
+PASS    step size         320.000 x 66.000 x 66.000 mm, gold 320.000 x 66.000 x 66.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold (one of 2 that fit equal sides)
+PASS    step placement    centre of mass 0.082 x 0.000 x -0.000 mm from the middle of the box, gold 0.082 x 0.000 x 0.000, off by 0.0000 mm (limit 0.02)
+PASS    step each body    worst body volume off by 0.0000 % (limit 0.05 %), worst distance between two bodies off by 0.0000 mm (limit 0.02)
+PASS    step round faces  75 exact cylindrical surfaces, gold 75; faces by type: Cylinder 75, Plane 416
+PASS    step round axes   38 distinct round faces, gold 38, each within 0.02 mm
+PASS    step b-splines    0 of 491 faces (limit 5 %)
+light-assembly-tube320: PASSED
+
+=== gold variant sled-walls-24
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       49851.119 mm3, gold 49851.119, off by +0.0000 % (limit 0.05 %)
+PASS    step size         150.000 x 58.000 x 37.000 mm, gold 150.000 x 58.000 x 37.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass 4.770 x 0.000 x -7.339 mm from the middle of the box, gold 4.770 x 0.000 x -7.339, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 28
+PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
+PASS    step b-splines    0 of 51 faces (limit 5 %)
+PASS    stl  manifold     5024 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       49838.984 mm3, gold 49851.119, off by -0.0243 % (limit 0.10 %)
+PASS    stl  size         150.000 x 58.000 x 37.000 mm, gold 150.000 x 58.000 x 37.000, worst side off by 0.0001 mm (limit 0.05)
+INFO    stl  orientation  same as gold
+PASS    stl  placement    centre of mass 4.771 x 0.000 x -7.337 mm from the middle of the box, gold 4.770 x 0.000 x -7.339, off by 0.0017 mm (limit 0.05)
+PASS    stl  density      0 of 2496 corners add nothing to the shape, 0.0 % (limit 10 %); 5024 triangles, about 4960 needed (limit 12400)
+PASS    stl  holes        9 holes right through, gold 9
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+sled-walls-24: PASSED
+
+=== gold variant sled-third-slot
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       48623.119 mm3, gold 48623.119, off by +0.0000 % (limit 0.05 %)
+PASS    step size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass 3.931 x 0.000 x -5.884 mm from the middle of the box, gold 3.931 x 0.000 x -5.884, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 32
+PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
+PASS    step b-splines    0 of 55 faces (limit 5 %)
+PASS    stl  manifold     5044 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       48610.984 mm3, gold 48623.119, off by -0.0250 % (limit 0.10 %)
+PASS    stl  size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0001 mm (limit 0.05)
+INFO    stl  orientation  same as gold
+PASS    stl  placement    centre of mass 3.932 x 0.000 x -5.882 mm from the middle of the box, gold 3.931 x 0.000 x -5.884, off by 0.0016 mm (limit 0.05)
+PASS    stl  density      0 of 2504 corners add nothing to the shape, 0.0 % (limit 10 %); 5044 triangles, about 4984 needed (limit 12460)
+PASS    stl  holes        10 holes right through, gold 10
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+sled-third-slot: PASSED
+
+=== gold variant sled-switch-10
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       48731.119 mm3, gold 48731.119, off by +0.0000 % (limit 0.05 %)
+PASS    step size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass 3.999 x 0.000 x -5.882 mm from the middle of the box, gold 3.999 x 0.000 x -5.882, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 28
+PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
+PASS    step b-splines    0 of 51 faces (limit 5 %)
+PASS    stl  manifold     5024 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       48718.984 mm3, gold 48731.119, off by -0.0249 % (limit 0.10 %)
+PASS    stl  size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0001 mm (limit 0.05)
+INFO    stl  orientation  same as gold
+PASS    stl  placement    centre of mass 4.000 x 0.000 x -5.880 mm from the middle of the box, gold 3.999 x 0.000 x -5.882, off by 0.0016 mm (limit 0.05)
+PASS    stl  density      0 of 2496 corners add nothing to the shape, 0.0 % (limit 10 %); 5024 triangles, about 4960 needed (limit 12400)
+PASS    stl  holes        9 holes right through, gold 9
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+sled-switch-10: PASSED
+
+=== gold variant carrier-wirehole-20
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       42410.663 mm3, gold 42410.663, off by +0.0000 % (limit 0.05 %)
+PASS    step size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold (one of 2 that fit equal sides)
+PASS    step placement    centre of mass 0.269 x 0.000 x -0.000 mm from the middle of the box, gold 0.269 x 0.000 x 0.000, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  9 exact cylindrical surfaces, gold 9; faces by type: Cylinder 9, Plane 6
+PASS    step round axes   4 distinct round faces, gold 4, each within 0.02 mm
+PASS    step b-splines    0 of 15 faces (limit 5 %)
+PASS    stl  manifold     2030 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       42448.440 mm3, gold 42410.663, off by +0.0891 % (limit 0.10 %)
+PASS    stl  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.291 x -0.000 x -0.000 mm from the middle of the box, gold 0.269 x 0.000 x 0.000, off by 0.0229 mm (limit 0.05)
+PASS    stl  density      0 of 1007 corners add nothing to the shape, 0.0 % (limit 10 %); 2030 triangles, about 1906 needed (limit 4765)
+PASS    stl  holes        5 holes right through, gold 5
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+carrier-wirehole-20: PASSED
+
+=== control carrier-faceted.step
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       42423.662 mm3, gold 42410.663, off by +0.0307 % (limit 0.05 %)
+PASS    step size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold (one of 2 that fit equal sides)
+PASS    step placement    centre of mass 0.280 x -0.000 x -0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0003 mm (limit 0.02)
+FAIL    step round faces  0 exact cylindrical surfaces, gold 9; faces by type: Plane 702
+FAIL    step round axes   0 distinct round faces, gold 4 (limit 0.02 mm, places in gold's frame); missing: 38 mm along X through (140.000, 0.000, 0.000); 35 mm along X through (140.000, 0.000, 0.000); 6 mm along Y through (15.000, 0.000, 0.000) and 1 more
+PASS    step b-splines    0 of 702 faces (limit 5 %)
+carrier: FAILED, 2 check(s)
+
+=== control sled-scaled-1.01.stl
+PASS    stl  manifold     5024 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+FAIL    stl  volume       50195.218 mm3, gold 48731.119, off by +3.0044 % (limit 0.10 %)
+FAIL    stl  size         151.500 x 58.580 x 33.330 mm, gold 150.000 x 58.000 x 33.000, worst side off by 1.5000 mm (limit 0.05)
+INFO    stl  orientation  not determined, the sizes differ
+INFO    stl  placement    not judged, the sizes differ
+PASS    stl  density      0 of 2496 corners add nothing to the shape, 0.0 % (limit 10 %); 5024 triangles, about 4960 needed (limit 12400)
+PASS    stl  holes        9 holes right through, gold 9
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+sled: FAILED, 2 check(s)
+
+=== control carrier-missing-wire-hole.step
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+FAIL    step volume       42434.389 mm3, gold 42410.663, off by +0.0559 % (limit 0.05 %)
+PASS    step size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold (one of 2 that fit equal sides)
+FAIL    step placement    centre of mass 0.210 x 0.010 x 0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0700 mm (limit 0.02)
+FAIL    step round faces  8 exact cylindrical surfaces, gold 9; faces by type: Cylinder 8, Plane 6
+PASS    step round axes   4 distinct round faces, gold 4, each within 0.02 mm
+PASS    step b-splines    0 of 14 faces (limit 5 %)
+carrier: FAILED, 3 check(s)
+
+=== control carrier-missing-wire-hole.stl
+PASS    stl  manifold     1814 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+FAIL    stl  volume       42479.402 mm3, gold 42410.663, off by +0.1621 % (limit 0.10 %)
+PASS    stl  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+FAIL    stl  placement    centre of mass 0.228 x 0.013 x -0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0522 mm (limit 0.05)
+PASS    stl  density      0 of 901 corners add nothing to the shape, 0.0 % (limit 10 %); 1814 triangles, about 1906 needed (limit 4765)
+FAIL    stl  holes        4 holes right through, gold 5
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+carrier: FAILED, 3 check(s)
+
+=== control led-missing-triangle.stl
+FAIL    stl  manifold     139 triangles, 3 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       82.329 mm3, gold 82.260, off by +0.0837 % (limit 0.10 %)
+PASS    stl  size         16.600 x 10.000 x 1.900 mm, gold 16.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold
+PASS    stl  placement    centre of mass -0.000 x -0.000 x -0.470 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0009 mm (limit 0.05)
+PASS    stl  density      0 of 72 corners add nothing to the shape, 0.0 % (limit 10 %); 139 triangles, about 376 needed (limit 940)
+INFO    stl  holes        not counted, the mesh is not closed
+FAIL    stl  slicer       slicer: manifold = no; open_edges = 3
+FAIL    stl  openscad     OpenSCAD: WARNING: PolySet -> Manifold conversion failed: NotManifold
+led: FAILED, 3 check(s)
+
+=== control carrier-gridded.stl
+PASS    stl  manifold     36636 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       42448.442 mm3, gold 42410.663, off by +0.0891 % (limit 0.10 %)
+PASS    stl  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.304 x -0.000 x -0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0238 mm (limit 0.05)
+FAIL    stl  density      17303 of 18310 corners add nothing to the shape, 94.5 % (limit 10 %); 36636 triangles, about 1906 needed (limit 4765)
+PASS    stl  holes        5 holes right through, gold 5
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+carrier: FAILED, 1 check(s)
+
+=== control carrier-too-fine.stl
+PASS    stl  manifold     33312 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       42410.791 mm3, gold 42410.663, off by +0.0003 % (limit 0.10 %)
+PASS    stl  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.280 x -0.000 x 0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0001 mm (limit 0.05)
+FAIL    stl  density      12494 of 16648 corners add nothing to the shape, 75.0 % (limit 10 %); 33312 triangles, about 1906 needed (limit 4765)
+PASS    stl  holes        5 holes right through, gold 5
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+carrier: FAILED, 1 check(s)
+
+=== control led-as-splines.step
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       82.260 mm3, gold 82.260, off by -0.0000 % (limit 0.05 %)
+PASS    step size         16.600 x 10.000 x 1.900 mm, gold 16.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass 0.000 x -0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0000 mm (limit 0.02)
+FAIL    step round faces  0 exact cylindrical surfaces, gold 1; faces by type: BSplineSurface 13
+FAIL    step round axes   0 distinct round faces, gold 1 (limit 0.02 mm, places in gold's frame); missing: 4 mm along Z through (8.300, 0.000, 0.950)
+FAIL    step b-splines    13 of 13 faces (limit 5 %)
+led: FAILED, 3 check(s)
+
+=== control sled-switch-hole-moved.step
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       48731.119 mm3, gold 48731.119, off by +0.0000 % (limit 0.05 %)
+PASS    step size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass 3.999 x -0.000 x -5.882 mm from the middle of the box, gold 4.007 x 0.000 x -5.882, off by 0.0074 mm (limit 0.02)
+PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 19, Plane 28
+FAIL    step round axes   19 distinct round faces, gold 19 (limit 0.02 mm, places in gold's frame); missing: 6.2 mm along Z through (6.000, 0.000, 3.500); extra: 6.2 mm along Z through (10.000, 0.000, 3.500)
+PASS    step b-splines    0 of 47 faces (limit 5 %)
+sled: FAILED, 1 check(s)
+
+=== control carrier-wire-hole-moved.step
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       42410.664 mm3, gold 42410.663, off by +0.0000 % (limit 0.05 %)
+PASS    step size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold (one of 2 that fit equal sides)
+PASS    step placement    centre of mass 0.277 x -0.000 x 0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0028 mm (limit 0.02)
+PASS    step round faces  9 exact cylindrical surfaces, gold 9; faces by type: Cylinder 9, Plane 6
+FAIL    step round axes   5 distinct round faces, gold 4 (limit 0.02 mm, places in gold's frame); extra: 6 mm along Z through (20.000, 0.000, 0.000)
+PASS    step b-splines    0 of 15 faces (limit 5 %)
+carrier: FAILED, 1 check(s)
+
+=== rebuilt from the brief: sled
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       48731.119 mm3, gold 48731.119, off by +0.0000 % (limit 0.05 %)
+PASS    step size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass 4.007 x -0.000 x -5.882 mm from the middle of the box, gold 4.007 x 0.000 x -5.882, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 19, Plane 28
+PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
+PASS    step b-splines    0 of 47 faces (limit 5 %)
+PASS    stl  manifold     7488 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       48725.726 mm3, gold 48731.119, off by -0.0111 % (limit 0.10 %)
+PASS    stl  size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0003 mm (limit 0.05)
+INFO    stl  orientation  same as gold
+PASS    stl  placement    centre of mass 4.007 x -0.000 x -5.881 mm from the middle of the box, gold 4.007 x 0.000 x -5.882, off by 0.0009 mm (limit 0.05)
+PASS    stl  density      0 of 3728 corners add nothing to the shape, 0.0 % (limit 10 %); 7488 triangles, about 4960 needed (limit 12400)
+PASS    stl  holes        9 holes right through, gold 9
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+sled: PASSED
+
+=== rebuilt from the brief: led
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       82.260 mm3, gold 82.260, off by -0.0000 % (limit 0.05 %)
+PASS    step size         16.600 x 10.000 x 1.900 mm, gold 16.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass -0.000 x -0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  1 exact cylindrical surfaces, gold 1; faces by type: Cylinder 1, Plane 12
+PASS    step round axes   1 distinct round faces, gold 1, each within 0.02 mm
+PASS    step b-splines    0 of 13 faces (limit 5 %)
+PASS    stl  manifold     532 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       82.263 mm3, gold 82.260, off by +0.0038 % (limit 0.10 %)
+PASS    stl  size         16.600 x 10.000 x 1.900 mm, gold 16.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold
+PASS    stl  placement    centre of mass 0.000 x -0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0000 mm (limit 0.05)
+PASS    stl  density      0 of 268 corners add nothing to the shape, 0.0 % (limit 10 %); 532 triangles, about 376 needed (limit 940)
+PASS    stl  holes        0 holes right through, gold 0
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+led: PASSED
+
+=== rebuilt from the brief: light-strip
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       1316.163 mm3, gold 1316.163, off by +0.0000 % (limit 0.05 %)
+PASS    step size         265.600 x 10.000 x 1.900 mm, gold 265.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass -0.000 x -0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  16 exact cylindrical surfaces, gold 16; faces by type: Cylinder 16, Plane 102
+PASS    step round axes   16 distinct round faces, gold 16, each within 0.02 mm
+PASS    step b-splines    0 of 118 faces (limit 5 %)
+PASS    stl  manifold     8332 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       1316.213 mm3, gold 1316.163, off by +0.0038 % (limit 0.10 %)
+PASS    stl  size         265.600 x 10.000 x 1.900 mm, gold 265.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold
+PASS    stl  placement    centre of mass -0.000 x -0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0000 mm (limit 0.05)
+PASS    stl  density      0 of 4168 corners add nothing to the shape, 0.0 % (limit 10 %); 8332 triangles, about 5656 needed (limit 14140)
+PASS    stl  holes        0 holes right through, gold 0
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+light-strip: PASSED
+
+=== rebuilt from the brief: carrier
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       42410.664 mm3, gold 42410.663, off by +0.0000 % (limit 0.05 %)
+PASS    step size         36.549 x 36.549 x 280.000 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  gold X = produced +Z, gold Y = produced X, gold Z = produced Y (one of 2 that fit equal sides)
+PASS    step placement    centre of mass 0.280 x 0.000 x 0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  9 exact cylindrical surfaces, gold 9; faces by type: Cylinder 9, Plane 6
+PASS    step round axes   4 distinct round faces, gold 4, each within 0.02 mm
+PASS    step b-splines    0 of 15 faces (limit 5 %)
+PASS    stl  manifold     3252 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       42431.264 mm3, gold 42410.663, off by +0.0486 % (limit 0.10 %)
+PASS    stl  size         36.549 x 36.549 x 280.000 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  gold X = produced +Z, gold Y = produced X, gold Z = produced Y (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.292 x -0.000 x -0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0118 mm (limit 0.05)
+PASS    stl  density      0 of 1618 corners add nothing to the shape, 0.0 % (limit 10 %); 3252 triangles, about 1906 needed (limit 4765)
+PASS    stl  holes        5 holes right through, gold 5
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+carrier: PASSED
+
+=== rebuilt from the brief: light-assembly
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       6, gold 6
+PASS    step volume       138860.042 mm3, gold 138860.041, off by +0.0000 % (limit 0.05 %)
+PASS    step size         66.000 x 66.000 x 300.000 mm, gold 300.000 x 66.000 x 66.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  gold X = produced +Z, gold Y = produced X, gold Z = produced Y (one of 2 that fit equal sides)
+PASS    step placement    centre of mass 0.085 x 0.000 x 0.000 mm from the middle of the box, gold 0.085 x 0.000 x 0.000, off by 0.0000 mm (limit 0.02)
+PASS    step each body    worst body volume off by 0.0000 % (limit 0.05 %), worst distance between two bodies off by 0.0000 mm (limit 0.02)
+PASS    step round faces  75 exact cylindrical surfaces, gold 75; faces by type: Cylinder 75, Plane 416
+PASS    step round axes   38 distinct round faces, gold 38, each within 0.02 mm
+PASS    step b-splines    0 of 491 faces (limit 5 %)
+PASS    stl  manifold     38012 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       6, gold 6
+PASS    stl  volume       138871.104 mm3, gold 138860.041, off by +0.0080 % (limit 0.10 %)
+PASS    stl  size         65.995 x 65.998 x 300.000 mm, gold 300.000 x 66.000 x 66.000, worst side off by 0.0050 mm (limit 0.05)
+INFO    stl  orientation  gold X = produced +Z, gold Y = produced X, gold Z = produced Y (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.089 x -0.002 x -0.000 mm from the middle of the box, gold 0.085 x 0.000 x 0.000, off by 0.0037 mm (limit 0.05)
+PASS    stl  each body    worst body volume off by 0.0486 % (limit 0.10 %), worst distance between two bodies off by 0.0118 mm (limit 0.05)
+PASS    stl  density      0 of 19006 corners add nothing to the shape, 0.0 % (limit 10 %); 38012 triangles, about 25250 needed (limit 63125)
+PASS    stl  holes        6 holes right through, gold 6
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+light-assembly: PASSED
+
+=== curved: a cone
+PASS    stl  manifold     352 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       17117.599 mm3, gold 17132.152, off by -0.0849 % (limit 0.10 %)
+PASS    stl  size         30.000 x 30.000 x 40.000 mm, gold 30.000 x 30.000 x 40.000, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass -0.000 x -0.000 x -3.936 mm from the middle of the box, gold -0.000 x 0.000 x -3.936, off by 0.0000 mm (limit 0.05)
+PASS    stl  density      2 of 178 corners add nothing to the shape, 1.1 % (limit 10 %); 352 triangles, about 328 needed (limit 820)
+INFO    stl  holes        0 holes right through
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+cone: PASSED
+
+=== curved: a cone cut in 16 rows along its straight side
+PASS    stl  manifold     2992 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       17117.599 mm3, gold 17132.152, off by -0.0849 % (limit 0.10 %)
+PASS    stl  size         30.000 x 30.000 x 40.000 mm, gold 30.000 x 30.000 x 40.000, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.000 x -0.000 x -3.936 mm from the middle of the box, gold -0.000 x 0.000 x -3.936, off by 0.0000 mm (limit 0.05)
+FAIL    stl  density      1322 of 1498 corners add nothing to the shape, 88.3 % (limit 10 %); 2992 triangles, about 328 needed (limit 820)
+INFO    stl  holes        0 holes right through
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+cone: FAILED, 1 check(s)
+
+=== curved: a bend
+PASS    stl  manifold     2020 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       1481.069 mm3, gold 1480.441, off by +0.0424 % (limit 0.10 %)
+PASS    stl  size         17.012 x 17.012 x 10.023 mm, gold 17.000 x 17.000 x 10.000, worst side off by 0.0234 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass -0.538 x -0.538 x -0.000 mm from the middle of the box, gold -0.529 x -0.529 x -0.000, off by 0.0088 mm (limit 0.05)
+PASS    stl  density      0 of 1012 corners add nothing to the shape, 0.0 % (limit 10 %); 2020 triangles, about 1044 needed (limit 2610)
+INFO    stl  holes        0 holes right through
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+bend: PASSED
+
+=== curved: a bend three times as fine each way
+PASS    stl  manifold     14636 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       1480.525 mm3, gold 1480.441, off by +0.0057 % (limit 0.10 %)
+PASS    stl  size         17.002 x 17.002 x 10.003 mm, gold 17.000 x 17.000 x 10.000, worst side off by 0.0031 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass -0.530 x -0.530 x -0.000 mm from the middle of the box, gold -0.529 x -0.529 x -0.000, off by 0.0012 mm (limit 0.05)
+FAIL    stl  density      0 of 7320 corners add nothing to the shape, 0.0 % (limit 10 %); 14636 triangles, about 1044 needed (limit 2610)
+INFO    stl  holes        0 holes right through
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+bend: FAILED, 1 check(s)
+
+=== curved: a round-rim
+PASS    stl  manifold     1760 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       28072.607 mm3, gold 28100.434, off by -0.0990 % (limit 0.10 %)
+PASS    stl  size         30.000 x 30.000 x 40.000 mm, gold 30.000 x 30.000 x 40.000, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass -0.000 x 0.000 x -0.122 mm from the middle of the box, gold 0.000 x 0.000 x -0.120, off by 0.0027 mm (limit 0.05)
+PASS    stl  density      2 of 882 corners add nothing to the shape, 0.2 % (limit 10 %); 1760 triangles, about 1105 needed (limit 2762)
+INFO    stl  holes        0 holes right through
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+round-rim: PASSED
+
+=== curved: a round-rim with 15 rows on the round edge
+PASS    stl  manifold     3536 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       28082.215 mm3, gold 28100.434, off by -0.0648 % (limit 0.10 %)
+PASS    stl  size         30.000 x 30.000 x 40.000 mm, gold 30.000 x 30.000 x 40.000, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.000 x -0.000 x -0.120 mm from the middle of the box, gold 0.000 x 0.000 x -0.120, off by 0.0008 mm (limit 0.05)
+FAIL    stl  density      2 of 1770 corners add nothing to the shape, 0.1 % (limit 10 %); 3536 triangles, about 1105 needed (limit 2762)
+INFO    stl  holes        0 holes right through
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+round-rim: FAILED, 1 check(s)
+
+=== curved: a square-to-round
+PASS    stl  manifold     960 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       7410.923 mm3, gold 7409.693, off by +0.0166 % (limit 0.10 %)
+PASS    stl  size         20.000 x 20.000 x 25.000 mm, gold 20.000 x 20.000 x 25.000, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.000 x -0.000 x -1.397 mm from the middle of the box, gold -0.000 x -0.000 x -1.398, off by 0.0014 mm (limit 0.05)
+PASS    stl  density      34 of 482 corners add nothing to the shape, 7.1 % (limit 10 %); 960 triangles, about 470 needed (limit 1175)
+INFO    stl  holes        0 holes right through
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+square-to-round: PASSED
+
+=== curved: a square-to-round as fine between its corners as at them
+PASS    stl  manifold     1920 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       7412.198 mm3, gold 7409.693, off by +0.0338 % (limit 0.10 %)
+PASS    stl  size         20.000 x 20.000 x 25.000 mm, gold 20.000 x 20.000 x 25.000, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.000 x -0.000 x -1.398 mm from the middle of the box, gold -0.000 x -0.000 x -1.398, off by 0.0001 mm (limit 0.05)
+FAIL    stl  density      26 of 962 corners add nothing to the shape, 2.7 % (limit 10 %); 1920 triangles, about 470 needed (limit 1175)
+INFO    stl  holes        0 holes right through
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+square-to-round: FAILED, 1 check(s)
+
+=== gold sled built along other axes
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       48731.119 mm3, gold 48731.119, off by +0.0000 % (limit 0.05 %)
+PASS    step size         33.000 x 150.000 x 58.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  gold X = produced +Y, gold Y = produced Z, gold Z = produced +X
+PASS    step placement    centre of mass 4.007 x 0.000 x -5.882 mm from the middle of the box, gold 4.007 x 0.000 x -5.882, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 28
+PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
+PASS    step b-splines    0 of 51 faces (limit 5 %)
+sled: PASSED
+
+=== gold light-assembly turned 37 degrees about its axis
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       6, gold 6
+PASS    step volume       138860.041 mm3, gold 138860.041, off by +0.0000 % (limit 0.05 %)
+PASS    step size         300.000 x 66.000 x 66.000 mm, gold 300.000 x 66.000 x 66.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold (one of 2 that fit equal sides)
+PASS    step placement    centre of mass 0.085 x 0.000 x 0.000 mm from the middle of the box, gold 0.085 x 0.000 x 0.000, off by 0.0000 mm (limit 0.02)
+PASS    step each body    worst body volume off by 0.0000 % (limit 0.05 %), worst distance between two bodies off by 0.0000 mm (limit 0.02)
+PASS    step round faces  75 exact cylindrical surfaces, gold 75; faces by type: Cylinder 75, Plane 416
+PASS    step round axes   38 distinct round faces, gold 38, each within 0.02 mm
+PASS    step b-splines    0 of 491 faces (limit 5 %)
+light-assembly: PASSED
+
+=== task T01 and its edit
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       9915.6518 mm3, expected 9915.6518, off by +0.0000 % (limit 0.05 %)
+PASS    step size         5.000 x 63.000 x 63.000 mm, expected 5.000 x 63.000 x 63.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   2 distinct round faces, expected 2 (limit 0.02 mm)
+PASS    step balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    step b-splines    0 of 4 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       15865.0429 mm3, expected 15865.0429, off by +0.0000 % (limit 0.05 %)
+PASS    edit size         8.000 x 63.000 x 63.000 mm, expected 8.000 x 63.000 x 63.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   2 distinct round faces, expected 2 (limit 0.02 mm)
+PASS    edit balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    edit b-splines    0 of 4 faces (limit 5 %)
+T01-spacer-ring: PASSED
+
+=== task T02 and its edit
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       9491.5368 mm3, expected 9491.5368, off by +0.0000 % (limit 0.05 %)
+PASS    step size         5.000 x 63.000 x 63.000 mm, expected 5.000 x 63.000 x 63.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   5 distinct round faces, expected 5 (limit 0.02 mm)
+PASS    step balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    step b-splines    0 of 7 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       9208.7935 mm3, expected 9208.7935, off by -0.0000 % (limit 0.05 %)
+PASS    edit size         5.000 x 63.000 x 63.000 mm, expected 5.000 x 63.000 x 63.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   7 distinct round faces, expected 7 (limit 0.02 mm)
+PASS    edit balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    edit b-splines    0 of 9 faces (limit 5 %)
+T02-vented-ring: PASSED
+
+=== task T03 and its edit
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       3895.3102 mm3, expected 3895.3102, off by -0.0000 % (limit 0.05 %)
+PASS    step size         20.000 x 30.000 x 40.000 mm, expected 20.000 x 30.000 x 40.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   3 distinct round faces, expected 3 (limit 0.02 mm)
+PASS    step balance      centre of mass 10.5981 mm from the middle of the box, expected 10.5981 (limit 0.02)
+PASS    step b-splines    0 of 11 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       4795.3102 mm3, expected 4795.3102, off by -0.0000 % (limit 0.05 %)
+PASS    edit size         20.000 x 40.000 x 45.000 mm, expected 20.000 x 40.000 x 45.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   3 distinct round faces, expected 3 (limit 0.02 mm)
+PASS    edit balance      centre of mass 13.3828 mm from the middle of the box, expected 13.3828 (limit 0.02)
+PASS    edit b-splines    0 of 11 faces (limit 5 %)
+T03-l-bracket: PASSED
+
+=== task T04 and its edit
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       13632.0000 mm3, expected 13632.0000, off by +0.0000 % (limit 0.05 %)
+PASS    step size         25.000 x 40.000 x 60.000 mm, expected 25.000 x 40.000 x 60.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   0 distinct round faces, expected 0 (limit 0.02 mm)
+PASS    step balance      centre of mass 3.4014 mm from the middle of the box, expected 3.4014 (limit 0.02)
+PASS    step b-splines    0 of 11 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       19608.0000 mm3, expected 19608.0000, off by +0.0000 % (limit 0.05 %)
+PASS    edit size         25.000 x 40.000 x 60.000 mm, expected 25.000 x 40.000 x 60.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   0 distinct round faces, expected 0 (limit 0.02 mm)
+PASS    edit balance      centre of mass 3.0900 mm from the middle of the box, expected 3.0900 (limit 0.02)
+PASS    edit b-splines    0 of 11 faces (limit 5 %)
+T04-open-box: PASSED
+
+=== task T05 and its edit
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       25903.4786 mm3, expected 25903.4786, off by +0.0000 % (limit 0.05 %)
+PASS    step size         30.000 x 30.000 x 40.000 mm, expected 30.000 x 30.000 x 40.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   2 distinct round faces, expected 2 (limit 0.02 mm)
+PASS    step balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    step cones        2 exact, expected at least 2
+PASS    step b-splines    0 of 6 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       25472.0332 mm3, expected 25472.0332, off by +0.0000 % (limit 0.05 %)
+PASS    edit size         30.000 x 30.000 x 40.000 mm, expected 30.000 x 30.000 x 40.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   2 distinct round faces, expected 2 (limit 0.02 mm)
+PASS    edit balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    edit cones        2 exact, expected at least 2
+PASS    edit b-splines    0 of 6 faces (limit 5 %)
+T05-nose-weight: PASSED
+
+=== task T06 and its edit
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       568.5978 mm3, expected 568.5978, off by -0.0000 % (limit 0.05 %)
+PASS    step size         8.000 x 9.238 x 12.000 mm, expected 8.000 x 9.238 x 12.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   1 distinct round faces, expected 1 (limit 0.02 mm)
+PASS    step balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    step b-splines    0 of 9 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       947.6630 mm3, expected 947.6630, off by -0.0000 % (limit 0.05 %)
+PASS    edit size         8.000 x 9.238 x 20.000 mm, expected 8.000 x 9.238 x 20.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   1 distinct round faces, expected 1 (limit 0.02 mm)
+PASS    edit balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    edit b-splines    0 of 9 faces (limit 5 %)
+T06-hex-standoff: PASSED
+
+=== task T07 and its edit
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       15131.6067 mm3, expected 15131.6067, off by -0.0000 % (limit 0.05 %)
+PASS    step size         14.000 x 63.000 x 63.000 mm, expected 14.000 x 63.000 x 63.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   3 distinct round faces, expected 3 (limit 0.02 mm)
+PASS    step balance      centre of mass 3.7049 mm from the middle of the box, expected 3.7049 (limit 0.02)
+PASS    step b-splines    0 of 6 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       17299.3056 mm3, expected 17299.3056, off by +0.0000 % (limit 0.05 %)
+PASS    edit size         14.000 x 63.000 x 63.000 mm, expected 14.000 x 63.000 x 63.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   3 distinct round faces, expected 3 (limit 0.02 mm)
+PASS    edit balance      centre of mass 2.9901 mm from the middle of the box, expected 2.9901 (limit 0.02)
+PASS    edit b-splines    0 of 6 faces (limit 5 %)
+T07-revolved-bulkhead: PASSED
+
+=== task T08 and its edit
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       7607.3009 mm3, expected 7607.3009, off by +0.0000 % (limit 0.05 %)
+PASS    step size         4.000 x 20.000 x 100.000 mm, expected 4.000 x 20.000 x 100.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   5 distinct round faces, expected 5 (limit 0.02 mm)
+PASS    step balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    step b-splines    0 of 11 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       7685.8407 mm3, expected 7685.8407, off by +0.0000 % (limit 0.05 %)
+PASS    edit size         4.000 x 20.000 x 100.000 mm, expected 4.000 x 20.000 x 100.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   4 distinct round faces, expected 4 (limit 0.02 mm)
+PASS    edit balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    edit b-splines    0 of 10 faces (limit 5 %)
+T08-hole-rail: PASSED
+
+=== task T09 and its edit
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       7893.2515 mm3, expected 7893.2515, off by +0.0000 % (limit 0.05 %)
+PASS    step size         3.000 x 60.000 x 60.000 mm, expected 3.000 x 60.000 x 60.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   8 distinct round faces, expected 8 (limit 0.02 mm)
+PASS    step balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    step b-splines    0 of 10 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       7775.4418 mm3, expected 7775.4418, off by +0.0000 % (limit 0.05 %)
+PASS    edit size         3.000 x 60.000 x 60.000 mm, expected 3.000 x 60.000 x 60.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   10 distinct round faces, expected 10 (limit 0.02 mm)
+PASS    edit balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    edit b-splines    0 of 12 faces (limit 5 %)
+T09-bolt-circle: PASSED
+
+=== task T10 and its edit
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       7392.6991 mm3, expected 7392.6991, off by -0.0000 % (limit 0.05 %)
+PASS    step size         5.000 x 30.000 x 50.000 mm, expected 5.000 x 30.000 x 50.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   4 distinct round faces, expected 4 (limit 0.02 mm)
+PASS    step balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    step b-splines    0 of 10 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       7225.3096 mm3, expected 7225.3096, off by +0.0000 % (limit 0.05 %)
+PASS    edit size         5.000 x 30.000 x 50.000 mm, expected 5.000 x 30.000 x 50.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   4 distinct round faces, expected 4 (limit 0.02 mm)
+PASS    edit balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    edit b-splines    0 of 10 faces (limit 5 %)
+T10-rounded-plate: PASSED
+
+=== task T11 and its edit
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       12566.3706 mm3, expected 12566.3706, off by +0.0000 % (limit 0.05 %)
+PASS    step size         40.000 x 66.000 x 66.000 mm, expected 40.000 x 66.000 x 66.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   0 distinct round faces, expected 0 (limit 0.02 mm)
+PASS    step balance      centre of mass 1.8667 mm from the middle of the box, expected 1.8667 (limit 0.02)
+PASS    step cones        2 exact, expected at least 2
+PASS    step b-splines    0 of 4 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       17278.7596 mm3, expected 17278.7596, off by -0.0000 % (limit 0.05 %)
+PASS    edit size         55.000 x 66.000 x 66.000 mm, expected 55.000 x 66.000 x 66.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   0 distinct round faces, expected 0 (limit 0.02 mm)
+PASS    edit balance      centre of mass 2.5667 mm from the middle of the box, expected 2.5667 (limit 0.02)
+PASS    edit cones        2 exact, expected at least 2
+PASS    edit b-splines    0 of 4 faces (limit 5 %)
+T11-transition-shell: PASSED
+
+=== task T12 and its edit
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       592.1763 mm3, expected 592.1763, off by -0.0000 % (limit 0.05 %)
+PASS    step size         4.000 x 32.000 x 32.000 mm, expected 4.000 x 32.000 x 32.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   0 distinct round faces, expected 0 (limit 0.02 mm)
+PASS    step balance      centre of mass 4.4121 mm from the middle of the box, expected 4.4121 (limit 0.02)
+PASS    step tori         1 exact, expected at least 1
+PASS    step b-splines    0 of 3 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       888.2644 mm3, expected 888.2644, off by -0.0000 % (limit 0.05 %)
+PASS    edit size         4.000 x 47.000 x 47.000 mm, expected 4.000 x 47.000 x 47.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   0 distinct round faces, expected 0 (limit 0.02 mm)
+PASS    edit balance      centre of mass 7.3002 mm from the middle of the box, expected 7.3002 (limit 0.02)
+PASS    edit tori         1 exact, expected at least 1
+PASS    edit b-splines    0 of 3 faces (limit 5 %)
+T12-swept-rod: PASSED
+
+=== task T02 with vent holes on a 44 mm circle
+FAIL    step valid solid  0 invalid bodies, 0 free edges, 3 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       9491.5368 mm3, expected 9491.5368, off by +0.0000 % (limit 0.05 %)
+PASS    step size         5.000 x 63.000 x 63.000 mm, expected 5.000 x 63.000 x 63.000, worst side off by 0.0000 mm (limit 0.02)
+FAIL    step round axes   5 distinct round faces, expected 5 (limit 0.02 mm); missing: 6 mm at 25.000 from the middle, 6 mm at 25.000 from the middle, 6 mm at 25.000 from the middle; extra: 6 mm at 22.000 from the middle, 6 mm at 22.000 from the middle, 6 mm at 22.000 from the middle
+PASS    step balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    step b-splines    0 of 12 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       9208.7935 mm3, expected 9208.7935, off by -0.0000 % (limit 0.05 %)
+PASS    edit size         5.000 x 63.000 x 63.000 mm, expected 5.000 x 63.000 x 63.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   7 distinct round faces, expected 7 (limit 0.02 mm)
+PASS    edit balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    edit b-splines    0 of 9 faces (limit 5 %)
+T02-vented-ring: FAILED on condition 2, 3
+
+=== task T08 with pitch 18
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       7607.3009 mm3, expected 7607.3009, off by +0.0000 % (limit 0.05 %)
+PASS    step size         4.000 x 20.000 x 100.000 mm, expected 4.000 x 20.000 x 100.000, worst side off by 0.0000 mm (limit 0.02)
+FAIL    step round axes   5 distinct round faces, expected 5 (limit 0.02 mm); missing: 5 mm at 40.000 from the middle, 5 mm at 20.000 from the middle, 5 mm at 20.000 from the middle, 5 mm at 40.000 from the middle; extra: 5 mm at 36.000 from the middle, 5 mm at 18.000 from the middle, 5 mm at 18.000 from the middle, 5 mm at 36.000 from the middle
+PASS    step balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    step b-splines    0 of 11 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       7685.8407 mm3, expected 7685.8407, off by +0.0000 % (limit 0.05 %)
+PASS    edit size         4.000 x 20.000 x 100.000 mm, expected 4.000 x 20.000 x 100.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   4 distinct round faces, expected 4 (limit 0.02 mm)
+PASS    edit balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    edit b-splines    0 of 10 faces (limit 5 %)
+T08-hole-rail: FAILED on condition 3
+
+=== task T09 with bolt circle 40 mm
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       7893.2515 mm3, expected 7893.2515, off by +0.0000 % (limit 0.05 %)
+PASS    step size         3.000 x 60.000 x 60.000 mm, expected 3.000 x 60.000 x 60.000, worst side off by 0.0000 mm (limit 0.02)
+FAIL    step round axes   8 distinct round faces, expected 8 (limit 0.02 mm); missing: 5 mm at 22.000 from the middle, 5 mm at 22.000 from the middle, 5 mm at 22.000 from the middle, 5 mm at 22.000 from the middle, 5 mm at 22.000 from the middle, 5 mm at 22.000 from the middle; extra: 5 mm at 20.000 from the middle, 5 mm at 20.000 from the middle, 5 mm at 20.000 from the middle, 5 mm at 20.000 from the middle, 5 mm at 20.000 from the middle, 5 mm at 20.000 from the middle
+PASS    step balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    step b-splines    0 of 10 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       7775.4418 mm3, expected 7775.4418, off by +0.0000 % (limit 0.05 %)
+PASS    edit size         3.000 x 60.000 x 60.000 mm, expected 3.000 x 60.000 x 60.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   10 distinct round faces, expected 10 (limit 0.02 mm)
+PASS    edit balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    edit b-splines    0 of 12 faces (limit 5 %)
+T09-bolt-circle: FAILED on condition 3
+
+=== task T02 with vent holes bunched 30 degrees apart
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       9491.5368 mm3, expected 9491.5368, off by +0.0000 % (limit 0.05 %)
+PASS    step size         5.000 x 63.000 x 63.000 mm, expected 5.000 x 63.000 x 63.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   5 distinct round faces, expected 5 (limit 0.02 mm)
+FAIL    step balance      centre of mass 1.0173 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    step b-splines    0 of 7 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       9208.7935 mm3, expected 9208.7935, off by -0.0000 % (limit 0.05 %)
+PASS    edit size         5.000 x 63.000 x 63.000 mm, expected 5.000 x 63.000 x 63.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    edit round axes   7 distinct round faces, expected 7 (limit 0.02 mm)
+PASS    edit balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    edit b-splines    0 of 9 faces (limit 5 %)
+T02-vented-ring: FAILED on condition 3
+
+=== task E01-sled-taller-walls with gold variant
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       49851.119 mm3, gold 49851.119, off by +0.0000 % (limit 0.05 %)
+PASS    step size         150.000 x 58.000 x 37.000 mm, gold 150.000 x 58.000 x 37.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass 4.770 x 0.000 x -7.339 mm from the middle of the box, gold 4.770 x 0.000 x -7.339, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 28
+PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
+PASS    step b-splines    0 of 51 faces (limit 5 %)
+PASS    step probe        this task has none
+E01-sled-taller-walls: PASSED
+
+=== task E02-sled-third-strap-slot with gold variant
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       48623.119 mm3, gold 48623.119, off by +0.0000 % (limit 0.05 %)
+PASS    step size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass 3.931 x 0.000 x -5.884 mm from the middle of the box, gold 3.931 x 0.000 x -5.884, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 32
+PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
+PASS    step b-splines    0 of 55 faces (limit 5 %)
+PASS    step probe        along Z at X 113, Y 0: clear, expected clear
+E02-sled-third-strap-slot: PASSED
+
+=== task E03-sled-move-switch-hole with gold variant
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       48731.119 mm3, gold 48731.119, off by +0.0000 % (limit 0.05 %)
+PASS    step size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass 3.999 x 0.000 x -5.882 mm from the middle of the box, gold 3.999 x 0.000 x -5.882, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 28
+PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
+PASS    step b-splines    0 of 51 faces (limit 5 %)
+PASS    step probe        along Z at X 10, Y 0: clear, expected clear
+PASS    step probe        along Z at X 4, Y 0: material, expected material
+E03-sled-move-switch-hole: PASSED
+
+=== task E03 built along other axes
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       48731.119 mm3, gold 48731.119, off by +0.0000 % (limit 0.05 %)
+PASS    step size         33.000 x 150.000 x 58.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  gold X = produced +Y, gold Y = produced Z, gold Z = produced +X
+PASS    step placement    centre of mass 3.999 x 0.000 x -5.882 mm from the middle of the box, gold 3.999 x 0.000 x -5.882, off by 0.0000 mm (limit 0.02)
+PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 28
+PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
+PASS    step b-splines    0 of 51 faces (limit 5 %)
+PASS    step probe        along Z at X 10, Y 0: clear, expected clear
+PASS    step probe        along Z at X 4, Y 0: material, expected material
+E03-sled-move-switch-hole: PASSED
+
+=== task E01 with the unedited sled
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+FAIL    step volume       48731.119 mm3, gold 49851.119, off by -2.2467 % (limit 0.05 %)
+FAIL    step size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 37.000, worst side off by 4.0000 mm (limit 0.02)
+INFO    step orientation  not determined, the sizes differ
+INFO    step placement    not judged, the sizes differ
+PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 28
+INFO    step round axes   not judged, the sizes differ
+PASS    step b-splines    0 of 51 faces (limit 5 %)
+PASS    step probe        this task has none
+E01-sled-taller-walls: FAILED on condition 2
+
+=== task E02 with the unedited sled
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+FAIL    step volume       48731.119 mm3, gold 48623.119, off by +0.2221 % (limit 0.05 %)
+PASS    step size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+FAIL    step placement    centre of mass 4.007 x 0.000 x -5.882 mm from the middle of the box, gold 3.931 x 0.000 x -5.884, off by 0.0755 mm (limit 0.02)
+PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 28
+PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
+PASS    step b-splines    0 of 51 faces (limit 5 %)
+FAIL    step probe        along Z at X 113, Y 0: material, expected clear
+E02-sled-third-strap-slot: FAILED on condition 2, 3
+
+=== task E03 with the unedited sled
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, gold 1
+PASS    step volume       48731.119 mm3, gold 48731.119, off by +0.0000 % (limit 0.05 %)
+PASS    step size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0000 mm (limit 0.02)
+INFO    step orientation  same as gold
+PASS    step placement    centre of mass 4.007 x 0.000 x -5.882 mm from the middle of the box, gold 3.999 x 0.000 x -5.882, off by 0.0074 mm (limit 0.02)
+PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 28
+FAIL    step round axes   19 distinct round faces, gold 19 (limit 0.02 mm, places in gold's frame); missing: 6.2 mm along Z through (10.000, 0.000, 3.500); extra: 6.2 mm along Z through (6.000, 0.000, 3.500)
+PASS    step b-splines    0 of 51 faces (limit 5 %)
+FAIL    step probe        along Z at X 10, Y 0: material, expected clear
+FAIL    step probe        along Z at X 4, Y 0: clear, expected material
+E03-sled-move-switch-hole: FAILED on condition 2, 3
+
+=== task E04 with the gold light-assembly
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       6, expected 6
+PASS    step unchanged    clear tube and strips: 5 of 5 have gold's volume (limit 0.05 %), worst centre of mass off by 0.0000 mm (limit 0.02)
+PASS    step carrier size 36.549 x 36.549 x 280.000 mm, gold 36.549 x 36.549 x 280.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step carrier vol  42410.663 mm3, gold 42410.663, off by -0.0000 % (limit 1.00 %)
+PASS    step wire holes   4 of 6 mm in the carrier, expected 4; 4 cross the tube's axis (limit 0.02 mm) square to it
+FAIL    step way out      a 5.9 mm pin from 17 to 26 mm off the tube's axis, 4 holes (limit 0.01 mm3 in any body); at (25.000, 0.000, 0.000) toward (0.00, -1.00, 0.00): 36.791 mm3 in a body of 1316 mm3; at (25.000, 0.000, 0.000) toward (0.00, 0.00, -1.00): 36.791 mm3 in a body of 1316 mm3; at (25.000, 0.000, 0.000) toward (0.00, 1.00, 0.00): 36.791 mm3 in a body of 1316 mm3; at (25.000, 0.000, 0.000) toward (0.00, 0.00, 1.00): 36.791 mm3 in a body of 1316 mm3
+E04-carrier-clear-wire-holes: FAILED on condition 2
+
+=== task E04: holes 3.5 mm from the carrier's end
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       6, expected 6
+PASS    step unchanged    clear tube and strips: 5 of 5 have gold's volume (limit 0.05 %), worst centre of mass off by 0.0000 mm (limit 0.02)
+PASS    step carrier size 36.549 x 36.549 x 280.000 mm, gold 36.549 x 36.549 x 280.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step carrier vol  42410.664 mm3, gold 42410.663, off by +0.0000 % (limit 1.00 %)
+PASS    step wire holes   4 of 6 mm in the carrier, expected 4; 4 cross the tube's axis (limit 0.02 mm) square to it
+PASS    step way out      a 5.9 mm pin from 17 to 26 mm off the tube's axis, 4 holes (limit 0.01 mm3 in any body)
+E04-carrier-clear-wire-holes: PASSED
+
+=== task E04: holes turned 45 degrees
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       6, expected 6
+PASS    step unchanged    clear tube and strips: 5 of 5 have gold's volume (limit 0.05 %), worst centre of mass off by 0.0000 mm (limit 0.02)
+PASS    step carrier size 36.549 x 36.549 x 280.000 mm, gold 36.549 x 36.549 x 280.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step carrier vol  42335.337 mm3, gold 42410.663, off by -0.1776 % (limit 1.00 %)
+PASS    step wire holes   4 of 6 mm in the carrier, expected 4; 4 cross the tube's axis (limit 0.02 mm) square to it
+PASS    step way out      a 5.9 mm pin from 17 to 26 mm off the tube's axis, 4 holes (limit 0.01 mm3 in any body)
+E04-carrier-clear-wire-holes: PASSED
+
+=== task E04: the same clocked 37, along Y, off the origin
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       6, expected 6
+PASS    step unchanged    clear tube and strips: 5 of 5 have gold's volume (limit 0.05 %), worst centre of mass off by 0.0000 mm (limit 0.02)
+PASS    step carrier size 36.549 x 36.549 x 280.000 mm, gold 36.549 x 36.549 x 280.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step carrier vol  42335.337 mm3, gold 42410.663, off by -0.1776 % (limit 1.00 %)
+PASS    step wire holes   4 of 6 mm in the carrier, expected 4; 4 cross the tube's axis (limit 0.02 mm) square to it
+PASS    step way out      a 5.9 mm pin from 17 to 26 mm off the tube's axis, 4 holes (limit 0.01 mm3 in any body)
+E04-carrier-clear-wire-holes: PASSED
+
+=== task E04: holes moved only 3 mm
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       6, expected 6
+PASS    step unchanged    clear tube and strips: 5 of 5 have gold's volume (limit 0.05 %), worst centre of mass off by 0.0000 mm (limit 0.02)
+PASS    step carrier size 36.549 x 36.549 x 280.000 mm, gold 36.549 x 36.549 x 280.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step carrier vol  42410.664 mm3, gold 42410.663, off by +0.0000 % (limit 1.00 %)
+PASS    step wire holes   4 of 6 mm in the carrier, expected 4; 4 cross the tube's axis (limit 0.02 mm) square to it
+FAIL    step way out      a 5.9 mm pin from 17 to 26 mm off the tube's axis, 4 holes (limit 0.01 mm3 in any body); at (28.000, 0.000, 0.000) toward (0.00, 1.00, 0.00): 24.280 mm3 in a body of 1316 mm3; at (28.000, 0.000, 0.000) toward (0.00, 0.00, -1.00): 24.280 mm3 in a body of 1316 mm3; at (28.000, 0.000, 0.000) toward (0.00, 0.00, 1.00): 24.280 mm3 in a body of 1316 mm3; at (28.000, 0.000, 0.000) toward (0.00, -1.00, 0.00): 24.280 mm3 in a body of 1316 mm3
+E04-carrier-clear-wire-holes: FAILED on condition 2
+
+=== task E04: holes at 3.5 mm and a strip shifted 2 mm
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       6, expected 6
+FAIL    step unchanged    clear tube and strips: 5 of 5 have gold's volume (limit 0.05 %), worst centre of mass off by 2.0000 mm (limit 0.02)
+PASS    step carrier size 36.549 x 36.549 x 280.000 mm, gold 36.549 x 36.549 x 280.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step carrier vol  42410.664 mm3, gold 42410.663, off by +0.0000 % (limit 1.00 %)
+PASS    step wire holes   4 of 6 mm in the carrier, expected 4; 4 cross the tube's axis (limit 0.02 mm) square to it
+PASS    step way out      a 5.9 mm pin from 17 to 26 mm off the tube's axis, 4 holes (limit 0.01 mm3 in any body)
+E04-carrier-clear-wire-holes: FAILED on condition 2
+
+=== task T01 with no follow-up
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       9915.6518 mm3, expected 9915.6518, off by +0.0000 % (limit 0.05 %)
+PASS    step size         5.000 x 63.000 x 63.000 mm, expected 5.000 x 63.000 x 63.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   2 distinct round faces, expected 2 (limit 0.02 mm)
+PASS    step balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    step b-splines    0 of 4 faces (limit 5 %)
+FAIL    edit follow-up    no --edit-step given, so the follow-up change was not made
+T01-spacer-ring: FAILED on condition 4
+
+=== task T01 with an unreadable follow-up
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       9915.6518 mm3, expected 9915.6518, off by +0.0000 % (limit 0.05 %)
+PASS    step size         5.000 x 63.000 x 63.000 mm, expected 5.000 x 63.000 x 63.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   2 distinct round faces, expected 2 (limit 0.02 mm)
+PASS    step balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    step b-splines    0 of 4 faces (limit 5 %)
+FAIL    edit readable     <tmp>/not-a-step.step: OpenCascade cannot read it as STEP
+T01-spacer-ring: FAILED on condition 4
+
+=== task T08 with the follow-up's pitch left at 20
+PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    step bodies       1, expected 1
+PASS    step volume       7607.3009 mm3, expected 7607.3009, off by +0.0000 % (limit 0.05 %)
+PASS    step size         4.000 x 20.000 x 100.000 mm, expected 4.000 x 20.000 x 100.000, worst side off by 0.0000 mm (limit 0.02)
+PASS    step round axes   5 distinct round faces, expected 5 (limit 0.02 mm)
+PASS    step balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    step b-splines    0 of 11 faces (limit 5 %)
+PASS    edit valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
+PASS    edit bodies       1, expected 1
+PASS    edit volume       7685.8407 mm3, expected 7685.8407, off by +0.0000 % (limit 0.05 %)
+PASS    edit size         4.000 x 20.000 x 100.000 mm, expected 4.000 x 20.000 x 100.000, worst side off by 0.0000 mm (limit 0.02)
+FAIL    edit round axes   4 distinct round faces, expected 4 (limit 0.02 mm); missing: 5 mm at 37.500 from the middle, 5 mm at 12.500 from the middle, 5 mm at 12.500 from the middle, 5 mm at 37.500 from the middle; extra: 5 mm at 30.000 from the middle, 5 mm at 10.000 from the middle, 5 mm at 10.000 from the middle, 5 mm at 30.000 from the middle
+PASS    edit balance      centre of mass 0.0000 mm from the middle of the box, expected 0.0000 (limit 0.02)
+PASS    edit b-splines    0 of 10 faces (limit 5 %)
+T08-hole-rail: FAILED on condition 4
+
+=== summary
+ok    gold sled                                                  exit 0, wanted 0
+ok    gold led                                                   exit 0, wanted 0
+ok    gold light-strip                                           exit 0, wanted 0
+ok    gold carrier                                               exit 0, wanted 0
+ok    gold light-assembly                                        exit 0, wanted 0
+ok    gold variant sled-L170                                     exit 0, wanted 0
+ok    gold variant light-strip-n12                               exit 0, wanted 0
+ok    gold variant light-assembly-tube320                        exit 0, wanted 0
+ok    gold variant sled-walls-24                                 exit 0, wanted 0
+ok    gold variant sled-third-slot                               exit 0, wanted 0
+ok    gold variant sled-switch-10                                exit 0, wanted 0
+ok    gold variant carrier-wirehole-20                           exit 0, wanted 0
+ok    control carrier-faceted.step                               exit 1, wanted 1 on 'round faces'
+ok    control sled-scaled-1.01.stl                               exit 1, wanted 1 on 'size'
+ok    control carrier-missing-wire-hole.step                     exit 1, wanted 1 on 'round faces'
+ok    control carrier-missing-wire-hole.stl                      exit 1, wanted 1 on 'holes'
+ok    control led-missing-triangle.stl                           exit 1, wanted 1 on 'manifold'
+ok    control carrier-gridded.stl                                exit 1, wanted 1 on 'only density'
+ok    control carrier-too-fine.stl                               exit 1, wanted 1 on 'only density'
+ok    control led-as-splines.step                                exit 1, wanted 1 on 'b-splines'
+ok    control sled-switch-hole-moved.step                        exit 1, wanted 1 on 'only round axes'
+ok    control carrier-wire-hole-moved.step                       exit 1, wanted 1 on 'only round axes'
+ok    rebuilt from the brief: sled                               exit 0, wanted 0
+ok    rebuilt from the brief: led                                exit 0, wanted 0
+ok    rebuilt from the brief: light-strip                        exit 0, wanted 0
+ok    rebuilt from the brief: carrier                            exit 0, wanted 0
+ok    rebuilt from the brief: light-assembly                     exit 0, wanted 0
+ok    curved: a cone                                             exit 0, wanted 0
+ok    curved: a cone cut in 16 rows along its straight side      exit 1, wanted 1 on 'only density'
+ok    curved: a bend                                             exit 0, wanted 0
+ok    curved: a bend three times as fine each way                exit 1, wanted 1 on 'only density'
+ok    curved: a round-rim                                        exit 0, wanted 0
+ok    curved: a round-rim with 15 rows on the round edge         exit 1, wanted 1 on 'only density'
+ok    curved: a square-to-round                                  exit 0, wanted 0
+ok    curved: a square-to-round as fine between its corners as at them exit 1, wanted 1 on 'only density'
+ok    gold sled built along other axes                           exit 0, wanted 0
+ok    gold light-assembly turned 37 degrees about its axis       exit 0, wanted 0
+ok    task T01 and its edit                                      failed nothing, wanted nothing
+ok    task T02 and its edit                                      failed nothing, wanted nothing
+ok    task T03 and its edit                                      failed nothing, wanted nothing
+ok    task T04 and its edit                                      failed nothing, wanted nothing
+ok    task T05 and its edit                                      failed nothing, wanted nothing
+ok    task T06 and its edit                                      failed nothing, wanted nothing
+ok    task T07 and its edit                                      failed nothing, wanted nothing
+ok    task T08 and its edit                                      failed nothing, wanted nothing
+ok    task T09 and its edit                                      failed nothing, wanted nothing
+ok    task T10 and its edit                                      failed nothing, wanted nothing
+ok    task T11 and its edit                                      failed nothing, wanted nothing
+ok    task T12 and its edit                                      failed nothing, wanted nothing
+ok    task T02 with vent holes on a 44 mm circle                 failed 2 on valid solid; 3 on round axes, wanted 2 on valid solid; 3 on round axes
+ok    task T08 with pitch 18                                     failed 3 on round axes, wanted 3 on round axes
+ok    task T09 with bolt circle 40 mm                            failed 3 on round axes, wanted 3 on round axes
+ok    task T02 with vent holes bunched 30 degrees apart          failed 3 on balance, wanted 3 on balance
+ok    task E01-sled-taller-walls with gold variant               failed nothing, wanted nothing
+ok    sled-walls-24 against expected.json                        volume off by -0.000000 %, size by 0.0000 mm
+ok    task E02-sled-third-strap-slot with gold variant           failed nothing, wanted nothing
+ok    sled-third-slot against expected.json                      volume off by -0.000000 %, size by 0.0000 mm
+ok    task E03-sled-move-switch-hole with gold variant           failed nothing, wanted nothing
+ok    sled-switch-10 against expected.json                       volume off by -0.000000 %, size by 0.0000 mm
+ok    task E03 built along other axes                            failed nothing, wanted nothing
+ok    task E01 with the unedited sled                            failed 2 on size, volume, wanted 2 on size, volume
+ok    task E02 with the unedited sled                            failed 2 on placement, volume; 3 on probe, wanted 2 on placement, volume; 3 on probe
+ok    task E03 with the unedited sled                            failed 2 on round axes; 3 on probe, wanted 2 on round axes; 3 on probe
+ok    task E04 with the gold light-assembly                      failed 2 on way out, wanted 2 on way out
+ok    task E04: holes 3.5 mm from the carrier's end              failed nothing, wanted nothing
+ok    task E04: holes turned 45 degrees                          failed nothing, wanted nothing
+ok    task E04: the same clocked 37, along Y, off the origin     failed nothing, wanted nothing
+ok    task E04: holes moved only 3 mm                            failed 2 on way out, wanted 2 on way out
+ok    task E04: holes at 3.5 mm and a strip shifted 2 mm         failed 2 on unchanged, wanted 2 on unchanged
+ok    task T01 with no follow-up                                 failed 4 on follow-up, wanted 4 on follow-up
+ok    task T01 with an unreadable follow-up                      failed 4 on readable, wanted 4 on readable
+ok    task T08 with the follow-up's pitch left at 20             failed 4 on round axes, wanted 4 on round axes
+SELF-TEST PASSED: 72 checks, 0 wrong

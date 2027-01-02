@@ -8,7 +8,8 @@
  *
  * Inputs, built by the make target first: the release `rocketwright` with the
  * STEP backend and without `doubles` (target/release; D16: the script fails
- * unless its --version names `step`), app/apps/web/dist (rw-wasm inside), the vendored
+ * unless its --version names `step`), the CAD worker (`make cad-worker`, or
+ * RW_PACKAGE_CAD_WORKER; `rocketwright cad doctor` must pass with it), app/apps/web/dist (rw-wasm inside), the vendored
  * Lecturn kit (vendor/lecturn), and app/ installed (Electron, electron-builder,
  * rolldown).
  *
@@ -26,7 +27,8 @@
  *   node_modules/                      a clean hoisted install of the vendored lecturn and
  *                                      @lecturn/embed (the kit's pnpm settings and patches)
  *
- * Beside the archive (Contents/Resources on macOS): bin/rocketwright (with
+ * Beside the archive (Contents/Resources on macOS): bin/rw-cad-worker, where
+ * the binary looks for it, and bin/rocketwright (with
  * RW_OCCT_LINK=shared, the OpenCascade libraries beside it in bin/), LICENSE,
  * NOTICE.md and LICENSES/ (OpenCascade's LGPL-2.1 and its exception among
  * them, R9.10). Natives (*.node, *.dylib, *.so*, node-pty's spawn-helper) are
@@ -99,12 +101,15 @@ const pnpmVersion = readJson<{ packageManager: string }>(join(APP, "package.json
 // ---- inputs ------------------------------------------------------------------------------
 const target = resolve(ROOT, process.env["CARGO_TARGET_DIR"] ?? "target");
 const rwBin = process.env["RW_PACKAGE_BIN"] ?? join(target, "release/rocketwright");
+// The CAD worker is not built here: compiling the kernel can take hours.
+const cadWorker = resolve(ROOT, process.env["RW_PACKAGE_CAD_WORKER"] || join(process.env["CARGO_TARGET_DIR"] ?? "cad/target", "release/rw-cad-worker"));
 const webDist = join(APP, "apps/web/dist");
 const kit = readJson<{ packages: Record<string, { name: string; tarball: string }>; pnpm: { allowBuilds: Record<string, boolean>; patchedDependencies: Record<string, string> } }>(
   join(VENDOR, "lecturn-pack.json"),
 );
 const missing: string[] = [];
 if (!existsSync(rwBin)) missing.push(`${rwBin} (cargo build --release -p rw-cli --bin rocketwright)`);
+if (!existsSync(cadWorker)) missing.push(`${cadWorker} (the CAD worker: make cad-worker, or set RW_PACKAGE_CAD_WORKER)`);
 if (!existsSync(join(webDist, "index.html"))) missing.push(`${webDist}/index.html (pnpm --dir app --filter @rw/web build)`);
 for (const p of Object.values(kit.packages)) if (!existsSync(join(VENDOR, p.tarball))) missing.push(`${join(VENDOR, p.tarball)} (make vendor-lecturn)`);
 for (const p of Object.values(kit.pnpm.patchedDependencies)) if (!existsSync(join(VENDOR, p))) missing.push(`${join(VENDOR, p)} (make vendor-lecturn)`);
@@ -118,6 +123,13 @@ const rwBytes = readFileSync(rwBin);
 if (rwVersion === "" || rwVersion.includes("doubles")) die(`${rwBin} is '${rwVersion}': ship the plain release build, never doubles`);
 // D16: the shipped sidecar carries the STEP backend (`make package` builds it with `--features step`).
 if (!/\bstep\b/.test(rwVersion)) die(`${rwBin} is '${rwVersion}': the shipped binary needs the STEP backend (cargo build --release -p rw-cli --features step)`);
+/** `rocketwright cad doctor`: `bin` finds the CAD worker, takes its pin, and its kernel works. */
+function cadDoctor(bin: string, env: NodeJS.ProcessEnv): void {
+  const r = spawnSync(bin, ["cad", "doctor"], { encoding: "utf8", env });
+  if (r.status !== 0) die(`${bin} cad doctor failed:\n${r.error?.message ?? `${r.stdout}${r.stderr}`.trim()}`);
+}
+// Now, before the slow part: a worker made from another pin would be refused.
+cadDoctor(rwBin, { ...process.env, RW_CAD_WORKER: cadWorker });
 // R9.9: OpenCascade is linked statically by default. RW_OCCT_LINK=shared (the
 // release CLI built the same way) stages its libraries beside bin/rocketwright,
 // where the binary's relative run path finds them (scripts/step/stage-shared.sh).
@@ -238,6 +250,9 @@ for (const [from, to] of copies) cpSync(join(ROOT, from), join(stage, to), { rec
 mkdirSync(join(resources, "bin"), { recursive: true });
 writeFileSync(join(resources, "bin/rocketwright"), rwBytes);
 chmodSync(join(resources, "bin/rocketwright"), 0o755);
+// Signed with every other program under Contents, as bin/rocketwright is.
+cpSync(cadWorker, join(resources, "bin/rw-cad-worker"));
+chmodSync(join(resources, "bin/rw-cad-worker"), 0o755);
 // Shared mode: the OpenCascade libraries the binary loads, beside it, and its
 // run path left relative only. The script fails on a static binary.
 if (occtLink === "shared") run("bash", [join(ROOT, "scripts/step/stage-shared.sh"), occtLib, join(resources, "bin/rocketwright")]);
@@ -339,9 +354,11 @@ const entries = asar.listPackage(join(unpacked, "app.asar"), { isPack: false });
 for (const need of [PACKAGED_MAIN, PACKAGED_SERVER_CLI, "app/apps/web/dist/index.html", "node_modules/lecturn/dist/bin.mjs", "node_modules/@lecturn/embed/package.json"]) {
   if (!entries.some((e) => e.replaceAll("\\", "/") === `/${need}`)) die(`app.asar lacks ${need}`);
 }
-for (const need of ["bin/rocketwright", "NOTICE.md", "LICENSES/OpenCascade-LGPL-2.1.txt", "LICENSES/OpenCascade-LGPL-exception-1.0.txt"]) {
+for (const need of ["bin/rocketwright", "bin/rw-cad-worker", "NOTICE.md", "LICENSES/OpenCascade-LGPL-2.1.txt", "LICENSES/OpenCascade-LGPL-exception-1.0.txt"]) {
   if (!existsSync(join(unpacked, need))) die(`resources lack ${need}`);
 }
+// From where they ship, with nothing in the environment to help.
+cadDoctor(join(unpacked, "bin/rocketwright"), { PATH: "/usr/bin:/bin" });
 if (occtLink === "shared") {
   const libs = readdirSync(join(unpacked, "bin")).filter((f) => f.startsWith("libTK"));
   if (libs.length === 0) die("resources/bin lacks the shared OpenCascade libraries");

@@ -12,6 +12,7 @@
 //! not-found/conflict errors); 2 usage or I/O (bad arguments, unreadable
 //! files, a locked project with no reachable owner).
 
+pub mod cad;
 pub mod cfd;
 pub mod check;
 pub mod edit;
@@ -20,8 +21,12 @@ pub mod history;
 pub mod interop;
 pub mod library;
 pub mod motor;
+pub mod part;
+pub mod picture;
+pub mod place;
 pub mod project;
 pub mod sim;
+pub mod snapshot;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -241,6 +246,9 @@ pub fn mutation_human(
             f["path"].as_str().unwrap_or("?")
         ));
     }
+    for w in v["warnings"].as_array().into_iter().flatten() {
+        out.push_str(&format!("warning: {}\n", w.as_str().unwrap_or("?")));
+    }
     let d = &v["delta"];
     // `delta:`, not `check:`: this is the lenient post-edit delta; the strict
     // gate is the `check --strict:` section that follows a written edit.
@@ -269,6 +277,13 @@ pub fn mutation_human(
         out.push_str(&format!("  resolved {}\n", r.as_str().unwrap_or("?")));
     }
     out
+}
+
+/// True when what is wrong with the model was wrong before the edit too.
+fn was_wrong(v: &Value) -> bool {
+    v["delta"]["new_diagnostics"]
+        .as_array()
+        .is_none_or(|new| new.iter().all(|d| d["severity"] == "info"))
 }
 
 /// Ok unless the delta has errors.
@@ -320,10 +335,14 @@ impl StrictCheck {
     }
 
     /// The `check --strict: <status>` section of a gated edit.
-    pub fn human(&self, units: &Units) -> String {
+    /// `old`: nothing of what it finds is new.
+    pub fn human(&self, units: &Units, old: bool) -> String {
         let mut s = self.report_human(units);
         if self.report.is_ok() && !self.ok() {
-            s.push_str("\n  exit 1: the strict check fails (the edit is written; fix it or undo with history_restore)");
+            s.push_str(match old {
+                true => "\n  exit 1: the strict check fails, as it did before this edit (which is written)",
+                false => "\n  exit 1: the strict check fails (the edit is written; fix it or undo with history_restore)",
+            });
         }
         s
     }
@@ -356,9 +375,17 @@ fn edit_outcome(opts: &Opts, mut v: Value, prefix: &str, suffix: &str, gated: bo
         mutation_human(&v, &units, metrics.as_ref())
     );
     let mut ok = !gated || mutation_ok(&v);
+    if !ok && dry {
+        human.push_str(match was_wrong(&v) {
+            true => {
+                "exit 1: the model has errors, all of them from before this edit; `rw check` lists them\n"
+            }
+            false => "exit 1: this edit would leave the model with errors\n",
+        });
+    }
     if let Some(sc) = &strict {
         human.push_str(&if gated {
-            sc.human(&units)
+            sc.human(&units, was_wrong(&v))
         } else {
             sc.report_human(&units)
         });

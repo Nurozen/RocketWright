@@ -9,7 +9,7 @@ use std::path::Path;
 
 use rw_api::{
     ApiError, ApiErrorCode, CallCtx, ExportFileIn, ExportFormat, ExportInstances, ExportOut,
-    ExportPlacement, ImportFileIn, ImportKind, ImportOut,
+    ExportPlacement, ExportSkipped, ImportFileIn, ImportKind, ImportOut,
 };
 
 use super::{Session, err, io_err, lib_hash_map, patch_error, with_hint};
@@ -74,16 +74,18 @@ impl Session {
         let new_library = Library::load(&lib, manifest_lib(next.sources()));
         if !dry_run {
             self.require_writable()?;
+            // The commit comes after the files, and says so if there is none.
+            let _ = self.copy_before_turn(ctx);
             for (p, b) in &lib_files {
                 fsutil::write_atomic(&self.root.join(p), b).map_err(|e| io_err(p, e))?;
             }
         }
-        let old_library = std::mem::replace(&mut self.library, new_library);
+        let old_library = self.library.replace(new_library);
         let old_hashes = std::mem::replace(&mut self.lib_hashes, lib_hash_map(&lib));
         let tool = Some("import_file");
         let out = self.commit(next, writes, dry_run, ctx, tool, title);
         if dry_run || out.is_err() {
-            self.library = old_library;
+            self.library.replace(old_library);
             self.lib_hashes = old_hashes;
         }
         Ok(ImportOut {
@@ -94,6 +96,12 @@ impl Session {
     }
 
     pub(super) fn export_file(&mut self, i: &ExportFileIn) -> Result<ExportOut, ApiError> {
+        if i.assembly {
+            return self.export_assembly(i);
+        }
+        if i.part.is_some() {
+            return self.export_part(i);
+        }
         match self.export_start(i)? {
             ExportStart::Done(out) => Ok(*out),
             ExportStart::Parts(mut ticket) => {
@@ -111,6 +119,12 @@ impl Session {
     pub(crate) fn export_start(&mut self, i: &ExportFileIn) -> Result<ExportStart, ApiError> {
         // Entered from `execute`, and directly by the sidecar's shared path.
         self.catch_up();
+        if i.part.is_some() || i.assembly {
+            return Err(err(
+                ApiErrorCode::Internal,
+                "what the CAD worker writes is not exported this way",
+            ));
+        }
         // A read-only session writes no file; its dry runs still answer.
         if !i.dry_run {
             self.require_writable()?;
@@ -203,6 +217,7 @@ impl Session {
         let name = whole_rocket_name(i.format);
         let mut run_read: Option<String> = None;
         let mut skipped = Vec::new();
+        let mut skipped_reasons = Vec::new();
         let mut approximated = Vec::new();
         let bytes = match i.format {
             ExportFormat::Ork => {
@@ -246,6 +261,18 @@ impl Session {
                 interop::rasp(&curves).into_bytes()
             }
             ExportFormat::Glb => {
+                // Their nodes are there and empty: the page draws them itself.
+                let parts = (model.components.iter())
+                    .filter(|c| matches!(c.shape, rw_model::EvalShape::Part(_)));
+                skipped_reasons.extend(parts.map(|c| {
+                    ExportSkipped {
+                        id: c.id.clone(),
+                        reason: "A custom part is not in a GLB; a STEP file has the whole rocket \
+                             with them (`rw export step <path> --assembly`)."
+                            .to_owned(),
+                    }
+                }));
+                skipped.extend(skipped_reasons.iter().map(|s| s.id.clone()));
                 rw_geom::mesh_glb(&rw_geom::build(model), &rw_geom::MeshOptions::default())
             }
             ExportFormat::Csv => {
@@ -294,6 +321,7 @@ impl Session {
         let computed = Computed {
             out: ExportOut {
                 skipped,
+                skipped_reasons,
                 approximated,
                 writable_formats: if i.dry_run {
                     writable_formats()
@@ -354,7 +382,8 @@ impl ExportTicket {
 /// session lock, built without it, and written under it again, so a long
 /// build (STEP) does not hold every other call. The write re-checks the
 /// model under the lock ([`Session::export_end`]): one writer, and nothing
-/// written from a model that changed meanwhile.
+/// written from a model that changed meanwhile. A custom part is built by the
+/// CAD worker, and its export runs with [`super::execute_shared`].
 pub fn export_file_shared(
     s: &super::SharedSession,
     i: &ExportFileIn,
@@ -470,7 +499,7 @@ fn parts_only(i: &ExportFileIn) -> Vec<&'static str> {
 
 /// The path a call writes to: `None` only on a dry run that gave none. A
 /// real write with no path is an error.
-fn export_path(i: &ExportFileIn) -> Result<Option<&str>, ApiError> {
+pub(super) fn export_path(i: &ExportFileIn) -> Result<Option<&str>, ApiError> {
     match i.path.as_deref() {
         Some(p) if !p.is_empty() => Ok(Some(p)),
         _ if i.dry_run => Ok(None),

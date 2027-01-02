@@ -27,7 +27,7 @@ struct Cli {
     #[arg(long, short = 'C', global = true)]
     project: Option<PathBuf>,
     /// Title of the snapshot step this command records when it opens a
-    /// project with unrecorded changes (default: `Initial snapshot` for a
+    /// project with unrecorded changes (default: `Project opened` for a
     /// project without history, else `External edit`).
     #[arg(long, global = true, value_name = "TITLE")]
     snapshot_label: Option<String>,
@@ -133,6 +133,13 @@ enum Cmd {
         /// `path=value` overrides (not written).
         #[arg(long = "set")]
         set: Vec<String>,
+        /// Only what involves this custom part.
+        #[arg(long)]
+        part: Option<String>,
+        /// A hole of the part to look at from both ends (repeat it): the id of
+        /// its feature, or the name of its round face.
+        #[arg(long = "opening", requires = "part")]
+        openings: Vec<String>,
     },
     /// Render a view to renders/<config>.<view>.png.
     Render {
@@ -154,6 +161,8 @@ enum Cmd {
         /// removed red, changed amber, added green (profile and 3D views).
         #[arg(long)]
         compare: Option<String>,
+        #[command(flatten)]
+        look: cmd::picture::Look,
     },
     /// Fly a simulation (or reuse its cached run) and print the summary.
     Sim {
@@ -180,6 +189,11 @@ enum Cmd {
         #[command(subcommand)]
         what: HistoryCmd,
     },
+    /// Copies of the project from before an agent's turns.
+    Snapshot {
+        #[command(subcommand)]
+        what: SnapshotCmd,
+    },
     /// Motors (generic curves and lib/motors).
     Motor {
         #[command(subcommand)]
@@ -195,6 +209,17 @@ enum Cmd {
         #[command(subcommand)]
         what: CfdCmd,
     },
+    /// Custom parts (parts/<id>.part.toml): read, edit and measure them.
+    #[command(disable_help_subcommand = true)]
+    Part {
+        #[command(subcommand)]
+        what: PartCmd,
+    },
+    /// The CAD worker, the program that custom parts need.
+    Cad {
+        #[command(subcommand)]
+        what: CadCmd,
+    },
     /// The project library.
     Lib {
         #[command(subcommand)]
@@ -208,7 +233,8 @@ enum Cmd {
     },
     /// Export: `rw export ork|rasp|glb|stl|3mf|csv <path>` (the whole rocket: STL and 3MF
     /// as closed solids in mm; csv needs --run), or parts for fabrication:
-    /// `rw export stl|3mf|step|dxf|svg <path> --component <id>`.
+    /// `rw export stl|3mf|step|dxf|svg <path> --component <id>`; a custom part:
+    /// `rw export stl|3mf|step|dxf|svg <path> --part <id>`.
     Export {
         format: String,
         /// Output file; a folder (existing, or ending in `/`) when a part
@@ -225,22 +251,37 @@ enum Cmd {
         /// Export this component as a part, a closed solid in mm (repeatable).
         #[arg(long = "component", value_name = "ID")]
         components: Vec<String>,
+        /// Export this custom part by itself (stl, 3mf, step; dxf and svg when it
+        /// is flat), with the values of its document, or those one --component
+        /// that places it gives it.
+        #[arg(long, value_name = "ID")]
+        part: Option<String>,
+        /// One STEP file of the components, or of the whole rocket: every solid by
+        /// name where the rocket has it, custom parts among them (step only).
+        #[arg(long, conflicts_with = "part")]
+        assembly: bool,
         /// Also export the parts mounted on and inside each component.
         #[arg(long)]
         children: bool,
         /// Union the selection into one solid, named after the first component.
         #[arg(long)]
         merge: bool,
-        /// One instance of a fin set (default), or every instance as its own solid.
+        /// One instance of a fin set (default), or every instance as its own
+        /// solid. A custom part (--part) is one part, written once.
         #[arg(long, value_name = "one|all", value_parser = ["one", "all"])]
         instances: Option<String>,
-        /// On the printer bed (default), or in the rocket's own frame.
+        /// Of components: on the printer bed (default), or in the rocket's own
+        /// frame. A custom part (--part) is where it was drawn (`design`) unless
+        /// `print` is given, for stl and 3mf: it then lies on the bed the way it
+        /// was drawn.
         #[arg(long, value_name = "print|design", value_parser = ["print", "design"])]
         placement: Option<String>,
-        /// Largest gap between a curve and its facets (default 0.01mm).
+        /// Largest gap between a curve and its facets, for all but step (default
+        /// 0.01mm; 0.02mm for a custom part, --part).
         #[arg(long, value_name = "LENGTH")]
         tolerance: Option<String>,
-        /// Do not cut fin-tab slots into the parent.
+        /// Do not cut fin-tab slots into the parent. Not for a custom part
+        /// (--part), nor are --slot-clearance and --min-wall.
         #[arg(long)]
         no_tab_slots: bool,
         /// Clearance on each side of a tab slot (default 0).
@@ -249,7 +290,8 @@ enum Cmd {
         /// Warn about walls thinner than this (default 0.8mm).
         #[arg(long, value_name = "LENGTH")]
         min_wall: Option<String>,
-        /// Printer bed; warn about solids larger than it (default 256mm,256mm,256mm).
+        /// Printer bed; warn about solids larger than it in print placement
+        /// (default 256mm,256mm,256mm; for a custom part, the project's [cad] bed).
         #[arg(long, value_name = "X,Y,Z")]
         bed: Option<String>,
         /// Compute the export and report it without writing.
@@ -351,6 +393,21 @@ enum HistoryCmd {
         /// term's CNa and CP change (which component a change came from).
         #[arg(long)]
         breakdown: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SnapshotCmd {
+    /// List the copies, the newest first.
+    List,
+    /// Put the project back as it is in a copy, as one step of the history.
+    Restore {
+        id: String,
+        #[arg(long)]
+        dry_run: bool,
+        /// Custom parts the copy does not have may be deleted.
+        #[arg(long)]
+        confirm_delete: bool,
     },
 }
 
@@ -458,6 +515,134 @@ enum CfdCmd {
         #[arg(long)]
         dry_run: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum PartCmd {
+    /// The project's custom parts, and where each stands.
+    List,
+    /// Build every part that is pending, at its own values and at those the
+    /// rocket gives it, and keep what came out. For parts edited by hand or
+    /// checked out; an edit and an open project build by themselves.
+    Build,
+    /// One part: its parameters, its features and how each came out.
+    Get {
+        part: String,
+        /// Only this feature, by id or name.
+        #[arg(long)]
+        feature: Option<String>,
+        /// The short form: each feature's status and the sizes that can be
+        /// changed, by the names `rw part edit` takes.
+        #[arg(long)]
+        outline: bool,
+        /// Make its mesh files again if they are gone from this computer.
+        #[arg(long)]
+        meshes: bool,
+    },
+    /// What can be named on a part: faces, edges, corners, bodies, profiles
+    /// and frames.
+    Names {
+        part: String,
+        #[arg(long, value_name = "face|edge|vertex|body|profile|frame")]
+        kind: Option<String>,
+        /// Only what this feature made, by id or name.
+        #[arg(long)]
+        feature: Option<String>,
+        /// Only what is on this body.
+        #[arg(long)]
+        body: Option<String>,
+        /// Only labels with this text in them.
+        #[arg(long)]
+        text: Option<String>,
+        #[arg(long)]
+        offset: Option<u32>,
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// Edit a part with a list of ops, all or none:
+    /// `rw part edit <id> '<ops JSON>'` (or `@file.json`, or `-` for stdin).
+    /// Exit 1 when the edit is refused.
+    Edit {
+        part: String,
+        ops: String,
+        /// Build and report the result without writing it.
+        #[arg(long)]
+        dry_run: bool,
+        /// Only if the part still has this revision (`rw part get`).
+        #[arg(long, value_name = "REVISION")]
+        if_revision: Option<String>,
+        /// What the result has to be, as JSON: `'{"bodies": 1}'`.
+        #[arg(long, value_name = "JSON")]
+        expect: Option<String>,
+        /// Write it even when it leaves a feature in error.
+        #[arg(long)]
+        allow_errors: bool,
+        /// A person agreed to lose the part, or more than half of its features.
+        #[arg(long)]
+        confirm_delete: bool,
+        /// Step title.
+        #[arg(long)]
+        label: Option<String>,
+    },
+    /// Measure a part, or something on it: `rw part measure <id> [<what> [<to>]]`,
+    /// each as `face=<name or label>` or `edge=<x>,<y>,<z>`.
+    Measure {
+        part: String,
+        a: Option<String>,
+        /// Measure the distance and angle to this.
+        b: Option<String>,
+        /// Density in kg/m^3, for the mass.
+        #[arg(long)]
+        density: Option<f64>,
+    },
+    /// Draw a part to a PNG under renders/parts/, in the rocket or not; needs no
+    /// app and no window.
+    Render {
+        part: String,
+        /// iso, top, bottom, side, front or rear, in the part's own axes.
+        #[arg(long)]
+        view: Option<String>,
+        #[command(flatten)]
+        look: cmd::picture::Look,
+        /// PNG size, `WxH`.
+        #[arg(long)]
+        imgsize: Option<String>,
+    },
+    /// Put a part into the rocket, or put one that is there elsewhere:
+    /// `rw part place sled --to electronics_bay.mid --at mid --material petg`.
+    Place(#[command(flatten)] Box<cmd::place::Place>),
+    /// Take a STEP file of another program into lib/bodies/, to make parts with:
+    /// a boolean feature names it as `{ part = "<id>" }`. Prints what is in it.
+    /// Builds nothing: `rw part build` does.
+    ImportBody {
+        /// The .step or .stp file.
+        file: String,
+        /// What features call it (default: from the file's name).
+        #[arg(long)]
+        id: Option<String>,
+        /// Put it in the place of another file with this id.
+        #[arg(long)]
+        replace: bool,
+        /// Read the file and write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// The kinds of feature and the ops of `rw part edit`; with topics, the
+    /// fields and an example of each: `rw part help sketch extrude hole`.
+    Help {
+        #[arg(value_name = "TOPIC")]
+        topics: Vec<String>,
+        /// Print the JSON Schema of the kind or op as well
+        #[arg(long)]
+        schema: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum CadCmd {
+    /// Find the CAD worker, start it and have its kernel build a test cube;
+    /// exit 1 when custom parts would not work. Needs no project.
+    Doctor,
 }
 
 #[derive(Subcommand)]
@@ -585,7 +770,12 @@ fn main() -> ExitCode {
             config,
             variant,
             set,
-        } => cmd::check::check(&opts, strict, sim, config, variant, &set),
+            part,
+            openings,
+        } => {
+            let of = part.as_deref().map(|p| (p, &*openings));
+            cmd::check::check(&opts, strict, sim, config, variant, &set, of)
+        }
         Cmd::Render {
             view,
             config,
@@ -593,6 +783,7 @@ fn main() -> ExitCode {
             explode,
             scheme,
             compare,
+            look,
         } => cmd::check::render(
             &opts,
             &view,
@@ -602,6 +793,7 @@ fn main() -> ExitCode {
                 explode,
                 scheme,
                 compare,
+                look,
             },
         ),
         Cmd::Sim { sim, config, force } => cmd::sim::sim(&opts, &sim, config, force),
@@ -626,6 +818,14 @@ fn main() -> ExitCode {
                 visual,
                 breakdown,
             } => cmd::history::compare(&opts, &a, &b, visual, breakdown),
+        },
+        Cmd::Snapshot { what } => match what {
+            SnapshotCmd::List => cmd::snapshot::list(&opts),
+            SnapshotCmd::Restore {
+                id,
+                dry_run,
+                confirm_delete,
+            } => cmd::snapshot::restore(&opts, &id, dry_run, confirm_delete),
         },
         Cmd::Motor { what } => match what {
             MotorCmd::Search {
@@ -680,6 +880,76 @@ fn main() -> ExitCode {
                 dry_run,
             } => cmd::cfd::import(&opts, &path, study, dry_run),
         },
+        Cmd::Part { what } => match what {
+            PartCmd::List => cmd::part::list(&opts),
+            PartCmd::Build => cmd::part::build(&opts),
+            PartCmd::Get {
+                part,
+                feature,
+                outline,
+                meshes,
+            } => cmd::part::get(&opts, &part, feature, outline, meshes),
+            PartCmd::Names {
+                part,
+                kind,
+                feature,
+                body,
+                text,
+                offset,
+                limit,
+            } => {
+                let args = serde_json::json!({
+                    "part": part, "kind": kind, "feature": feature, "body": body,
+                    "text": text, "offset": offset, "limit": limit,
+                });
+                cmd::part::names(&opts, args)
+            }
+            PartCmd::Edit {
+                part,
+                ops,
+                dry_run,
+                if_revision,
+                expect,
+                allow_errors,
+                confirm_delete,
+                label,
+            } => cmd::part::edit(
+                &opts,
+                cmd::part::EditArgs {
+                    part,
+                    ops,
+                    dry_run,
+                    if_revision,
+                    expect,
+                    allow_errors,
+                    confirm_delete,
+                    label,
+                },
+            ),
+            PartCmd::Measure {
+                part,
+                a,
+                b,
+                density,
+            } => cmd::part::measure(&opts, &part, a.as_deref(), b.as_deref(), density),
+            PartCmd::Render {
+                part,
+                view,
+                look,
+                imgsize,
+            } => cmd::part::render(&opts, &part, view, &look, imgsize.as_deref()),
+            PartCmd::Place(p) => cmd::place::place(&opts, &p),
+            PartCmd::ImportBody {
+                file,
+                id,
+                replace,
+                dry_run,
+            } => cmd::part::import_body(&opts, &file, id, replace, dry_run),
+            PartCmd::Help { topics, schema } => cmd::part::help(topics, schema),
+        },
+        Cmd::Cad { what } => match what {
+            CadCmd::Doctor => cmd::cad::doctor(),
+        },
         Cmd::Lib { what } => match what {
             LibCmd::Search { query, kind, limit } => {
                 cmd::library::lib_search(&opts, query, kind, limit)
@@ -701,6 +971,8 @@ fn main() -> ExitCode {
             run,
             allow_outside,
             components,
+            part,
+            assembly,
             children,
             merge,
             instances,
@@ -720,6 +992,8 @@ fn main() -> ExitCode {
                 run,
                 allow_outside,
                 components,
+                part,
+                assembly,
                 children,
                 merge,
                 instances,

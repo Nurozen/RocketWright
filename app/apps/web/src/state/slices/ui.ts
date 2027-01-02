@@ -1,8 +1,9 @@
 /** `ui`: page, local tab, and viewport presentation state (not model data). */
 import type { DesktopPrefs, PageId, ViewId } from "@rw/contracts";
+import { NIGHT_BRIGHTNESS } from "../../viewport/look.ts";
 import { VIEW_IDS } from "../../viewport/views.ts";
 import { displayLengthOps, MANIFEST } from "../displayUnits.ts";
-import { discardDirtyFields, flushProject, hasUnsavedWork } from "../dirtyFields.ts";
+import { discardDirtyFields, flushProject, hasUnsavedOnPage } from "../dirtyFields.ts";
 import { createMutate } from "../mutate.ts";
 import type { SliceCtx, UiSlice } from "../types.ts";
 
@@ -33,7 +34,7 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
   let answer: ((leave: boolean) => void) | null = null;
 
   const mayLeavePage = async (): Promise<boolean> => {
-    const problems = await flushProject({ getState: ctx.get });
+    const problems = await flushProject({ getState: ctx.get }, "page");
     if (problems.length === 0) return true;
     const dropped = await new Promise<boolean>((resolve) => {
       answer = resolve;
@@ -59,7 +60,7 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
       leave.go = go;
       return leave.done;
     }
-    if (!hasUnsavedWork(ctx.get())) {
+    if (!hasUnsavedOnPage(ctx.get())) {
       go();
       return Promise.resolve();
     }
@@ -75,7 +76,7 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     return pending.done;
   };
 
-  const goTo = (page: PageId, tab?: string): Promise<void> => leaving(() => ctx.patch("ui", { page, tab: tab ?? null }));
+  const goTo = (page: PageId, tab?: string): Promise<void> => leaving(() => ctx.patch("ui", (u) => ({ page, tab: tab ?? null, ...(page !== u.page ? { placing: null } : {}) })));
 
   return {
     page: "assembly",
@@ -84,13 +85,23 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     explode: 0,
     explodeAnimate: false,
     section: false,
+    sectionAt: 0,
     showInternals: false,
     shadows: true,
+    look: "studio",
+    brightness: NIGHT_BRIGHTNESS,
     units: "mm",
+    partsWorkspace: true,
+    setPartsWorkspace(on): void {
+      if (ctx.get().ui.partsWorkspace !== on) ctx.patch("ui", { partsWorkspace: on });
+    },
     hidden: [],
     compare: null,
     focusStep: null,
     partDialog: null,
+    fileNotes: [],
+    placing: null,
+    placed: null,
     leaving: null,
     answerLeave(leave: boolean): void {
       answer?.(leave);
@@ -107,8 +118,11 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
         out.explodeAnimate = v.animate === true;
       }
       if (v.section !== undefined) out.section = v.section;
+      if (v.sectionAt !== undefined) out.sectionAt = Number.isFinite(v.sectionAt) ? Math.min(1, Math.max(-1, v.sectionAt)) : 0;
       if (v.showInternals !== undefined) out.showInternals = v.showInternals;
       if (v.shadows !== undefined) out.shadows = v.shadows;
+      if (v.look !== undefined) out.look = v.look;
+      if (v.brightness !== undefined && Number.isFinite(v.brightness)) out.brightness = clamp01(v.brightness);
       ctx.patch("ui", out);
     },
     setUnits(units): void {
@@ -138,6 +152,18 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     },
     setPartDialog(partDialog): void {
       ctx.patch("ui", { partDialog });
+    },
+    setPlacing(placing): void {
+      ctx.patch("ui", { placing });
+    },
+    place(placing): Promise<void> {
+      return leaving(() => ctx.patch("ui", { placing }));
+    },
+    toldFileNotes(): void {
+      ctx.patch("ui", { fileNotes: [] });
+    },
+    setPlaced(placed): void {
+      ctx.patch("ui", { placed });
     },
     toggleHidden(id: string): void {
       ctx.patch("ui", (u) => ({ hidden: u.hidden.includes(id) ? u.hidden.filter((x) => x !== id) : [...u.hidden, id] }));

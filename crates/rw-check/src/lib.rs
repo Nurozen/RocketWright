@@ -24,12 +24,15 @@ mod clearance;
 mod dims;
 mod material;
 mod motor;
+mod part;
 mod recovery;
+mod solids;
 mod statics;
 
 pub use asserts::field_dim;
 pub use canon::canonical_json;
 pub use motor::{G0, MIN_THRUST_TO_WEIGHT, mounted_from_config, thrust_to_weight};
+pub use solids::*;
 pub use statics::{burnout_time, margin_cal};
 pub use types::*;
 
@@ -122,6 +125,7 @@ pub fn check_static(input: &CheckInput<'_>) -> CheckReport {
     diags.extend(found.diagnostics);
     diags.extend(recovery::deployment_diags(model));
     diags.extend(material::missing_material_diags(model));
+    diags.extend(part::placed_part_diags(model, input.geometry));
 
     let mut inputs = input.inputs.clone();
     for m in &motor {
@@ -148,6 +152,8 @@ pub fn check_static(input: &CheckInput<'_>) -> CheckReport {
         report: BTreeMap::new(),
         inputs,
         sim: None,
+        solids: None,
+        part: None,
     };
     report = canon::rounded(report);
     let scope = metrics::assert_scope(&report);

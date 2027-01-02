@@ -19,7 +19,6 @@
  */
 import * as THREE from "three/webgpu";
 import type { AssemblyModel } from "../viewport/scene.ts";
-import { SECTION_PLANE } from "../viewport/scene.ts";
 import { STUDIO } from "../viewport/lighting.ts";
 import { noiseMetric } from "./metrics.ts";
 export { STILL_NOISE_MAX } from "./metrics.ts";
@@ -156,7 +155,7 @@ export async function renderStill(model: AssemblyModel, camera: THREE.Perspectiv
       const mf = await loadManifold();
       const cap = new THREE.MeshStandardMaterial({ color: CAP_COLORS.studio[0], roughness: 0.6, metalness: 0.05 });
       disposables.push(cap);
-      const cut = cutObjectForStill(mf, model.root, SECTION_PLANE, cap, partOf);
+      const cut = cutObjectForStill(mf, model.root, model.sectionPlane, cap, partOf);
       report = cut.report;
       content = cut.group;
       // Swap clear materials on the cut copy as well.
@@ -164,6 +163,10 @@ export async function renderStill(model: AssemblyModel, camera: THREE.Perspectiv
       for (const c of cut.group.children) disposables.push((c as THREE.Mesh).geometry);
       content = swappedCut.group;
       disposables.push(...swappedCut.created);
+      // What the section leaves whole is beside the group it cuts.
+      const whole = stillCopy(model.whole);
+      content.add(...whole.group.children);
+      disposables.push(...whole.created);
     } else {
       const copy = stillCopy(model.root);
       content = copy.group;

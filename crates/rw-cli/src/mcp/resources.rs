@@ -48,11 +48,15 @@ pub const UI_CARDS: &[UiCard] = &[
         uri: STEP_CARD,
         name: "step-card",
         description: "A recorded design step: what the edit did (or, for history_show, \
-                      the step's title), the changed metrics, and a Compare action \
+                      the step's title), the changed metrics (for part_edit what was \
+                      expected and what was measured), and a Compare action \
                       (rw:step/<n>).",
         html: include_str!("cards/step-card.html"),
         tools: &[
             "component_add",
+            "part_place",
+            "part_edit",
+            "part_import_body",
             "component_remove",
             "model_patch",
             "import_file",
@@ -66,7 +70,7 @@ pub const UI_CARDS: &[UiCard] = &[
         description: "A render or visual comparison: the picture from the result's image \
                       content and its caption.",
         html: include_str!("cards/render-card.html"),
-        tools: &["render", "history_compare"],
+        tools: &["render", "part_render", "history_compare"],
     },
 ];
 
@@ -100,6 +104,10 @@ fn when(uri: &str) -> &'static str {
         }
         "rw://project/files" => "Every source file's text, keyed by project-relative path.",
         "rw://project/history" => "History steps and named revisions (as history_list).",
+        "rw://project/writing" => {
+            "The part_edit calls that are on their way: the part, who asked and the thread. An update \
+             arrives when one begins and when it ends."
+        }
         "rw://runs/index" => {
             "Each simulation's latest run with computed status (as run_list); updates as jobs progress."
         }

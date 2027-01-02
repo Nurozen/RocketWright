@@ -1,0 +1,218 @@
+{
+ "id": "pedestal",
+ "title": "A bevelled pedestal",
+ "kind": "new",
+ "part": "pedestal",
+ "params": [
+  "bevel"
+ ],
+ "follow_up": {
+  "bevel": "7 mm"
+ },
+ "prompt": "Add a custom part to this project; it stays out of the rocket for now. A pedestal for the display stand: a solid block 40 mm square and 20 mm high, with a 45 degree bevel along all four edges of the top. The bevel takes 5 mm off each way; call that size `bevel`.",
+ "picks": true,
+ "replay": [
+  {
+   "tool": "part_list",
+   "args": {}
+  },
+  {
+   "tool": "part_edit",
+   "args": {
+    "part": "pedestal",
+    "ops": [
+     {
+      "op": "create_part",
+      "name": "Pedestal",
+      "description": "The foot of the display stand."
+     },
+     {
+      "op": "set_param",
+      "name": "bevel",
+      "value": "5 mm"
+     },
+     {
+      "op": "add_feature",
+      "name": "Footprint",
+      "feature": {
+       "kind": "sketch",
+       "on": {
+        "plane": "xy"
+       },
+       "entities": [
+        {
+         "id": "a",
+         "type": "point",
+         "at": [
+          -20.0,
+          -20.0
+         ]
+        },
+        {
+         "id": "b",
+         "type": "point",
+         "at": [
+          20.0,
+          -20.0
+         ]
+        },
+        {
+         "id": "c",
+         "type": "point",
+         "at": [
+          20.0,
+          20.0
+         ]
+        },
+        {
+         "id": "d",
+         "type": "point",
+         "at": [
+          -20.0,
+          20.0
+         ]
+        },
+        {
+         "id": "bottom",
+         "type": "line",
+         "start": "a",
+         "end": "b"
+        },
+        {
+         "id": "right",
+         "type": "line",
+         "start": "b",
+         "end": "c"
+        },
+        {
+         "id": "top",
+         "type": "line",
+         "start": "c",
+         "end": "d"
+        },
+        {
+         "id": "left",
+         "type": "line",
+         "start": "d",
+         "end": "a"
+        },
+        {
+         "id": "diagonal",
+         "type": "line",
+         "start": "a",
+         "end": "c",
+         "construction": true
+        }
+       ],
+       "constraints": [
+        {
+         "type": "horizontal",
+         "of": [
+          "bottom"
+         ]
+        },
+        {
+         "type": "vertical",
+         "of": [
+          "right"
+         ]
+        },
+        {
+         "type": "horizontal",
+         "of": [
+          "top"
+         ]
+        },
+        {
+         "type": "vertical",
+         "of": [
+          "left"
+         ]
+        },
+        {
+         "type": "midpoint",
+         "of": [
+          "origin",
+          "diagonal"
+         ]
+        }
+       ],
+       "dimensions": [
+        {
+         "name": "Width",
+         "type": "length",
+         "of": [
+          "bottom"
+         ],
+         "value": "40 mm"
+        },
+        {
+         "name": "Height",
+         "type": "length",
+         "of": [
+          "right"
+         ],
+         "value": "40 mm"
+        }
+       ]
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Block",
+      "feature": {
+       "kind": "extrude",
+       "profiles": {
+        "sketch": "Footprint"
+       },
+       "distance": "20 mm"
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Bevel",
+      "feature": {
+       "kind": "chamfer",
+       "edges": [
+        {
+         "face": [
+          0,
+          0,
+          20
+         ]
+        }
+       ],
+       "distance": "= params.bevel"
+      }
+     }
+    ],
+    "expect": {
+     "bodies": 1,
+     "volume_mm3": 30166.6667,
+     "volume_within_pct": 0.01
+    },
+    "label": "A bevelled pedestal"
+   }
+  },
+  {
+   "tool": "part_get",
+   "args": {
+    "part": "pedestal",
+    "outline": true
+   }
+  },
+  {
+   "tool": "design_check",
+   "args": {}
+  },
+  {
+   "tool": "export_file",
+   "args": {
+    "format": "step",
+    "part": "pedestal",
+    "path": "out/pedestal.step"
+   }
+  }
+ ],
+ "said": "pedestal: done"
+}

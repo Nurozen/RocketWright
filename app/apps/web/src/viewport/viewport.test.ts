@@ -10,10 +10,11 @@ import * as THREE from "three/webgpu";
 import { describe, expect, it } from "vitest";
 import { gizmoAxes } from "./gizmo.ts";
 import { glbModelHash, loadAssemblyGlb, MESH_OPTIONS } from "./glb-source.ts";
-import { labelsDisjoint, layoutLabels, leadersClean, rectsOverlap, segmentHitsRect, segmentsCross, type LabelAnchor } from "./labels.ts";
+import { labelsDisjoint, layoutLabels, layoutUntangled, leadersClean, rectsOverlap, segmentHitsRect, segmentsCross, tangled, type LabelAnchor } from "./labels.ts";
 import { lookFor, PRESET_LOOKS } from "./materials.ts";
-import { AssemblyModel, isInternalKind, pickPart, SECTION_PLANE } from "./scene.ts";
-import { cameraBasis, fitDistance, framePosition, ISO_AXIS_TILT_DEG, isoTiltFor, screenDir, VIEW_IDS, viewPose } from "./views.ts";
+import { AssemblyModel, isInternalKind, pickPart, SECTION_AT_MAX } from "./scene.ts";
+import { sectionText } from "./AssemblyViewport.tsx";
+import { cameraBasis, fitDistance, framePosition, ISO_AXIS_TILT_DEG, isoTiltFor, reachToward, scaledDistance, screenDir, VIEW_IDS, viewPose } from "./views.ts";
 
 const repo = new URL("../../../../../", import.meta.url);
 const glbBytes = readFileSync(new URL("app/apps/web/public/fixtures/contract-vehicle.glb", repo));
@@ -80,6 +81,38 @@ describe("view presets", () => {
   });
 });
 
+describe("framing a rocket from its ends", () => {
+  /** 1.5 m long and 180 mm across its fins, which are at the far end. */
+  const size = [1.5, 0.18, 0.18] as const;
+  const settled = (width: (depth: number) => number, start: number, reach: number): number => {
+    let dist = start;
+    for (let i = 0; i < 5; i++) dist = scaledDistance(dist, 1 / width(dist), reach);
+    return width(dist);
+  };
+
+  it("sees the far end next to the near one", () => {
+    for (const view of ["front", "rear"] as const) {
+      const pose = viewPose(view);
+      const t = Math.tan(((pose.fovDeg ?? 90) * Math.PI) / 360);
+      const reach = reachToward(pose.dir, size);
+      expect(reach).toBeCloseTo(0.75, 9);
+      // The fins fill the view: the tube at the near end is drawn at most half as large again.
+      const dist = size[1] / 2 / t;
+      expect((dist + reach) / (dist - reach)).toBeLessThan(1.6);
+    }
+  });
+
+  it("settles on a size and stays outside, where dividing the distance swings", () => {
+    const reach = 0.75;
+    // The share of the view a disc at the near end takes, with a lens that has the camera 0.4 m from it.
+    const share = (dist: number) => (dist > reach ? 0.4 / (dist - reach) : Infinity);
+    expect(settled(share, 3, reach)).toBeCloseTo(1, 6);
+    expect(share(3 * share(3))).toBe(Infinity);
+    // And one in the middle, as from the side.
+    expect(settled((d) => 2 / d, 3, 0.05)).toBeCloseTo(1, 4);
+  });
+});
+
 describe("leader labels", () => {
   const anchors = (n: number, spread: number): LabelAnchor[] =>
     Array.from({ length: n }, (_, i) => ({ id: `p${i}`, text: `Part number ${i}`, x: 200 + i * spread, y: 150 + i * spread * 0.6, r: 10, order: i }));
@@ -119,6 +152,27 @@ describe("leader labels", () => {
     const sides = placed.map((l) => l.side);
     expect(sides.filter((s) => s === 1).length).toBeGreaterThan(3);
     expect(sides.filter((s) => s === -1).length).toBeGreaterThan(3);
+  });
+
+  it("untangles two leaders by moving one of them, and leaves the rest", () => {
+    const on: LabelAnchor[] = [
+      { id: "nose", text: "Nosecone", x: 90, y: 60, r: 20, order: 0 },
+      { id: "button", text: "Forward rail button", x: 519, y: 392, r: 0, order: 1 },
+      { id: "tube", text: "Airframe", x: 512, y: 437, r: 26, order: 2 },
+      { id: "fins", text: "Fins", x: 640, y: 540, r: 26, order: 3 },
+    ];
+    const opts = { width: 893, height: 690, normal: [0.65, -0.76] as [number, number], spread: "even" as const, maxEvenSlide: 0 };
+    // A button on a tube, where the tube's leader starts: it runs over the end of the button's.
+    const before = layoutLabels(on, opts).map((l) => (l.id === "tube" ? { ...l, start: [530, 417] as [number, number], elbow: [495, 321] as [number, number], end: [509, 321] as [number, number], box: { x: 509, y: 312, w: 73, h: 18 } } : l.id === "button" ? { ...l, elbow: [461, 295] as [number, number], end: [475, 295] as [number, number], box: { x: 475, y: 286, w: 157, h: 18 } } : l));
+    const pairs = (l: typeof before) => l.flatMap((a, i) => l.slice(i + 1).filter((b) => tangled(a, b)).map((b) => `${a.id} ${b.id}`));
+    expect(pairs(before)).toEqual(["button tube"]);
+    const after = layoutUntangled(before, on, opts, (id) => on.findIndex((a) => a.id === id));
+    expect(pairs(after)).toEqual([]);
+    expect(after.map((l) => l.id)).toEqual(["nose", "button", "tube", "fins"]);
+    for (const id of ["nose", "button", "fins"]) expect(after.find((l) => l.id === id)).toEqual(before.find((l) => l.id === id));
+    // Nothing wrong, nothing moved.
+    const two = [on[0]!, on[3]!];
+    expect(layoutUntangled(layoutLabels(two, opts), two, opts)).toEqual(layoutLabels(two, opts));
   });
 
   it("keeps labels off the model's footprint and reserves the accessory slot", () => {
@@ -234,7 +288,40 @@ describe("assembly scene (contract-fixture GLB)", () => {
     expect(m.parts.get("airframe")!.materials[0]!.opacity).toBeLessThan(0.5);
     expect(m.parts.get("parachute")!.materials[0]!.opacity).toBe(1);
     expect(m.root.enabled).toBe(true);
-    expect(m.root.clippingPlanes).toContain(SECTION_PLANE);
+    expect(m.root.clippingPlanes).toContain(m.sectionPlane);
+  });
+
+  it("gives everything the section cuts a face, and leaves that off only what is drawn as more than its block", () => {
+    const caps = (kind: string) => {
+      const part = new THREE.Group();
+      part.name = "one";
+      part.userData["rw_type"] = kind;
+      part.add(new THREE.Mesh(new THREE.BoxGeometry()));
+      const m = new AssemblyModel(new THREE.Group().add(part), {});
+      m.apply({ explode: 0, hidden: [], showInternals: false, section: true });
+      return m.caps.stats().activeWriters;
+    };
+    for (const kind of ["body_tube", "shock_cord", "bulkhead"]) expect(caps(kind), kind).toBeGreaterThan(0);
+    for (const kind of ["parachute", "streamer", "mass_component"]) expect(caps(kind), kind).toBe(0);
+  });
+
+  it("moves the section plane across the rocket, and picks only what the cut leaves", async () => {
+    const m = await fixtureModel();
+    const cut = (sectionAt?: number) => m.apply({ explode: 0, hidden: [], showInternals: false, section: true, ...(sectionAt === undefined ? {} : { sectionAt }) });
+    cut();
+    expect(m.sectionPlane.constant).toBeCloseTo(0);
+    const depth = m.sectionDepth();
+    expect(depth).toBeGreaterThan(0);
+    expect(cut(0.5)).toBe(true);
+    expect(m.sectionPlane.constant).toBeCloseTo(depth / 2);
+    expect(cut(0.5)).toBe(false);
+    // The plane keeps world z up to where it is.
+    expect(m.sectionPlane.distanceToPoint(new THREE.Vector3(0, 0, depth * 0.4))).toBeGreaterThan(0);
+    expect(m.sectionPlane.distanceToPoint(new THREE.Vector3(0, 0, depth * 0.6))).toBeLessThan(0);
+    cut(-3);
+    expect(m.sectionPlane.constant).toBeCloseTo(-SECTION_AT_MAX * depth);
+    // Another model's plane is its own.
+    expect((await fixtureModel()).sectionPlane.constant).toBe(0);
   });
 
   it("picks parts through the BVH from every preset view", async () => {
@@ -264,4 +351,10 @@ describe("assembly scene (contract-fixture GLB)", () => {
     m.apply({ explode: 0, hidden: ["parachute"], showInternals: false, section: true });
     expect(pickPart(m, cam, ndcOf(cam, c))).toBe("recovery_bay");
   });
+});
+
+it("says where the section plane is", () => {
+  expect(sectionText(0, 0.08)).toBe("On the centre line");
+  expect(sectionText(0.5, 0.08)).toBe("40.0 mm in front");
+  expect(sectionText(-0.25, 0.08, (m) => `${m} m`)).toBe("0.02 m behind");
 });

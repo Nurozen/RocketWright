@@ -1,11 +1,12 @@
 /**
  * Design history strip (concepts.md §3): numbered steps joined by hairlines
  * (separate flex items that share the free width evenly, so a connector never
- * runs into a label),
+ * runs into a label; more steps than have room scroll, each label whole),
  * each with its name, date, and named revision; Compare (selected step vs
  * the latest) and the menu. A compare result or run snapshot row sits below.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Strip } from "../ui/Strip.tsx";
 import { Icon } from "./Icon.tsx";
 import { stepLabel, type ShellHistoryStep } from "./model.ts";
 
@@ -27,6 +28,8 @@ export interface HistoryStripProps {
   /** `Tag Step 02…` (the selected step, else the shown one) in the `⋯` menu; null disables it. */
   tagLabel?: string | null;
   onTag?: () => void;
+  /** The project's copies (`Snapshots`), beside Compare. */
+  snapshots?: ReactNode;
   /** Extra rows below the steps (compare result, Results run snapshot row). */
   children?: ReactNode;
 }
@@ -49,6 +52,7 @@ export function HistoryStrip({
   reverting = false,
   tagLabel = null,
   onTag,
+  snapshots,
   children,
 }: HistoryStripProps) {
   const [menu, setMenu] = useState(false);
@@ -61,41 +65,50 @@ export function HistoryStrip({
     window.addEventListener("pointerdown", close);
     return () => window.removeEventListener("pointerdown", close);
   }, [menu]);
+  // The step on show stays in sight, and the newest while none is chosen.
+  const shown = steps.some((s) => s.id === currentStepId) ? '[aria-current="step"]' : ".rw-step:last-child";
   return (
     <footer className="rw-history" data-rw-region="history-strip" data-testid="history-strip">
       <div className="rw-history__row">
         <h2 className="rw-history__title">Design history</h2>
-        <ol className="rw-history__steps">
-          {steps.length === 0 && <li className="rw-history__empty">No steps yet. Every change is recorded here.</li>}
-          {steps.flatMap((s, i) => [
-            ...(i > 0 ? [<li key={`${s.id}:link`} className="rw-step__link" aria-hidden data-testid="history.link" />] : []),
-            <li
-              key={s.id}
-              className="rw-step"
-              data-testid="history.step"
-              data-ref={s.ref}
-              data-head={s.id === headStepId ? "true" : undefined}
-              data-origin={s.origin}
-              aria-current={s.id === currentStepId ? "step" : undefined}
-              title={s.revision ? `${s.name} (${s.revision})` : s.name}
-              onClick={() => onSelectStep?.(s)}
-            >
-              <span className="rw-step__ring">{stepLabel(s.number)}</span>
-              <span className="rw-step__text">
-                <span className="rw-step__name">{s.name}</span>
-                <span className="rw-step__date">
-                  {s.date}
-                  {s.revision && (
-                    <span className="rw-step__rev" data-testid="history.revision" data-name={s.revision}>
-                      {" · "}
-                      {shortRevision(s.revision)}
+        <Strip className="rw-history__strip" names={["Earlier steps", "Later steps"]} current={shown} on={[steps.length, currentStepId]}>
+          {(row) => (
+            <ol ref={row as RefObject<HTMLOListElement | null>} className="rw-history__steps">
+              {steps.length === 0 && <li className="rw-history__empty">No steps yet. Every change is recorded here.</li>}
+              {steps.flatMap((s, i) => [
+                ...(i > 0 ? [<li key={`${s.id}:link`} className="rw-step__link" aria-hidden data-testid="history.link" />] : []),
+                <li
+                  key={s.id}
+                  className="rw-step"
+                  data-testid="history.step"
+                  data-ref={s.ref}
+                  data-head={s.id === headStepId ? "true" : undefined}
+                  data-origin={s.origin}
+                  aria-current={s.id === currentStepId ? "step" : undefined}
+                  title={`${s.revision ? `${s.name} (${s.revision})` : s.name}${s.origin === "mcp" ? " · by the agent" : ""}`}
+                  onClick={() => onSelectStep?.(s)}
+                >
+                  <span className="rw-step__ring">{stepLabel(s.number)}</span>
+                  <span className="rw-step__text">
+                    <span className="rw-step__name">
+                      {s.origin === "mcp" && <Icon name="agent" size={14} className="rw-step__agent" label="By the agent:" />}
+                      {s.name}
                     </span>
-                  )}
-                </span>
-              </span>
-            </li>,
-          ])}
-        </ol>
+                    <span className="rw-step__date">
+                      {s.date}
+                      {s.revision && (
+                        <span className="rw-step__rev" data-testid="history.revision" data-name={s.revision}>
+                          {" · "}
+                          {shortRevision(s.revision)}
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                </li>,
+              ])}
+            </ol>
+          )}
+        </Strip>
         <button
           type="button"
           className="rw-button"
@@ -108,6 +121,7 @@ export function HistoryStrip({
           <Icon name="compare" size={18} />
           Compare
         </button>
+        {snapshots}
         <div className="rw-history__menu" ref={menuRef}>
           <button type="button" className="rw-icon-button" data-testid="history.menu" aria-label="History menu" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
             <Icon name="more" size={20} />

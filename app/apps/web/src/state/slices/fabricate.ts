@@ -10,7 +10,8 @@
  * runner (`pages/fabricate/dryRun.ts`), so both halves show the same answer.
  */
 import type { PageId } from "@rw/contracts";
-import { DEFAULT_PANEL, IDLE_DRY } from "../../pages/fabricate/model.ts";
+import { choiceOf, type ExportChoice } from "../../pages/fabricate/customPart.ts";
+import { DEFAULT_PANEL, IDLE_DRY, type PanelOptions, type PartFormat } from "../../pages/fabricate/model.ts";
 import type { FabricateSlice, SliceCtx } from "../types.ts";
 import { selectedComponentIds } from "./selection.ts";
 
@@ -22,10 +23,25 @@ export function chatCovered(s: { ui: { page: PageId } }): boolean {
   return COVERS_CHAT.has(s.ui.page);
 }
 
+/** What one kind of export takes and the other may not: a choice of the other kind starts from STL again. */
+const FLAT: readonly PartFormat[] = ["dxf", "svg"];
+const OF_PARTS: readonly PartFormat[] = ["step"];
+
 export function createFabricateSlice(ctx: SliceCtx): FabricateSlice {
+  const choose = ({ components, part, at, leftOut }: ExportChoice): void => {
+    ctx.patch("fabricate", (f) => {
+      const lost = part !== null ? (part === f.part ? [] : FLAT) : f.part !== null ? OF_PARTS : [];
+      const panel: PanelOptions = lost.includes(f.panel.format) ? { ...f.panel, format: "stl" } : f.panel;
+      return { components, part, at, leftOut, panel };
+    });
+  };
+  const fromTree = (ids: readonly string[]): ExportChoice => choiceOf(ids, ctx.get().project.snapshot?.evaluated?.components);
   return {
     previous: null,
     components: [],
+    part: null,
+    at: null,
+    leftOut: [],
     panel: DEFAULT_PANEL,
     view: "files",
     dry: IDLE_DRY,
@@ -37,9 +53,12 @@ export function createFabricateSlice(ctx: SliceCtx): FabricateSlice {
     enter(from: PageId): void {
       // The panel's chips start from the tree selection; with nothing selected they keep the last choice.
       const picked = selectedComponentIds(ctx.get().selection.refs);
+      const open = ctx.get().parts.open;
+      // From the Parts page it is the part on screen, whatever the tree has selected.
+      if (from === "parts" && open !== null) choose({ components: [], part: open, at: null, leftOut: [] });
+      else if (picked.length > 0) choose(fromTree(picked));
       ctx.patch("fabricate", {
         ...(COVERS_CHAT.has(from) ? {} : { previous: from }),
-        ...(picked.length > 0 ? { components: picked } : {}),
         // Coming back shows the options, not the last export's result.
         result: null,
         cancelled: false,
@@ -47,7 +66,12 @@ export function createFabricateSlice(ctx: SliceCtx): FabricateSlice {
       });
     },
     setComponents(ids: readonly string[]): void {
-      ctx.patch("fabricate", { components: [...new Set(ids)], result: null, cancelled: false, conflict: null });
+      choose(fromTree(ids));
+      ctx.patch("fabricate", { result: null, cancelled: false, conflict: null });
+    },
+    setPart(part, at = null): void {
+      choose({ components: [], part, at, leftOut: [] });
+      ctx.patch("fabricate", { result: null, cancelled: false, conflict: null });
     },
     setPanel(patch): void {
       ctx.patch("fabricate", (f) => ({ panel: { ...f.panel, ...patch }, cancelled: false, conflict: null }));

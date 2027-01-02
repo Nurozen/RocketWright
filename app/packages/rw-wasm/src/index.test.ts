@@ -102,6 +102,11 @@ afterAll(() => {
 });
 
 describe("@rw/rw-wasm", () => {
+  it("hashes a part's mesh file as the sidecar names it", () => {
+    const wedge = readFileSync(new URL("../../../../crates/rw-part/tests/mesh/wedge.rwmesh", import.meta.url));
+    expect(rw.contentHash(wedge)).toBe("7ba4b0bb2c82263510178dd53d19c06ac186a4489323fdc5363d95e993e37a7a");
+  });
+
   it("exports its package name and the core version", () => {
     expect(PACKAGE_NAME).toBe("@rw/rw-wasm");
     expect(rw.coreVersion()).toMatch(/^\d+\.\d+\.\d+$/);
@@ -153,6 +158,9 @@ describe("@rw/rw-wasm", () => {
     const svg = rw.profileSvg(nativeModel, nativeCheck);
     expect(svg.startsWith("<svg")).toBe(true);
     expect(rw.profileSvg(nativeModel, null, { view: "fin", width: 600 })).toMatch(/^<svg/);
+    // What only the sidecar measures is passed over.
+    const solids: NonNullable<CheckReport["solids"]> = { state: "done", meetings: [{ a: { component: "a" }, b: { component: "b", copy: 2 }, how: "contact" }] };
+    expect(rw.profileSvg(nativeModel, { ...nativeCheck, solids })).toBe(svg);
   });
 
   it("motor_library lists the generic motors with curves, filtered like rw motor search", () => {

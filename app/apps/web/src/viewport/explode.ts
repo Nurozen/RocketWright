@@ -32,6 +32,8 @@ export interface ExplodeItem {
   diameter: number;
   /** See-through look (its contents stay inside). */
   clear: boolean;
+  /** On the outside of its host whatever its kind: it stays there, as fins do. */
+  external?: boolean;
 }
 
 export type Vec3 = [number, number, number];
@@ -165,7 +167,7 @@ export function planExplode(input: readonly ExplodeItem[], spacing: ExplodeSpaci
     const aft: ExplodeItem[] = [];
     for (const k of kids.get(host.id) ?? []) {
       const nested = (spacing.nestedRide === true && !STACK_KINDS.has(host.kind) && !STACK_KINDS.has(k.kind)) || (spacing.stayKinds?.includes(k.kind) ?? false);
-      if (FIN_KINDS.has(k.kind) || RAIL_KINDS.has(k.kind) || (host.clear && !STACK_KINDS.has(k.kind)) || nested) {
+      if (k.external === true || FIN_KINDS.has(k.kind) || RAIL_KINDS.has(k.kind) || (host.clear && !STACK_KINDS.has(k.kind)) || nested) {
         follow(k, host.id);
         continue;
       }
