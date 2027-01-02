@@ -26,5 +26,6 @@
 #    and not solved with a line of no length, one that is drawn where the solver finds
 #    no way solves, an arc can be fixed as it is written, and a point stays on its side
 #    of a projected edge that moves; bodies that are partly in one place are
-#    warned of
+#    warned of; no facet of a coil is folded over, and a spring of many turns has a
+#    mesh where the build ran out of time
 result_revision=3

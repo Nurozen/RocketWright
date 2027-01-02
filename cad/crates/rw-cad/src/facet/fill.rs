@@ -251,33 +251,36 @@ fn clip(
     Some(())
 }
 
+/// Whether the side `a b` of the triangles `a b c` and `b a d` is better turned:
+/// of the two corners across it, `c` and `d`, together more than half a turn.
+fn sharp([pa, pb, pc, pd]: [P2; 4]) -> bool {
+    let corner = |p: P2| {
+        let (u, v) = ([pa[0] - p[0], pa[1] - p[1]], [pb[0] - p[0], pb[1] - p[1]]);
+        (u[0] * v[0] + u[1] * v[1], (u[0] * v[1] - u[1] * v[0]).abs())
+    };
+    let ((cos_c, sin_c), (cos_d, sin_d)) = (corner(pc), corner(pd));
+    let size = cos_c.hypot(sin_c) * cos_d.hypot(sin_d);
+    cos_c * sin_d + cos_d * sin_c <= -1e-9 * size
+}
+
 /// Turns the shared side of two triangles wherever that takes their sharpest
-/// corners away (Lawson's flips), and leaves `sides` as they are.
+/// corners away (Lawson's flips), and leaves `sides` as they are. False when
+/// that takes more than `most` looks at a side; the triangles fill the region
+/// all the same.
 pub fn improve(
     points: &[P2],
     sides: &[[usize; 2]],
     around: Option<f64>,
     weigh: P2,
     triangles: &mut [[usize; 3]],
-) {
-    flip(
-        points,
-        sides,
-        around,
-        weigh,
-        triangles,
-        |_, [pa, pb, pc, pd]| {
-            // Of the two corners across the side, `c` and `d`: together more than
-            // half a turn.
-            let corner = |p: P2| {
-                let (u, v) = ([pa[0] - p[0], pa[1] - p[1]], [pb[0] - p[0], pb[1] - p[1]]);
-                (u[0] * v[0] + u[1] * v[1], (u[0] * v[1] - u[1] * v[0]).abs())
-            };
-            let ((cos_c, sin_c), (cos_d, sin_d)) = (corner(pc), corner(pd));
-            let size = cos_c.hypot(sin_c) * cos_d.hypot(sin_d);
-            cos_c * sin_d + cos_d * sin_c <= -1e-9 * size
-        },
-    );
+    most: usize,
+) -> bool {
+    let Some(mut net) = Joined::new(points, sides, around, weigh, triangles.to_vec()) else {
+        return true;
+    };
+    let settled = net.settle(net.all_sides(), most, &mut |_, p| sharp(p));
+    triangles.copy_from_slice(&net.triangles);
+    settled
 }
 
 /// Turns the shared side `a b` of the triangles `a b c` and `b a d` to `c d`
@@ -291,67 +294,242 @@ pub fn flip(
     triangles: &mut [[usize; 3]],
     mut wanted: impl FnMut([usize; 4], [P2; 4]) -> bool,
 ) {
-    let mut fixed: Vec<[usize; 2]> = sides.iter().map(|[a, b]| [*a.min(b), *a.max(b)]).collect();
-    fixed.sort_unstable();
-    // The triangle to the left of each way along a side.
-    let mut left: BTreeMap<[usize; 2], usize> = BTreeMap::new();
-    for (t, [a, b, c]) in triangles.iter().enumerate() {
-        for way in [[*a, *b], [*b, *c], [*c, *a]] {
-            if left.insert(way, t).is_some() {
-                // Two corners joined twice, once each way round.
-                return;
+    let Some(mut net) = Joined::new(points, sides, around, weigh, triangles.to_vec()) else {
+        return;
+    };
+    // Far more than it takes, in case rounding turns one side to and fro.
+    net.settle(net.all_sides(), 400 * triangles.len(), &mut wanted);
+    triangles.copy_from_slice(&net.triangles);
+}
+
+/// Puts the corners from `inner` on, which are all inside, into the `triangles`
+/// the others make, one after another, each into the one it is in. With
+/// [`improve`] that comes to what it makes of a [`fill`] with all of them. But
+/// they go along the region from one end to the other, so that the next is never
+/// far and little has to be turned each time, where a sweep of a long region with
+/// many corners leaves slivers as long as itself, and turning them takes the
+/// square of their number.
+///
+/// `None` when it cannot be done.
+pub fn grow(
+    points: &[P2],
+    inner: usize,
+    sides: &[[usize; 2]],
+    around: Option<f64>,
+    weigh: P2,
+    triangles: Vec<[usize; 3]>,
+) -> Option<Vec<[usize; 3]>> {
+    let mut net = Joined::new(points, sides, around, weigh, triangles)?;
+    // While there are few corners the best triangles go far round the circle, and
+    // one that is more than half of it wide cannot be told from its other half.
+    net.widest = around.map_or(f64::INFINITY, |turn| 0.4 * turn * weigh[0]);
+    let most = |n: usize| 1000 + 400 * n;
+    net.settle(net.all_sides(), most(net.triangles.len()), &mut |_, p| {
+        sharp(p)
+    })
+    .then_some(())?;
+    let long = |k: usize| {
+        let of = points.iter().map(|p| p[k]);
+        let (low, high) = of.fold((f64::MAX, f64::MIN), |(l, h), c| (l.min(c), h.max(c)));
+        (high - low) * weigh[k]
+    };
+    let k = usize::from(long(1) >= long(0));
+    let mut order: Vec<usize> = (inner..points.len()).collect();
+    order.sort_by(|a, b| {
+        let (a, b) = (points[*a], points[*b]);
+        a[k].total_cmp(&b[k]).then(a[1 - k].total_cmp(&b[1 - k]))
+    });
+    let mut at = 0;
+    for p in order {
+        at = net.put(p, at)?;
+    }
+    let all = net.all_sides();
+    let most = most(net.triangles.len());
+    net.settle(all, most, &mut |_, p| sharp(p))
+        .then_some(net.triangles)
+}
+
+/// Triangles and which is on either side of each side.
+struct Joined<'a> {
+    points: &'a [P2],
+    around: Option<f64>,
+    weigh: P2,
+    /// No side is turned to one that runs farther than this across.
+    widest: f64,
+    /// Sides that stay, in order.
+    fixed: Vec<[usize; 2]>,
+    triangles: Vec<[usize; 3]>,
+    /// The triangle to the left of each way along a side.
+    left: BTreeMap<[usize; 2], usize>,
+}
+
+impl<'a> Joined<'a> {
+    /// `None` for two corners that are joined twice, once each way round.
+    fn new(
+        points: &'a [P2],
+        sides: &[[usize; 2]],
+        around: Option<f64>,
+        weigh: P2,
+        triangles: Vec<[usize; 3]>,
+    ) -> Option<Joined<'a>> {
+        let mut fixed: Vec<[usize; 2]> =
+            sides.iter().map(|[a, b]| [*a.min(b), *a.max(b)]).collect();
+        fixed.sort_unstable();
+        let mut left = BTreeMap::new();
+        for (t, [a, b, c]) in triangles.iter().enumerate() {
+            for way in [[*a, *b], [*b, *c], [*c, *a]] {
+                if left.insert(way, t).is_some() {
+                    return None;
+                }
             }
         }
+        Some(Joined {
+            points,
+            around,
+            weigh,
+            widest: f64::INFINITY,
+            fixed,
+            triangles,
+            left,
+        })
     }
-    let mut todo: Vec<[usize; 2]> = left.keys().filter(|[a, b]| a < b).copied().collect();
-    // Far more than it takes, in case rounding turns one side to and fro.
-    let mut budget = 400 * triangles.len();
-    while let Some([a, b]) = todo.pop() {
-        if budget == 0 {
-            return;
+
+    fn all_sides(&self) -> Vec<[usize; 2]> {
+        self.left.keys().filter(|[a, b]| a < b).copied().collect()
+    }
+
+    /// Where `i` is as `from` sees it.
+    fn near(&self, from: usize, i: usize) -> P2 {
+        let (p, o) = (self.points[i], self.points[from]);
+        let across = short(p[0] - o[0], self.around);
+        [across * self.weigh[0], (p[1] - o[1]) * self.weigh[1]]
+    }
+
+    fn is_fixed(&self, [a, b]: [usize; 2]) -> bool {
+        self.fixed.binary_search(&[a.min(b), a.max(b)]).is_ok()
+    }
+
+    /// Turns sides until none of `todo` and of those round a turned one is
+    /// `wanted`. False when `budget` looks were not enough.
+    fn settle(
+        &mut self,
+        mut todo: Vec<[usize; 2]>,
+        mut budget: usize,
+        wanted: &mut dyn FnMut([usize; 4], [P2; 4]) -> bool,
+    ) -> bool {
+        while let Some([a, b]) = todo.pop() {
+            if budget == 0 {
+                return false;
+            }
+            budget -= 1;
+            if self.is_fixed([a, b]) {
+                continue;
+            }
+            let left = &self.left;
+            let (Some(t), Some(s)) = (left.get(&[a, b]).copied(), left.get(&[b, a]).copied())
+            else {
+                continue;
+            };
+            let other = |t: usize| (self.triangles[t].iter().copied()).find(|i| *i != a && *i != b);
+            let (Some(c), Some(d)) = (other(t), other(s)) else {
+                continue;
+            };
+            if left.contains_key(&[c, d]) || left.contains_key(&[d, c]) {
+                continue;
+            }
+            let [pa, pb, pc, pd] = [a, b, c, d].map(|i| self.near(a, i));
+            let long = |p: P2, q: P2| (p[0] - q[0]).hypot(p[1] - q[1]);
+            let least = 1e-9 * long(pa, pb) * long(pc, pd);
+            if turn(pa, pd, pc) <= least || turn(pd, pb, pc) <= least {
+                continue;
+            }
+            if (pc[0] - pd[0]).abs() > self.widest {
+                continue;
+            }
+            if !wanted([a, b, c, d], [pa, pb, pc, pd]) {
+                continue;
+            }
+            self.left.remove(&[a, b]);
+            self.left.remove(&[b, a]);
+            self.set(t, [a, d, c]);
+            self.set(s, [d, b, c]);
+            todo.extend([[a, d], [d, b], [b, c], [c, a]]);
         }
-        budget -= 1;
-        if fixed.binary_search(&[a.min(b), a.max(b)]).is_ok() {
-            continue;
+        true
+    }
+
+    fn set(&mut self, t: usize, [a, b, c]: [usize; 3]) {
+        if t == self.triangles.len() {
+            self.triangles.push([a, b, c]);
+        } else {
+            self.triangles[t] = [a, b, c];
         }
-        let (Some(t), Some(s)) = (left.get(&[a, b]).copied(), left.get(&[b, a]).copied()) else {
-            continue;
+        for way in [[a, b], [b, c], [c, a]] {
+            self.left.insert(way, t);
+        }
+    }
+
+    /// Puts the corner `p` in, looked for from the triangle `from` on, and says
+    /// one it is in.
+    fn put(&mut self, p: usize, from: usize) -> Option<usize> {
+        let mut t = from;
+        let mut steps = self.triangles.len() + 100;
+        let mut before: Option<(usize, f64)> = None;
+        let (ring, close) = loop {
+            steps = steps.checked_sub(1)?;
+            let ring = self.triangles[t];
+            // How far `p` is to the left of each side, in the width of it.
+            // Seen from the triangle, as from `p` one across the circle would be
+            // torn in two, and on the way round that was taken so far.
+            let mut here = self.near(ring[0], p);
+            if let (Some(turn), Some((i, u))) = (self.around, before) {
+                let turn = turn * self.weigh[0];
+                let was = u - self.near(i, ring[0])[0];
+                here[0] += turn * ((was - here[0]) / turn).round();
+            }
+            before = Some((ring[0], here[0]));
+            let at = ring.map(|i| self.near(ring[0], i));
+            let side = |k: usize| {
+                let [a, b] = [at[k], at[(k + 1) % 3]];
+                let long = (b[0] - a[0]).hypot(b[1] - a[1]);
+                turn(a, b, here) / long.max(f64::MIN_POSITIVE)
+            };
+            let off = [0, 1, 2].map(side);
+            let k = (0..3).fold(0, |i, j| if off[j] < off[i] { j } else { i });
+            if off[k] >= -1e-9 {
+                break (ring, (off[k] < 1e-9).then_some(k));
+            }
+            t = *self.left.get(&[ring[(k + 1) % 3], ring[k]])?;
         };
-        let other = |t: usize| (triangles[t].iter().copied()).find(|i| *i != a && *i != b);
-        let (Some(c), Some(d)) = (other(t), other(s)) else {
-            continue;
+        let new = self.triangles.len();
+        let around = if let Some(k) = close {
+            // On a side: the triangles on both sides of it are cut in two.
+            let [a, b, c] = [ring[k], ring[(k + 1) % 3], ring[(k + 2) % 3]];
+            if self.is_fixed([a, b]) {
+                return None;
+            }
+            let s = *self.left.get(&[b, a])?;
+            let d = self.triangles[s].into_iter().find(|i| *i != a && *i != b)?;
+            self.left.remove(&[a, b]);
+            self.left.remove(&[b, a]);
+            self.set(t, [a, p, c]);
+            self.set(new, [p, b, c]);
+            self.set(s, [b, p, d]);
+            self.set(new + 1, [p, a, d]);
+            vec![[b, c], [c, a], [a, d], [d, b]]
+        } else {
+            let [a, b, c] = ring;
+            self.set(t, [a, b, p]);
+            self.set(new, [b, c, p]);
+            self.set(new + 1, [c, a, p]);
+            vec![[a, b], [b, c], [c, a]]
         };
-        if left.contains_key(&[c, d]) || left.contains_key(&[d, c]) {
-            continue;
-        }
-        let near = |i: usize| {
-            let across = short(points[i][0] - points[a][0], around);
-            [across * weigh[0], (points[i][1] - points[a][1]) * weigh[1]]
-        };
-        let [pa, pb, pc, pd] = [a, b, c, d].map(near);
-        let long = |p: P2, q: P2| (p[0] - q[0]).hypot(p[1] - q[1]);
-        let least = 1e-9 * long(pa, pb) * long(pc, pd);
-        if turn(pa, pd, pc) <= least || turn(pd, pb, pc) <= least {
-            continue;
-        }
-        if !wanted([a, b, c, d], [pa, pb, pc, pd]) {
-            continue;
-        }
-        triangles[t] = [a, d, c];
-        triangles[s] = [d, b, c];
-        left.remove(&[a, b]);
-        left.remove(&[b, a]);
-        for (way, of) in [
-            ([a, d], t),
-            ([d, c], t),
-            ([c, a], t),
-            ([d, b], s),
-            ([b, c], s),
-            ([c, d], s),
-        ] {
-            left.insert(way, of);
-        }
-        todo.extend([[a, d], [d, b], [b, c], [c, a]]);
+        let first = around[0];
+        self.settle(around, 1_000_000, &mut |_, p| sharp(p))
+            .then_some(())?;
+        // The side opposite may be turned by now; one of its ends is next to `p`.
+        let beside = |[a, b]: [usize; 2]| self.left.get(&[p, a]).or(self.left.get(&[p, b]));
+        beside(first).copied().or(Some(t))
     }
 }
 

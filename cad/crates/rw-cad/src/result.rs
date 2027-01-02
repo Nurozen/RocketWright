@@ -32,6 +32,15 @@ pub struct BodyReport {
     pub max: V3,
 }
 
+/// The triangles of one body.
+pub struct Meshed {
+    pub body: String,
+    pub file: MeshFile,
+    /// Which body it is and what of its mesh is not as it was asked for, when to
+    /// make it so would have been too much work.
+    pub short_of: Option<String>,
+}
+
 /// A face, edge or corner by its stored name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
@@ -291,19 +300,24 @@ impl Built {
     /// # Errors
     /// The kernel's words, also when it leaves a face out.
     pub fn meshes(&self, chord: f64) -> Result<Vec<(String, MeshFile)>, Fault> {
-        let mut out = Vec::new();
-        for b in 0..self.state.bodies.len() {
-            let named = &self.index.bodies[b];
-            out.push((named.name.clone(), self.mesh(b, chord)?));
-        }
-        Ok(out)
+        let all = (0..self.bodies().len()).map(|b| {
+            let m = self.meshed(b, chord)?;
+            Ok((m.body, m.file))
+        });
+        all.collect()
     }
 
-    pub(crate) fn mesh(&self, b: usize, chord: f64) -> Result<MeshFile, Fault> {
+    /// Body `b`, counted from 0, as [`Built::meshes`] gives it.
+    ///
+    /// # Errors
+    /// The kernel's words, also when it leaves a face out.
+    pub fn meshed(&self, b: usize, chord: f64) -> Result<Meshed, Fault> {
         let body = &self.state.bodies[b].body;
         let named = &self.index.bodies[b];
         let labels = self.face_labels(b);
         let cut = mesh::cut(body, chord)?;
+        let short_of = (cut.short_of.as_ref())
+            .map(|why| format!("{} (`{}`): {why}", self.body_label(&named.name), named.name));
         let mut file = MeshFile::default();
         let known = |n: &Name| {
             if n.exact {
@@ -351,7 +365,11 @@ impl Built {
                 });
             }
         }
-        Ok(file)
+        Ok(Meshed {
+            body: named.name.clone(),
+            file,
+            short_of,
+        })
     }
 }
 

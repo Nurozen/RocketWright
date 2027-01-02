@@ -534,7 +534,12 @@ caller has to know beyond the types.
   to 0.09 % at 0.02 mm, for which a round wall is cut finer than `chord` alone
   asks; on a face that curves both ways the corners inside are moved off the
   surface instead, by less than `chord`, so that the facets are as much outside as
-  inside. Corners on an edge are always on it. The same part gives the same bytes.
+  inside. Corners on an edge are always on it.
+  The work has a limit (`facet::Work`): a body that would take more than 60,000
+  corners inside its faces, as a spring of a hundred turns does, is cut at twice
+  the tolerance and so on, a build warns of it, and an export at that tolerance is
+  refused. The limit is counted and not timed, so the same part gives the same
+  bytes.
 - **The stand-in** (`worker::double`) answers all of them with made-up shapes.
   `double::answer_to` takes any question about finished parts, so a program that
   plays the worker needs an arm of its own only for builds, which can hang or

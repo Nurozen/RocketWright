@@ -213,7 +213,11 @@ impl Surface {
     /// [`Self::off`] of a point that is about over the place `at`.
     pub fn off_at(&self, p: V3, at: P2) -> f64 {
         match self {
-            Surface::Net(n) => dot(sub(p, n.local(at).at), n.normal_at(at)),
+            Surface::Net(n) => {
+                let here = n.local(at);
+                let normal = here.normal().unwrap_or_else(|| n.normal_at(at));
+                dot(sub(p, here.at), normal)
+            }
             _ => self.off(p),
         }
     }

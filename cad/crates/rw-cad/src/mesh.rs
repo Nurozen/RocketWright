@@ -8,7 +8,7 @@ use solidcraft_kernel::{self as kernel, Body, EdgeCurveKind, FaceSurface, MeshTo
 
 use crate::facet::net::{self, Net, Plain};
 use crate::facet::surface::Surface;
-use crate::facet::{self, Curve, Edge, Face, Facets, Pace, Solid};
+use crate::facet::{self, Curve, Edge, Face, Facets, Pace, Solid, Work};
 use crate::fault::{Code, Fault};
 use crate::place::Frame;
 use crate::vector::{V3, add, cross, dist, dot, from_vec3, scale, sub};
@@ -26,23 +26,76 @@ pub struct Cut {
     /// For each face the normals at the corners it uses.
     pub normals: Vec<BTreeMap<usize, V3>>,
     pub edges: Vec<Vec<V3>>,
+    /// What is not as it was asked for, where the work would have been too much.
+    pub short_of: Option<String>,
 }
 
 fn failed(e: impl std::fmt::Display) -> Fault {
     Fault::new(Code::Kernel, e.to_string())
 }
 
+/// The most triangles the kernel's own mesher is asked for again and again.
+const MOST_TRIANGLES: usize = 400_000;
+
 /// Cuts `body` into triangles no farther than `chord` from it, and near enough
 /// that its volume is right too: the corners of a round pin all lie on it, so
 /// its triangles hold less, and of a thin one a good part less.
+///
+/// The work has a limit, counted and not timed, so that the same body always
+/// comes out the same: one that would take more is cut less finely, and
+/// [`Cut::short_of`] says so.
 ///
 /// # Errors
 /// The kernel's words, also when it leaves a face out.
 pub fn cut(body: &Body, chord: f64) -> Result<Cut, Fault> {
     let exact = kernel::measure_mass(body).map_err(failed)?.volume;
-    let most = VOLUME * (chord / VOLUME_AT).max(1.0);
-    // With every spline cut here if that goes well, else with the kernel's
-    // triangles of them.
+    let most = |chord: f64| VOLUME * (chord / VOLUME_AT).max(1.0);
+    let mut work = Work::new();
+    for coarser in [1.0, 2.0, 4.0, 8.0] {
+        let wide = coarser * chord;
+        if let Some(mut cut) = within(body, wide, exact, most(wide), &mut work)? {
+            if coarser > 1.0 {
+                cut.short_of = Some(format!(
+                    "its triangles are up to {wide} mm off its surface and not {chord} mm, for \
+                     which there would be too many"
+                ));
+            }
+            return Ok(cut);
+        }
+        if !work.too_much() {
+            break;
+        }
+    }
+    // A shape the outlines alone do not tell enough about.
+    let mut fine = chord;
+    loop {
+        let mut cut = as_meshed(body, fine)?;
+        let wrong = (cut.volume() / exact - 1.0).abs();
+        if wrong <= most(chord) {
+            return Ok(cut);
+        }
+        let triangles: usize = cut.faces.iter().map(Vec::len).sum();
+        if fine < chord / 10.0 || triangles > MOST_TRIANGLES {
+            let part = (1e4 * wrong).ceil() / 100.0;
+            cut.short_of = Some(format!(
+                "the volume of its triangles is {part} % off that of the body"
+            ));
+            return Ok(cut);
+        }
+        fine *= (0.9 * most(chord) / wrong).clamp(0.1, 0.8);
+    }
+}
+
+/// The body cut with every spline cut here if that goes well, else with the
+/// kernel's triangles of them. `None` when neither holds `exact` but for the
+/// part `most` of it, or there is more to do than there may be.
+fn within(
+    body: &Body,
+    chord: f64,
+    exact: f64,
+    most: f64,
+    work: &mut Work,
+) -> Result<Option<Cut>, Fault> {
     for nets in [true, false] {
         let mut pace = Pace::new(chord, most);
         let mut best: Option<(f64, Cut)> = None;
@@ -50,7 +103,10 @@ pub fn cut(body: &Body, chord: f64) -> Result<Cut, Fault> {
             let Some(seen) = Seen::new(body, least, fine, nets)? else {
                 break;
             };
-            let found = facet::facets(&seen.solid, least, fine).filter(Facets::closed);
+            let found = facet::facets(&seen.solid, least, fine, work).filter(Facets::closed);
+            if work.too_much() {
+                break;
+            }
             pace.found(found.as_ref(), exact);
             let Some(found) = found else {
                 continue;
@@ -62,19 +118,14 @@ pub fn cut(body: &Body, chord: f64) -> Result<Cut, Fault> {
         }
         let enough = if nets { most } else { 10.0 * most };
         if let Some((_, cut)) = best.filter(|(wrong, _)| *wrong <= enough) {
-            return Ok(cut);
+            return Ok(Some(cut));
+        }
+        // A try that was finer than the first may be what was too much.
+        if work.too_much() {
+            return Ok(None);
         }
     }
-    // A shape the outlines alone do not tell enough about.
-    let mut fine = chord;
-    loop {
-        let cut = as_meshed(body, fine)?;
-        let wrong = (cut.volume() / exact - 1.0).abs();
-        if wrong <= most || fine < chord / 10.0 {
-            return Ok(cut);
-        }
-        fine *= (0.9 * most / wrong).clamp(0.1, 0.8);
-    }
+    Ok(None)
 }
 
 /// What a face of the kernel's lies on, as the numbers say it.
@@ -185,6 +236,7 @@ fn as_meshed(body: &Body, chord: f64) -> Result<Cut, Fault> {
         faces,
         normals,
         edges: lines(body, chord)?,
+        short_of: None,
     })
 }
 
@@ -299,6 +351,7 @@ impl Seen {
             faces: found.faces,
             normals: found.normals,
             edges,
+            short_of: None,
         }
     }
 }

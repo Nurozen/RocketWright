@@ -37,7 +37,7 @@ pub struct Local {
 }
 
 impl Local {
-    fn normal(&self) -> Option<V3> {
+    pub fn normal(&self) -> Option<V3> {
         let n = cross(self.u, self.v);
         (len(n) > 1e-9 * len(self.u).max(len(self.v)).powi(2)).then(|| unit(n))?
     }
@@ -87,66 +87,60 @@ pub struct Net {
     size: P2,
 }
 
-/// The functions of a knot vector that are not zero at `t`, those before them
-/// left out, with their first and second derivatives.
-fn functions(knots: &[f64], degree: usize, t: f64) -> (usize, Vec<[f64; 3]>) {
+/// Splines of a higher degree than this less one are left to the kernel.
+const ORDER: usize = 26;
+
+type Values = [f64; ORDER];
+
+/// The functions of a knot vector that are not zero at `t`, `degree` and one of
+/// them, those before them left out, with their first and second derivatives.
+fn functions(knots: &[f64], degree: usize, t: f64) -> (usize, [[f64; 3]; ORDER]) {
     let last = knots.len() - degree - 2;
     let span = knots.partition_point(|k| *k <= t).saturating_sub(1);
     let span = span.clamp(degree, last);
     let share = |over: f64, under: f64| if under > 0.0 { over / under } else { 0.0 };
-    // Of each degree up, the value of function `span - q + i`.
-    let mut all: Vec<Vec<f64>> = vec![vec![1.0]];
+    // Function i of the degree before, i counted from `span` less that degree.
+    let of = |low: &Values, i: usize| match i.checked_sub(1) {
+        Some(i) => low[i],
+        None => 0.0,
+    };
+    // Of each degree up, the value of function `span - q + i`, and of the two
+    // degrees before.
+    let mut all: [Values; 3] = [[0.0; ORDER]; 3];
+    all[0][0] = 1.0;
     for q in 1..=degree {
-        let low = &all[q - 1];
-        let of = |i: isize| {
-            // Function i of degree q - 1, i counted from span - q + 1.
-            usize::try_from(i)
-                .ok()
-                .and_then(|i| low.get(i))
-                .copied()
-                .unwrap_or(0.0)
-        };
-        let next = (0..=q).map(|i| {
+        let low = all[0];
+        let mut next = [0.0; ORDER];
+        for (i, n) in next.iter_mut().enumerate().take(q + 1) {
             let k = span + i - q;
-            let i = i as isize;
-            of(i - 1) * share(t - knots[k], knots[k + q] - knots[k])
-                + of(i) * share(knots[k + q + 1] - t, knots[k + q + 1] - knots[k + 1])
-        });
-        let next = next.collect();
-        all.push(next);
+            *n = of(&low, i) * share(t - knots[k], knots[k + q] - knots[k])
+                + low[i] * share(knots[k + q + 1] - t, knots[k + q + 1] - knots[k + 1]);
+        }
+        all = [next, low, all[1]];
     }
     // The derivative of degree q from what is one degree less.
-    let slope = |q: usize, low: &[f64]| -> Vec<f64> {
-        let of = |i: isize| {
-            usize::try_from(i)
-                .ok()
-                .and_then(|i| low.get(i))
-                .copied()
-                .unwrap_or(0.0)
-        };
-        (0..=q)
-            .map(|i| {
-                let k = span + i - q;
-                let i = i as isize;
-                let q_ = q as f64;
-                of(i - 1) * share(q_, knots[k + q] - knots[k])
-                    - of(i) * share(q_, knots[k + q + 1] - knots[k + 1])
-            })
-            .collect()
+    let slope = |q: usize, low: &Values| {
+        let mut out = [0.0; ORDER];
+        for (i, o) in out.iter_mut().enumerate().take(q + 1) {
+            let k = span + i - q;
+            let q_ = q as f64;
+            *o = of(low, i) * share(q_, knots[k + q] - knots[k])
+                - low[i] * share(q_, knots[k + q + 1] - knots[k + 1]);
+        }
+        out
     };
-    let zero = vec![0.0; degree + 1];
-    let first = if degree >= 1 {
-        slope(degree, &all[degree - 1])
-    } else {
-        zero.clone()
-    };
-    let second = if degree >= 2 {
-        slope(degree, &slope(degree - 1, &all[degree - 2]))
-    } else {
-        zero
-    };
-    let of = (0..=degree).map(|i| [all[degree][i], first[i], second[i]]);
-    (span - degree, of.collect())
+    let (mut first, mut second) = ([0.0; ORDER], [0.0; ORDER]);
+    if degree >= 1 {
+        first = slope(degree, &all[1]);
+    }
+    if degree >= 2 {
+        second = slope(degree, &slope(degree - 1, &all[2]));
+    }
+    let mut out = [[0.0; 3]; ORDER];
+    for (i, o) in out.iter_mut().enumerate().take(degree + 1) {
+        *o = [all[0][i], first[i], second[i]];
+    }
+    (span - degree, out)
 }
 
 fn evaluate(knots: &[Vec<f64>; 2], points: &[Vec<[f64; 4]>], [u, v]: P2) -> Local {
@@ -158,8 +152,8 @@ fn evaluate(knots: &[Vec<f64>; 2], points: &[Vec<[f64; 4]>], [u, v]: P2) -> Loca
     let (j0, b) = functions(&knots[1], degree[1], v);
     // S, Su, Sv, Suu, Suv, Svv with their weights.
     let mut h = [[0.0; 4]; 6];
-    for (i, a) in a.iter().enumerate() {
-        for (j, b) in b.iter().enumerate() {
+    for (i, a) in a.iter().enumerate().take(degree[0] + 1) {
+        for (j, b) in b.iter().enumerate().take(degree[1] + 1) {
             let p = points[i0 + i][j0 + j];
             for (h, k) in h.iter_mut().zip([
                 a[0] * b[0],
@@ -210,7 +204,9 @@ impl Net {
     /// `None` for one that closes both ways or whose lists do not fit.
     pub fn new(u: &[f64], v: &[f64], points: Vec<Vec<[f64; 4]>>) -> Option<Net> {
         let columns = points.first()?.len();
-        let fits = |knots: &[f64], n: usize| n >= 2 && knots.len() > n + 1 && knots.len() <= 2 * n;
+        let fits = |knots: &[f64], n: usize| {
+            n >= 2 && knots.len() > n + 1 && knots.len() <= (2 * n).min(n + ORDER)
+        };
         if !points.iter().all(|r| r.len() == columns)
             || !fits(u, points.len())
             || !fits(v, columns)
@@ -518,6 +514,20 @@ impl Net {
         }
     }
 
+    /// So many corners [`Net::lines`] comes to at least, with those of the
+    /// outline: what it would be if nothing were twisted.
+    fn fewest(&self, k: usize, lines: [usize; 2], all: f64) -> f64 {
+        let own = if self.straight[0] || self.straight[1] {
+            0.0
+        } else {
+            let wide = self.axes[k].end() / lines[k] as f64;
+            let long = (all - wide * wide).max(0.25 * all).sqrt();
+            let cells = (self.axes[1 - k].end() / long - 1e-6).ceil().max(1.0);
+            (lines[k] - 1) as f64 * (cells - 1.0)
+        };
+        own + 2.0 * (lines[0] + lines[1]) as f64
+    }
+
     /// The largest steps that keep a facet within `chord`, and whether there are
     /// corners inside.
     pub fn steps(&self, chord: f64) -> (P2, bool) {
@@ -562,6 +572,10 @@ impl Net {
             if inside && corners < MOST_CORNERS {
                 let lines = [columns, rows as f64].map(|n| n as usize);
                 for k in [0, 1] {
+                    // To count them for every number of rows takes the square of it.
+                    if self.fewest(k, lines, BOTH * chord) >= best.2 {
+                        continue;
+                    }
                     let all = self.lines(k, lines[k], BOTH * chord);
                     let own: usize = all.iter().map(|n| n - 1).sum();
                     // Those of the outline have as many as the worst needs.

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use rw_cad::fonts;
 use rw_cad::outside::{FromFile, Solids, of_file, of_part};
 use rw_cad::placed::{Placed, Scene, Source, counted_twice};
+use rw_cad::result::Meshed;
 use rw_cad::sketch::Outside;
 use rw_cad::{Built, Fault, Given, Status, build_with, result, typed};
 use rw_part::document::{PartDoc, RefKind, Reference, parse, path_of};
@@ -58,16 +59,18 @@ impl Held {
         CadError::new(CadErrorCode::BadRequest, what)
     }
 
-    /// The mesh file of each body, no farther than `chord` mm from it.
-    fn meshes(&self, chord: f64) -> Result<Vec<(String, Vec<u8>)>, CadError> {
-        let all = self.built.meshes(chord).map_err(|e| self.unusable(e))?;
-        (all.into_iter())
-            .map(|(body, mesh)| match mesh.encode() {
-                Ok(file) => Ok((body, file)),
-                Err(e) => {
-                    let what = format!("the mesh of `{body}` does not fit its file: {e}");
-                    Err(CadError::new(CadErrorCode::TooLarge, what))
-                }
+    /// The mesh of each body, no farther than `chord` mm from it unless it says
+    /// so, and its file.
+    fn meshes(&self, chord: f64) -> Result<Vec<(Meshed, Vec<u8>)>, CadError> {
+        (0..self.built.bodies().len())
+            .map(|b| {
+                let m = self.built.meshed(b, chord);
+                let m = m.map_err(|e| self.unusable(e))?;
+                let file = m.file.encode().map_err(|e| {
+                    let what = format!("the mesh of `{}` does not fit its file: {e}", m.body);
+                    CadError::new(CadErrorCode::TooLarge, what)
+                })?;
+                Ok((m, file))
             })
             .collect()
     }
@@ -193,9 +196,14 @@ impl Parts {
         let (doc, built) = (&part.doc, &part.built);
         let mut files = Vec::new();
         let mut meshes = Vec::new();
-        for (body, file) in part.meshes(MESH_CHORD_MM)? {
+        let mut rough = Vec::new();
+        for (mesh, file) in part.meshes(MESH_CHORD_MM)? {
+            rough.extend(mesh.short_of.map(|why| PartWarning {
+                feature: mesh.body.split('.').next().map(str::to_owned),
+                message: format!("a rough mesh of {why}"),
+            }));
             meshes.push(BodyMesh {
-                body,
+                body: mesh.body,
                 key: blake3::hash(&file).to_hex().to_string(),
                 bytes: file.len() as u64,
             });
@@ -213,6 +221,7 @@ impl Parts {
                     feature: w.feature,
                     message: w.message,
                 })
+                .chain(rough)
                 .collect(),
             bodies: built.bodies_sent().map_err(unusable)?,
             named: built.named().map_err(unusable)?,
@@ -351,9 +360,14 @@ impl Parts {
                 bytes = text.into_bytes();
             }
             PartFormat::Mesh { chord_mm } => {
-                for (body, file) in part.meshes(*chord_mm)? {
+                for (mesh, file) in part.meshes(*chord_mm)? {
+                    if let Some(why) = mesh.short_of {
+                        let what = format!("no mesh at {chord_mm} mm of {why}");
+                        let hint = "give a larger `tolerance`, or export it as step";
+                        return Err(CadError::new(CadErrorCode::TooLarge, what).with_hint(hint));
+                    }
                     files.push(ExportedPart {
-                        body: Some(body),
+                        body: Some(mesh.body),
                         bytes: file.len() as u64,
                         faces_by_surface: BTreeMap::new(),
                     });

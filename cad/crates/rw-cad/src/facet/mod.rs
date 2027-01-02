@@ -169,6 +169,48 @@ impl Pace {
     }
 }
 
+/// How many corners inside faces a body may still get. To count them keeps the
+/// answer the same on every machine, which a clock would not.
+#[derive(Clone, Debug)]
+pub struct Work {
+    /// In this try, and in all of them.
+    once: usize,
+    all: usize,
+    too_much: bool,
+}
+
+impl Work {
+    /// A spring of 30 turns, or a ball 200 mm wide, takes about 30,000 at 0.02 mm.
+    const ONCE: usize = 60_000;
+    const ALL: usize = 4 * Work::ONCE;
+
+    pub fn new() -> Work {
+        Work {
+            once: Work::ONCE,
+            all: Work::ALL,
+            too_much: false,
+        }
+    }
+
+    /// Whether the last try had to stop for it.
+    pub fn too_much(&self) -> bool {
+        self.too_much
+    }
+
+    fn begin(&mut self) {
+        (self.once, self.too_much) = (Work::ONCE, false);
+    }
+
+    fn take(&mut self, corners: usize) -> Option<()> {
+        let left = self.once.min(self.all).checked_sub(corners);
+        self.too_much = left.is_none();
+        left?;
+        self.once -= corners;
+        self.all -= corners;
+        Some(())
+    }
+}
+
 /// How finely a face divides its outline, worked out once.
 struct Known<'a> {
     surface: &'a Surface,
@@ -183,8 +225,9 @@ struct Known<'a> {
 ///
 /// `None` when a face cannot be filled: two edges nearer to each other than the
 /// tolerance can cross once they are straight pieces, and then a finer one may
-/// do.
-pub fn facets(solid: &Solid, chord: f64, fine: f64) -> Option<Facets> {
+/// do; or when it is more `work` than there may be.
+pub fn facets(solid: &Solid, chord: f64, fine: f64, work: &mut Work) -> Option<Facets> {
+    work.begin();
     let known: Vec<Option<Known<'_>>> = (solid.faces.iter().enumerate())
         .map(|(f, face)| match face {
             Face::Known { surface, .. } => {
@@ -267,8 +310,11 @@ pub fn facets(solid: &Solid, chord: f64, fine: f64) -> Option<Facets> {
                     chord,
                     points: &mut out.points,
                     over: 0.0,
+                    normals: BTreeMap::new(),
+                    work: &mut *work,
                 };
                 let mut triangles = own.face(&outline, *tip)?;
+                let found = std::mem::take(&mut own.normals);
                 let over = if *outward { own.over } else { -own.over };
                 out.over[usize::from(!steps.inside)] += over;
                 if *outward == surface.mirrored() {
@@ -276,7 +322,11 @@ pub fn facets(solid: &Solid, chord: f64, fine: f64) -> Option<Facets> {
                 }
                 let side = if *outward { 1.0 } else { -1.0 };
                 let used = triangles.iter().flatten();
-                let normals = used.map(|i| (*i, scale(surface.normal(out.points[*i]), side)));
+                let normal = |i: usize| {
+                    let found = found.get(&i).copied().flatten();
+                    found.unwrap_or_else(|| surface.normal(out.points[i]))
+                };
+                let normals = used.map(|i| (*i, scale(normal(*i), side)));
                 let normals = normals.collect();
                 (triangles, normals)
             }
@@ -425,6 +475,9 @@ fn off_segment(p: V3, a: V3, b: V3) -> f64 {
     dist(p, add(a, scale(d, t)))
 }
 
+/// With so many corners inside a face a sweep over all of them is not tried.
+const MANY: usize = 5_000;
+
 /// A place in the plane of a face: a corner of the body's, by its number.
 type Spot = (P2, usize);
 
@@ -436,6 +489,10 @@ struct Filler<'a> {
     /// About what the face's triangles hold more than it does, on the side its
     /// normal points to.
     over: f64,
+    /// The normal at each corner of a spline, where it has one place: to look for
+    /// the place again takes longer than all the rest.
+    normals: BTreeMap<usize, Option<V3>>,
+    work: &'a mut Work,
 }
 
 impl Filler<'_> {
@@ -510,20 +567,18 @@ impl Filler<'_> {
             let flat: Vec<P2> = spots.iter().map(|s| s.0).collect();
             for p in surface::grid(self.surface, self.steps, self.chord, &flat, &row) {
                 if fill::inside(&flat, &sides, around, p) && self.clear(&flat, &sides, p) {
+                    self.work.take(1)?;
                     self.points.push(self.surface.at(p));
                     spots.push((p, self.points.len() - 1));
                 }
             }
         }
+        // What [`fill::grow`] made, to go on from with more corners.
+        let mut grown: Option<(usize, Vec<[usize; 3]>)> = None;
         for _ in 0..8 {
             level(&mut spots, around);
             let flat: Vec<P2> = spots.iter().map(|s| s.0).collect();
-            let mut found = fill::fill(&flat, &sides, around, self.steps.weigh)?;
-            // Flips could make a facet of a round wall wider than it may be, and
-            // there is nothing to gain: length costs nothing there.
-            if self.steps.inside || matches!(self.surface, Surface::Plane(_)) {
-                fill::improve(&flat, &sides, around, self.steps.weigh, &mut found);
-            }
+            let mut found = self.filled(&flat, &sides, on_outline, &mut grown)?;
             if let (Surface::Net(_), true) = (self.surface, self.steps.inside) {
                 self.lean(&spots, &sides, &mut found);
             }
@@ -542,17 +597,79 @@ impl Filler<'_> {
                     self.balance(&spots, &sides, &mut found);
                 }
                 self.over += self.held(&spots, &found);
+                if let Surface::Net(_) = self.surface {
+                    for (p, i) in &spots {
+                        let normal = self.surface.normal_at(*p);
+                        let only = self.normals.insert(*i, Some(normal)).is_none();
+                        if !only {
+                            self.normals.insert(*i, None);
+                        }
+                    }
+                }
                 let of = found.into_iter().map(|t| t.map(|i| spots[i].1));
                 // The corners at a tip are one point.
                 let of = of.filter(|[a, b, c]| a != b && b != c && c != a);
                 return Some(of.collect());
             }
+            self.work.take(more.len())?;
             for p in more {
                 self.points.push(self.surface.at(p));
                 spots.push((p, self.points.len() - 1));
             }
         }
         None
+    }
+
+    /// The triangles of the region between `sides` with the corners from `inner`
+    /// on inside it.
+    fn filled(
+        &self,
+        flat: &[P2],
+        sides: &[[usize; 2]],
+        inner: usize,
+        grown: &mut Option<(usize, Vec<[usize; 3]>)>,
+    ) -> Option<Vec<[usize; 3]>> {
+        let (around, weigh) = (self.surface.around(), self.steps.weigh);
+        if grown.is_none() {
+            let many = flat.len() - inner > MANY;
+            let mut found = match many {
+                true => Vec::new(),
+                false => fill::fill(flat, sides, around, weigh)?,
+            };
+            // Flips could make a facet of a round wall wider than it may be, and
+            // there is nothing to gain: length costs nothing there.
+            if !self.steps.inside && !matches!(self.surface, Surface::Plane(_)) {
+                return Some(found);
+            }
+            let few = match flat.len() > inner {
+                true => 100_000 + 4 * found.len(),
+                // No corners inside to go on from.
+                false => 400 * found.len(),
+            };
+            let done = !many && fill::improve(flat, sides, around, weigh, &mut found, few);
+            if done || flat.len() == inner {
+                return Some(found);
+            }
+            let outline = fill::fill(&flat[..inner], sides, around, weigh)?;
+            *grown = Some((inner, outline));
+        }
+        let (from, found) = grown.take()?;
+        let found = fill::grow(flat, from, sides, around, weigh, found)?;
+        *grown = Some((flat.len(), found.clone()));
+        Some(found)
+    }
+
+    /// Whether a facet looks the way the surface does there. One with two
+    /// corners in one place looks no way and is well.
+    fn looks_out(&self, spots: &[Spot], t: &[usize; 3]) -> bool {
+        let [a, b, c] = t.map(|i| self.points[spots[i].1]);
+        let own = cross(sub(b, a), sub(c, a));
+        let out = dot(own, self.surface.normal_at(self.middle(spots, t)));
+        if self.surface.mirrored() {
+            out <= 0.0
+        } else {
+            out >= 0.0
+        }
     }
 
     /// Turns the side two facets share wherever the other diagonal is nearer to the
@@ -564,7 +681,10 @@ impl Filler<'_> {
         let around = self.surface.around();
         fill::flip(&flat, sides, around, [1.0; 2], found, |[a, b, c, d], _| {
             let now = far(&[a, b, c]).max(far(&[b, a, d]));
-            far(&[a, d, c]).max(far(&[d, b, c])) < now - 1e-3 * self.chord
+            let then = [[a, d, c], [d, b, c]];
+            // Nearer to the surface a facet can be folded over.
+            far(&then[0]).max(far(&then[1])) < now - 1e-3 * self.chord
+                && then.iter().all(|t| self.looks_out(spots, t))
         });
     }
 
@@ -628,7 +748,11 @@ impl Filler<'_> {
                 let [a, b, c, d] = four.map(|i| self.points[spots[i].1]);
                 let more = dot(sub(b, a), cross(sub(c, a), sub(d, a))) / 6.0;
                 let [_, _, c, d] = four;
-                if far(&[c, d, four[0]]) > most || far(&[d, c, four[1]]) > most {
+                let turned = [[c, d, four[0]], [d, c, four[1]]];
+                if turned
+                    .iter()
+                    .any(|t| far(t) > most || !self.looks_out(spots, t))
+                {
                     return false;
                 }
                 let (now, then) = match over {
@@ -646,12 +770,11 @@ impl Filler<'_> {
         }
     }
 
-    /// How far a facet is from the surface at the middle of each side and in its
-    /// own, with some of the corners `moved`.
-    fn middles(&self, spots: &[Spot], t: &[usize; 3], moved: &BTreeMap<usize, V3>) -> [f64; 4] {
+    /// The places of a facet's corners, all on the same turn of the surface.
+    fn places(&self, spots: &[Spot], t: &[usize; 3]) -> [P2; 3] {
         let around = self.surface.around();
         let from = spots[t[0]].0;
-        let near = t.map(|i| {
+        t.map(|i| {
             let p = spots[i].0;
             let d = p[0] - from[0];
             let d = match around {
@@ -660,7 +783,18 @@ impl Filler<'_> {
                 _ => d,
             };
             [from[0] + d, p[1]]
-        });
+        })
+    }
+
+    fn middle(&self, spots: &[Spot], t: &[usize; 3]) -> P2 {
+        let [a, b, c] = self.places(spots, t);
+        [0, 1].map(|k| (a[k] + b[k] + c[k]) / 3.0)
+    }
+
+    /// How far a facet is from the surface at the middle of each side and in its
+    /// own, with some of the corners `moved`.
+    fn middles(&self, spots: &[Spot], t: &[usize; 3], moved: &BTreeMap<usize, V3>) -> [f64; 4] {
+        let near = self.places(spots, t);
         let at = t.map(|i| {
             let i = spots[i].1;
             moved.get(&i).copied().unwrap_or(self.points[i])
@@ -820,6 +954,8 @@ impl Filler<'_> {
                     chord: self.chord,
                     points: self.points,
                     over: 0.0,
+                    normals: BTreeMap::new(),
+                    work: self.work,
                 };
                 out.extend(other.face(&[&rim], None)?);
                 self.over += other.over;
@@ -827,6 +963,7 @@ impl Filler<'_> {
             }
             Surface::Torus { .. } => {
                 let [n, m] = (self.steps.most).map(|s| (TAU / s / 4.0 - 1e-9).ceil() as usize * 4);
+                self.work.take(n * m)?;
                 let mut spots: Vec<Spot> = Vec::with_capacity(n * m);
                 for j in 0..m {
                     for i in 0..n {

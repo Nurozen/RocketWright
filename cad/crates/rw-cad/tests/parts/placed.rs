@@ -771,6 +771,15 @@ fn a_pointed_tip_is_no_wall() {
     });
 }
 
+/// A wire is as thick as it is, also where it is wound.
+#[test]
+fn a_spring_is_as_thick_as_its_wire() {
+    deep(|| {
+        let w = thinnest(&Source::part("it", &mesh::spring([1.0, 10.0, 3.0, 2.0]), None).unwrap());
+        assert!((1.9..2.001).contains(&w.thickness), "{w:?}");
+    });
+}
+
 /// Two bores that touch leave a web of nothing, and two pockets one that is less
 /// than the step a line is started at.
 #[test]

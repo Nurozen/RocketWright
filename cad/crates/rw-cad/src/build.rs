@@ -259,7 +259,10 @@ pub fn operands(
     };
     each(given, |r| {
         let b = scene.body(r)?;
-        Ok((built.index.bodies[b].name.clone(), built.mesh(b, chord)?))
+        Ok((
+            built.index.bodies[b].name.clone(),
+            built.meshed(b, chord)?.file,
+        ))
     })
 }
 

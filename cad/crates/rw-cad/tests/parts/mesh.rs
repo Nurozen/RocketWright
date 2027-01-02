@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 
+use rw_cad::vector::{add, cross, dot, len, sub};
 use rw_part::mesh::MeshFile;
 
 use super::*;
@@ -458,5 +459,77 @@ fn spline_surfaces_follow_the_tolerance() {
                 assert_eq!(m.triangles.len(), 2 * rims - 4, "{what}");
             }
         }
+    });
+}
+
+/// A round wire about z: its radius, that of the coil, the pitch and the turns.
+pub fn spring([wire, coil, pitch, turns]: [f64; 4]) -> Built {
+    sound(&doc(&[
+        circles("f1", "{ plane = \"xz\" }", &[[coil, 0.0, wire]]),
+        feature(
+            "f2",
+            "helix",
+            &format!(
+                "profiles = {{ sketch = \"f1\", pick = \"material\" }}\naxis = {{ axis = \"z\" }}\npitch = \"{pitch} mm\"\nturns = {turns}"
+            ),
+        ),
+    ]))
+}
+
+/// How a triangle looks against the normals at its corners: 1 the same way.
+fn against(m: &MeshFile, t: [u32; 3]) -> f64 {
+    let [a, b, c] = t.map(|i| m.positions[i as usize].map(f64::from));
+    let (u, v) = (sub(b, a), sub(c, a));
+    let own = cross(u, v);
+    let sum = t.iter().fold([0.0; 3], |n, i| {
+        add(n, m.normals[*i as usize].map(f64::from))
+    });
+    dot(own, sum) / (len(own) * len(sum)).max(1e-300)
+}
+
+/// The facets of a coil lie on its surface the way it looks, also where it is
+/// twisted most, and a longer one takes as many more of them and no more work
+/// for each.
+#[test]
+fn a_spring_is_cut_evenly_however_long_it_is() {
+    deep(|| {
+        let mut each = Vec::new();
+        for (of, chord) in [
+            ([1.0, 10.0, 3.0, 1.0], 0.02),
+            ([1.0, 10.0, 3.0, 5.0], 0.02),
+            ([2.0, 20.0, 6.0, 1.0], 0.05),
+            ([0.6, 5.0, 2.5, 10.0], 0.02),
+            ([0.5, 10.0, 2.0, 7.0], 0.02),
+            ([0.5, 10.0, 2.0, 10.0], 0.02),
+            ([0.5, 10.0, 2.0, 30.0], 0.02),
+        ] {
+            let start = std::time::Instant::now();
+            let m = checked(&format!("{of:?}"), &spring(of), chord);
+            println!("  in {:.1} s", start.elapsed().as_secs_f64());
+            for t in &m.triangles {
+                let c = against(&m, *t);
+                assert!(c > 0.9, "{of:?}: a facet is turned by {c}");
+            }
+            if of[0] == 0.5 {
+                each.push(m.triangles.len() as f64 / of[3]);
+            }
+        }
+        let [few, more, many] = each[..] else {
+            panic!("{each:?}")
+        };
+        assert!((more / few - 1.0).abs() < 0.02 && (many / few - 1.0).abs() < 0.02);
+    });
+}
+
+/// More than there may be is cut less finely, which is said.
+#[test]
+fn a_mesh_has_a_limit_and_says_when_it_is_reached() {
+    deep(|| {
+        let built = spring([0.5, 50.0, 2.0, 40.0]);
+        let m = built.meshed(0, 0.02).unwrap();
+        let why = m.short_of.expect("it is as fine as it was asked for");
+        assert!(why.contains("`f2`") && why.contains("0.04 mm"), "{why}");
+        println!("{why}: {} triangles", m.file.triangles.len());
+        assert!(m.file.triangles.len() < 130_000);
     });
 }
