@@ -274,6 +274,12 @@ fn a_drag_frame_writes_nothing_and_says_when_there_is_more() {
         panic!("{asked:?}")
     };
     assert_eq!(q.values["dimensions/0/value"], 60.0);
+    // What the worker noted about the sketch goes with it, however it is drawn.
+    let noted = lock(&s).document("plate").unwrap().features[0]
+        .record
+        .clone();
+    assert!(noted.is_some());
+    assert_eq!(q.record, noted);
 
     let wrong = |i: &PartSketchIn| part_sketch_shared(&s, i).unwrap_err();
     assert_eq!(

@@ -812,6 +812,7 @@ fn row_of_plates(n: usize) -> SolveSketch {
         .as_object()
         .unwrap()
         .clone(),
+        record: None,
         values,
         part: None,
         fonts: Vec::new(),

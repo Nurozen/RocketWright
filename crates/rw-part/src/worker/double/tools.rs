@@ -106,6 +106,7 @@ pub fn apply(request: &ApplySketchTool) -> Result<SketchChanged, CadError> {
     let solved = solve(&SolveSketch {
         feature: ask.feature.clone(),
         sketch: sketch.clone(),
+        record: None,
         values: values.clone(),
         part: None,
         fonts: Vec::new(),

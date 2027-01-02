@@ -604,7 +604,7 @@ another disk draws its parts, and only costs more time in the command line.
 Nothing else needs a worker: without one, everything but custom parts works,
 and those answer `cad_unavailable`. `RW_CAD_WORKER` names another program to
 start. A worker greets with its pin and the version of the wire it speaks
-(`rw_part::worker::PROTOCOL`, 9). One made from another pin, or that speaks
+(`rw_part::worker::PROTOCOL`, 10). One made from another pin, or that speaks
 another version, is refused, so rebuild it when either moves. Any change to what
 a request or an answer means raises the number.
 

@@ -446,7 +446,10 @@ impl Session {
             .map_err(|ds| Stop::from(Wrong::of(&ds)))?;
         give_way(&mut new);
         match old {
-            Some(_) => doc.features[at] = new,
+            Some(old) => {
+                new.record = old.record;
+                doc.features[at] = new;
+            }
             None => doc.features.insert(at, new),
         }
         // What the window has drawn and not saved is numbered by itself.
@@ -532,6 +535,7 @@ impl Session {
         let ask = SolveSketch {
             feature: f.id.clone(),
             sketch: fields_of(f),
+            record: f.record.clone(),
             values,
             part,
             fonts: font_files(&self.store, [&itself].into_iter()),

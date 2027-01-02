@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rw_part::document::sketch::Geometry;
 use rw_part::worker::RuleState;
-use solidcraft_sketch::{ConstraintKind, CurveKind, Sketch, SolveReport, solve_after_value_edit};
+use solidcraft_sketch::{ConstraintKind, CurveKind, Sketch, SolveReport};
 
 use super::{Item, Work, distance};
 use crate::vector::{Flat, vec2};
@@ -79,7 +79,7 @@ impl Work {
     /// a point. Then one of them is turned first.
     fn tried(&self, sk: &mut Sketch) -> (SolveReport, bool) {
         let start = sk.clone();
-        let report = solve_after_value_edit(sk, &BTreeMap::new());
+        let report = self.solved_on_its_side(sk);
         let small = report.ok() && shrank(&start, sk);
         let mut other = (*self.from).clone();
         // Some questions are about a part of what is said.
@@ -99,7 +99,7 @@ impl Work {
                 turned.points[*p].pos = vec2(*at);
             }
         }
-        let again = solve_after_value_edit(&mut turned, &BTreeMap::new());
+        let again = self.solved_on_its_side(&mut turned);
         let still = shrank(&start, &turned);
         if (again.keeps_orientation() && !still)
             || (!report.ok() && again.failing.len() < report.failing.len())

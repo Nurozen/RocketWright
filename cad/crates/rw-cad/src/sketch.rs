@@ -9,6 +9,7 @@
 //! [`Sketcher`] keeps a solved one, for the frames of a drag.
 
 mod fights;
+mod moved;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -27,6 +28,7 @@ use crate::fault::{Code, Fault, each};
 use crate::flat::{joined, segment};
 use crate::fonts;
 use crate::place::Frame;
+use crate::record::Seen;
 use crate::regions;
 use crate::vector::vec2;
 
@@ -76,6 +78,8 @@ pub struct SketchReport {
     pub state: SketchState,
     /// What is wrong with its loops.
     pub faults: Vec<LoopFault>,
+    /// What its record keeps.
+    pub seen: Seen,
 }
 
 impl SketchReport {
@@ -115,6 +119,8 @@ pub struct Outside {
     pub pierced: BTreeMap<String, P2>,
     /// The digests of the font files its texts may name ([`crate::fonts`]).
     pub fonts: BTreeMap<String, String>,
+    /// What the sketch's record has of where things were.
+    pub seen: Seen,
 }
 
 impl Outside {
@@ -179,6 +185,10 @@ struct Work {
     held: Vec<(String, usize)>,
     /// The constraints and dimensions on something that is not there.
     waiting: BTreeSet<String>,
+    /// The points that were somewhere else when the sketch was drawn, and where.
+    before: Vec<(usize, P2)>,
+    /// What the record is to keep.
+    seen: Seen,
 }
 
 /// Solves `from`. The report is there whenever the solver ran, also when the
@@ -229,8 +239,11 @@ impl Work {
             traced: BTreeSet::new(),
             held: Vec::new(),
             waiting: BTreeSet::new(),
+            before: Vec::new(),
+            seen: Seen::new(),
         };
         work.lay_out(value)?;
+        work.read_sides();
         Ok(work)
     }
 
@@ -791,6 +804,7 @@ impl Work {
             freedom: settled.freedom,
             state: settled.state,
             faults: Vec::new(),
+            seen: std::mem::take(&mut self.seen),
         };
         if let Some(e) = settled.fault {
             return (Some(said), Err(e));

@@ -98,7 +98,12 @@ pub fn change(
 
 fn feature(request: &SolveSketch) -> Result<rw_part::document::Feature, CadError> {
     let json = Value::Object(request.sketch.clone());
-    feature_from_json(&request.feature, &request.feature, &json).map_err(|found| {
+    let read = feature_from_json(&request.feature, &request.feature, &json);
+    let recorded = read.map(|f| rw_part::document::Feature {
+        record: request.record.clone(),
+        ..f
+    });
+    recorded.map_err(|found| {
         let first = found.first().map(|d| d.message.clone());
         let what = format!(
             "the sketch `{}` does not read: {}",

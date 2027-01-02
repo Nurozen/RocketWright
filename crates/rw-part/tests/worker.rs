@@ -457,6 +457,7 @@ fn a_stand_in_sketch_has_every_state() {
         .as_object()
         .unwrap()
         .clone(),
+        record: None,
         values: [
             ("dimensions/0/value", first),
             ("dimensions/1/value", second),

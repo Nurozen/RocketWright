@@ -30,8 +30,9 @@ time, so a file outlives any one kernel.
   namespace per sketch.
 - **Two hashes.** `content_hash` covers everything but records and comments;
   `record_hash` covers the records. A record is what the adapter noted about a
-  feature when it built it: which of several bodies has which name, and which
-  way an edge or a round face points that gives the feature a direction.
+  feature when it built it: which of several bodies has which name, which way an
+  edge or a round face points that gives the feature a direction, and where the
+  edges were that a sketch projects and holds something beside (`seen`).
   Writing one must never make the part look edited.
 - **Persistent names are opaque.** `{ face = "...", label = "..." }`: the
   adapter makes the name and finds the thing by it. The label is for people, as
@@ -346,6 +347,11 @@ caller has to know beyond the types.
     that contradict each other by making a point of the line. That is a conflict
     here, and the positions in the answer are the drawn ones, unless one of the
     sketch's sizes asks for it: a slot may be 0 mm long.
+  - A dimension holds a point on the side of an edge where it is drawn. When the
+    edge is projected, it may have moved past the point since, so the side is read
+    from where the edge was (`sketch/moved.rs`). `record` has that; it stays as it
+    is until the sketch is drawn so that all it says holds, as a sketch is that is
+    saved from a tool or a drag. A sketch without a record is read where the edge is.
   - An arc whose three points are fixed has its later end moved on to the circle
     through the other: nobody writes an arc to the last digit.
   - `unseen` has the `projected` entities that cannot be projected, each with

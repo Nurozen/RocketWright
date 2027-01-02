@@ -216,3 +216,58 @@ fn a_sketch_that_would_turn_over_names_its_own_rules() {
     assert_eq!(s.status, SketchStatus::Conflict);
     assert!(bad(&s).contains(&"k801"), "{s:?}");
 }
+
+/// A plate with a step that begins at `edge`, and a 4 mm hole 5 mm from the step,
+/// drawn on the low side.
+fn stepped(edge: f64, hole: &str) -> PartDoc {
+    with(
+        vec![
+            rect("f1", XY, [0.0, 0.0, 100.0, 20.0]),
+            extrude("f2", "f1", "new_body", 5.0),
+            rect("f3", "{ face = \"f2:top\" }", [edge, 0.0, 100.0, 20.0]),
+            extrude("f4", "f3", "add", 10.0),
+        ],
+        [
+            format!(
+                "\n[[features]]\nid = \"f5\"\nname = \"Hole\"\nkind = \"sketch\"\non = {XY}\nentities = [\n{}{}{{ id = \"j1\", type = \"projected\", construction = true, from = {{ edge = \"f2:top|f4:side:l4\" }} }},\n]\n{hole}\n",
+                points(&[("p1", [25.0, 10.0])]),
+                circle("c1", "p1", 2.0),
+            ),
+            feature(
+                "f6",
+                "extrude",
+                "profiles = { sketch = \"f5\", pick = \"material\" }\noperation = \"remove\"\nextent = \"through_all\"",
+            ),
+        ],
+    )
+}
+
+/// The side of an edge a point is drawn on is the side of the edge where it was
+/// then, and not of where the edge has come to.
+#[test]
+fn a_point_stays_on_its_side_of_an_edge_that_moves() {
+    let rules = [
+        "dimensions = [{ id = \"d1\", type = \"distance\", of = [\"p1\", \"j1\"], value = \"5 mm\" }]",
+        "constraints = [{ id = \"k1\", type = \"horizontal\", of = [\"p1\", \"j1.start\"] }]\ndimensions = [{ id = \"d1\", type = \"distance\", along = \"x\", of = [\"p1\", \"j1.start\"], value = \"5 mm\" }]",
+    ];
+    deep(|| {
+        for rule in rules {
+            let first = sound(&stepped(30.0, rule));
+            let at = |b: &Built| b.sketches.last().unwrap().state.points["p1"][0];
+            assert!((at(&first) - 25.0).abs() < 1e-7, "{}", at(&first));
+            let of = |edge: f64, had: &Built| {
+                let mut d = stepped(edge, rule);
+                d.feature_mut("f5").unwrap().record = had.records.get("f5").cloned();
+                sound(&d)
+            };
+            let second = of(24.0, &first);
+            assert!((at(&second) - 19.0).abs() < 1e-7, "{}", at(&second));
+            // And on from there, and back.
+            let third = of(12.0, &second);
+            assert!((at(&third) - 7.0).abs() < 1e-7, "{}", at(&third));
+            assert_eq!(third.records, first.records);
+            let back = of(60.0, &third);
+            assert!((at(&back) - 55.0).abs() < 1e-7, "{}", at(&back));
+        }
+    });
+}

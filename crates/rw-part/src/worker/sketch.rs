@@ -26,6 +26,10 @@ pub struct SolveSketch {
     /// `kind`, `on`, `entities`, `constraints`, `dimensions`, `shapes`, without an
     /// id or a name.
     pub sketch: Map<String, Value>,
+    /// The record it has in the document. Without it, the side of a projected edge
+    /// that a point is on is read from where the edge is now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<Map<String, Value>>,
     /// The number of every value in it, by its place in the feature:
     /// `dimensions/0/value`, `entities/4/height`, `turn`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

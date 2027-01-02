@@ -30,7 +30,7 @@ use crate::label::{self, Says};
 use crate::names::{History, Index, base};
 use crate::outside::Given;
 use crate::place::{Directions, Frame, Line, Made, Scene, through};
-use crate::record::{self, Bodies, Ways};
+use crate::record::{Bodies, Record};
 use crate::sketch::{self, Freedom, Outside, SketchReport};
 use crate::solids::{self, Fields, Plan, Spread, Through};
 use crate::trust::{self, Asked, Measured};
@@ -206,7 +206,7 @@ pub fn build_with(
             Status::Suppressed
         } else {
             b.directions = Directions {
-                known: record::read(f.record.as_ref()).1,
+                known: Record::read(f.record.as_ref()).ways,
                 ..Directions::default()
             };
             match b.feature(i, f) {
@@ -400,15 +400,18 @@ impl Builder<'_> {
     }
 
     /// Writes the directions `f` took from edges and round faces into its record,
-    /// beside the bodies it has there.
+    /// beside what else it has there.
     fn keep_directions(&mut self, f: &Feature) {
         let ways = self.directions.used.take();
         if ways.is_empty() {
             return;
         }
         let noted = self.records.get(&f.id).or(f.record.as_ref());
-        let (bodies, _) = record::read(noted);
-        if let Some(r) = record::write(&bodies, &ways) {
+        let all = Record {
+            ways,
+            ..Record::read(noted)
+        };
+        if let Some(r) = all.write() {
             self.records.insert(f.id.clone(), r);
         }
     }
@@ -500,6 +503,13 @@ impl Builder<'_> {
                     feature: Some(id.clone()),
                     message: format!("{} say what others already say", names.join(", ")),
                 });
+            }
+            let sides = Record {
+                seen: r.seen.clone(),
+                ..Record::default()
+            };
+            if let Some(sides) = sides.write() {
+                self.records.insert(id.clone(), sides);
             }
             self.sketches.push(r);
         }
@@ -987,7 +997,7 @@ impl Builder<'_> {
         let kept = if settled {
             Bodies::new()
         } else {
-            record::read(f.feature.record.as_ref()).0
+            Record::read(f.feature.record.as_ref()).bodies
         };
         if !new.is_empty() {
             for (name, face) in &kept {
@@ -1030,7 +1040,11 @@ impl Builder<'_> {
             let bodies: Bodies = touched
                 .filter_map(|b| Some((names[b].clone()?, marks[b].clone()?)))
                 .collect();
-            if let Some(r) = record::write(&bodies, &Ways::new()) {
+            let all = Record {
+                bodies,
+                ..Record::default()
+            };
+            if let Some(r) = all.write() {
                 self.records.insert(id.clone(), r);
             }
         }
@@ -1079,6 +1093,7 @@ fn surroundings(
     frame = frame.spun(f.number("turn"));
     let mut outside = Outside {
         fonts: (scene.components.map(Components::fonts).cloned()).unwrap_or_default(),
+        seen: Record::read(f.feature.record.as_ref()).seen,
         ..Outside::default()
     };
     for e in &content.entities {

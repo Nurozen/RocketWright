@@ -98,6 +98,7 @@ mod tests {
         let ask = SolveSketch {
             feature: "f1".into(),
             sketch: sketch.as_object().unwrap().clone(),
+            record: None,
             values: [("dimensions/0/value".to_owned(), 1.5)].into(),
             part: None,
             fonts: Vec::new(),
