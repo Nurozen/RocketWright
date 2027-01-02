@@ -346,6 +346,8 @@ caller has to know beyond the types.
     that contradict each other by making a point of the line. That is a conflict
     here, and the positions in the answer are the drawn ones, unless one of the
     sketch's sizes asks for it: a slot may be 0 mm long.
+  - An arc whose three points are fixed has its later end moved on to the circle
+    through the other: nobody writes an arc to the last digit.
   - `unseen` has the `projected` entities that cannot be projected, each with
     the reason. The rest is solved without them, and without the constraints and
     dimensions on them. A build of such a sketch fails.

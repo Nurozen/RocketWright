@@ -14,10 +14,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rw_part::document::sketch::Geometry;
 use rw_part::worker::RuleState;
-use solidcraft_sketch::{CurveKind, Sketch, SolveReport, solve_after_value_edit};
+use solidcraft_sketch::{ConstraintKind, CurveKind, Sketch, SolveReport, solve_after_value_edit};
 
 use super::{Item, Work, distance};
-use crate::vector::vec2;
+use crate::vector::{Flat, vec2};
 
 /// The most solves for one conflict. One of five among two hundred takes fewer
 /// than sixty.
@@ -134,6 +134,58 @@ impl Work {
             Some(self.fails(start, keep))
         });
         found.into_iter().collect()
+    }
+
+    /// Puts both ends of an arc that is held by all its points as far from its
+    /// centre. Few that are written down are so to the last digit, and with no
+    /// point to move the solver would have no answer. The later one goes.
+    pub(super) fn even_out(&self, sk: &mut Sketch) {
+        let mut held: BTreeSet<usize> = BTreeSet::new();
+        for k in &sk.constraints {
+            if let ConstraintKind::Fix { p } = k.kind {
+                held.insert(p);
+            }
+        }
+        // What comes from outside is where it is.
+        let pierced = (self.from.constraints.iter()).filter(|c| c.kind == "pierce");
+        let mut stays: BTreeSet<usize> = (pierced.flat_map(|c| &c.of))
+            .filter_map(|id| match self.items.get(id) {
+                Some(Item::Point(p)) => Some(*p),
+                _ => None,
+            })
+            .collect();
+        stays.extend((0..sk.points.len()).filter(|p| sk.points[*p].fixed));
+        held.extend(&stays);
+        let arcs: Vec<[usize; 3]> = (sk.curves.iter())
+            .filter_map(|c| match c.kind {
+                CurveKind::Arc { c, a, b } => Some([c, a.min(b), a.max(b)]),
+                _ => None,
+            })
+            .filter(|of| of.iter().all(|p| held.contains(p)))
+            .collect();
+        // Arcs that go on from each other about one centre take as many rounds.
+        for _ in 0..arcs.len() {
+            let mut moved = false;
+            for [c, first, later] in &arcs {
+                let (c, mut keep, mut goes) = (*c, *first, *later);
+                if stays.contains(&goes) {
+                    std::mem::swap(&mut keep, &mut goes);
+                }
+                let middle = sk.points[c].pos;
+                let (r, d) = (
+                    sk.points[keep].pos.dist(middle),
+                    sk.points[goes].pos - middle,
+                );
+                if stays.contains(&goes) || d.len() < SHRINK_TO || (d.len() - r).abs() < 1e-12 {
+                    continue;
+                }
+                sk.points[goes].pos = middle + d * (r / d.len());
+                moved = true;
+            }
+            if !moved {
+                break;
+            }
+        }
     }
 
     /// What is in a conflict with those of `rules` that are marked as

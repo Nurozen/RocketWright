@@ -152,3 +152,38 @@ fn rules_that_only_nothing_meets_are_in_a_conflict() {
     );
     assert_eq!(s.status, SketchStatus::Under, "{s:?}");
 }
+
+/// People and agents write two or three decimals, and no arc that is written so
+/// has its two ends exactly as far from its centre.
+#[test]
+fn an_arc_is_fixed_where_it_is_drawn_whatever_its_last_decimal() {
+    let bow = |x: f64| {
+        points(&[("p1", [0.0, 0.0]), ("p2", [10.0, 0.0]), ("p3", [x, x])])
+            + &arc("a1", "p1", "p2", "p3")
+    };
+    let three = [("fix", "\"p1\""), ("fix", "\"p2\""), ("fix", "\"p3\"")];
+    for x in [7.1, 7.07, 7.071, 7.0711, 7.071_07, 7.071_068] {
+        for of in [&[("fix", "\"a1\"")][..], &three] {
+            let s = solved(&bow(x), &rules(of));
+            assert_eq!(s.status, SketchStatus::Full, "{x}: {:?}", s.message);
+            assert_eq!(s.points["p2"], [10.0, 0.0]);
+            let p = s.points["p3"];
+            assert!((apart(p, [0.0; 2]) - 10.0).abs() < 1e-9, "{p:?}");
+            assert!(
+                (p[0] - p[1]).abs() < 1e-9 && apart(p, [x, x]) < 0.06,
+                "{p:?}"
+            );
+        }
+    }
+    // What does not go with it says so by name.
+    let s = solved(
+        &(bow(7.071) + &points(&[("p4", [3.0, 0.0])])),
+        &(rules(&[
+            ("fix", "\"a1\""),
+            ("fix", "\"p4\""),
+            ("coincident", "\"p4\", \"a1\""),
+        ])),
+    );
+    assert_eq!(s.status, SketchStatus::Conflict, "{s:?}");
+    assert_eq!(bad(&s), ["k1", "k2", "k3"]);
+}

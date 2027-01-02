@@ -273,6 +273,9 @@ impl Work {
             self.dimension(d, v)
                 .map_err(|e| at_item(&e, "dimension", &d.id, &d.name))?;
         }
+        let mut even = self.sk.clone();
+        self.even_out(&mut even);
+        self.sk = even;
         Ok(())
     }
 
