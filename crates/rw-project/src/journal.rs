@@ -136,6 +136,8 @@ struct StepRecord {
     title: String,
     #[serde(default)]
     parts: Vec<PartStepRecord>,
+    #[serde(default)]
+    copied_after: Option<u32>,
     model_hash: String,
     metrics: MetricBits,
     #[serde(default)]
@@ -164,6 +166,7 @@ impl From<&StepMeta> for StepRecord {
             kind,
             title,
             parts,
+            copied_after,
             model_hash,
             metrics:
                 StepMetrics {
@@ -183,6 +186,7 @@ impl From<&StepMeta> for StepRecord {
             kind,
             title,
             parts,
+            copied_after,
             model_hash,
             metrics: MetricBits {
                 stability_liftoff: stability_liftoff.map(f64::to_bits),
@@ -206,6 +210,7 @@ impl From<StepRecord> for StepMeta {
             kind: r.kind,
             title: r.title,
             parts: r.parts,
+            copied_after: r.copied_after,
             model_hash: r.model_hash,
             metrics: StepMetrics {
                 stability_liftoff: r.metrics.stability_liftoff.map(f64::from_bits),

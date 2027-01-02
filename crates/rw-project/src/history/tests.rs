@@ -18,6 +18,7 @@ fn meta(title: &str) -> StepMeta {
         kind: None,
         title: title.into(),
         parts: Vec::new(),
+        copied_after: None,
         model_hash: "0".repeat(64),
         unread: Vec::new(),
         same: false,

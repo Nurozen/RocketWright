@@ -7088,6 +7088,15 @@
           },
           "description": "What the step did to the custom parts it changed. Not in the answer of\n`history_list`, which names their files; `history_show` has it."
         },
+        "copied_after": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Of a `snapshot_restore`: the step after which the copy it puts back was\ntaken. The files are as that step left them, but for those the restore\nwarns of. Absent when the copy does not say, or when that step is not\nin this history."
+        },
         "model_hash": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"

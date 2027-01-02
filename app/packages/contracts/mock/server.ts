@@ -797,7 +797,7 @@ export class MockRpc {
       const id = str(params, "id")!;
       if (id !== "s1") throw new RpcFail("api_error", `there is no snapshot ${id}`);
       if (bool(params, "dry_run")) return this.dryRun(p, "tools/history_restore.output", `restore snapshot ${id}`);
-      const out = this.commit(p, { title: `Restore snapshot ${id}`, origin: "ui", thread: "ui", tool: "snapshot_restore", toolCall: null, salt: `snapshot ${id}`, base: "tools/history_restore.output" });
+      const out = this.commit(p, { title: `Restore snapshot ${id}`, origin: "ui", thread: "ui", tool: "snapshot_restore", toolCall: null, salt: `snapshot ${id}`, base: "tools/history_restore.output", copiedAfter: 3 });
       after(() => this.resourcesUpdated(p.info.projectId, COMMIT_URIS));
       return out;
     },
@@ -1101,7 +1101,7 @@ export class MockRpc {
   /** Records a new step (the sidecar's write) and updates the mirror; the caller pushes COMMIT_URIS. */
   private commit(
     p: ProjectState,
-    c: { title: string; origin: Origin; thread: string | null; tool: string | null; toolCall: string | null; salt: string; base?: string },
+    c: { title: string; origin: Origin; thread: string | null; tool: string | null; toolCall: string | null; salt: string; base?: string; copiedAfter?: number },
   ): MutationOut {
     const prev = p.snap.history.steps.find((s) => s.seq === p.seq);
     const seq = ++p.seq;
@@ -1119,6 +1119,7 @@ export class MockRpc {
       if (v === null) delete step[k];
       else step[k] = v;
     }
+    if (c.copiedAfter !== undefined) step.copied_after = c.copiedAfter;
     delete step.rev;
     p.snap.history.steps.push(step);
 

@@ -3198,6 +3198,13 @@ export interface HistoryStep {
    * `history_list`, which names their files; `history_show` has it.
    */
   parts?: PartStepRecord[];
+  /**
+   * Of a `snapshot_restore`: the step after which the copy it puts back was
+   * taken. The files are as that step left them, but for those the restore
+   * warns of. Absent when the copy does not say, or when that step is not
+   * in this history.
+   */
+  copied_after?: number | null;
   model_hash: string;
   metrics: StepMetrics;
   /**

@@ -515,7 +515,11 @@ what. None of this is written into the project.
   came later stays, and what was in one that is replaced is copied to
   `.rw/conflicts/` first, which `warnings` says. A source that did not parse when it was copied stays
   as it is now. Parts that the copy does not have are deleted, which asks as
-  `history_restore` does (`guard.rs`).
+  `history_restore` does (`guard.rs`). The step says in `copied_after` which step
+  the copy was taken after, so that what the history tells of that state holds
+  again. The copy names that step by its commit: a history that was deleted and
+  began again has another one under the number, and `copied_after` is then absent,
+  as it is for a copy without the commit.
 - `part_draft`, `snapshot_list` and `snapshot_restore` are the app's, and
   `rw snapshot` has the last two. They are in no `tools/list`, and a call that
   Lecturn proxied is told they are unknown.
