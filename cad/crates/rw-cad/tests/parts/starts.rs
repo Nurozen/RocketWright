@@ -1,0 +1,154 @@
+//! What a sketch solves to when it is drawn where a solver finds no way, or where
+//! nothing but a line without a length would do; and the sides of an edge that has
+//! moved.
+
+use rw_part::worker::{RuleState, SketchState, SketchStatus};
+
+use super::sketch::{P2, arc, circle, line, points, sketch, solve_of};
+use super::*;
+
+/// A sketch as it is solved by itself.
+fn solved(entities: &str, rules: &str) -> SketchState {
+    solve_of(&sketch(entities, rules))
+}
+
+/// Constraints `k1`, `k2`, ...
+fn rules(all: &[(&str, &str)]) -> String {
+    let one = |(n, (kind, of)): (usize, &(&str, &str))| {
+        format!(
+            "  {{ id = \"k{}\", type = \"{kind}\", of = [{of}] }},\n",
+            n + 1
+        )
+    };
+    let all: String = all.iter().enumerate().map(one).collect();
+    format!("constraints = [\n{all}]")
+}
+
+fn apart(a: P2, b: P2) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+fn bad(s: &SketchState) -> Vec<&str> {
+    let bad = (s.rules.iter()).filter(|(_, r)| **r == RuleState::Conflicting);
+    bad.map(|(id, _)| id.as_str()).collect()
+}
+
+/// Two lines drawn square to each other, a circle with a line through its middle.
+fn crossed() -> String {
+    points(&[
+        ("p1", [0.0, 0.0]),
+        ("p2", [40.0, 0.0]),
+        ("p3", [60.0, 5.0]),
+        ("p4", [60.0, 25.0]),
+        ("p5", [20.0, 0.0]),
+        ("p6", [90.0, 0.0]),
+        ("p7", [99.0, 0.0]),
+        ("p8", [90.0, 9.0]),
+        ("p9", [110.0, 0.0]),
+    ]) + &line("l1", "p1", "p2")
+        + &line("l2", "p3", "p4")
+        + &circle("c1", "p5", 6.0)
+        + &circle("c2", "p5", 2.0)
+        + &arc("a1", "p6", "p7", "p8")
+        + &line("l3", "p6", "p7")
+        + &line("l5", "p7", "p9")
+}
+
+/// Every one of these can be met, and is, by lines and circles as long and as wide
+/// as they were drawn, or nearly.
+#[test]
+fn what_can_be_met_is_met_from_wherever_it_is_drawn() {
+    let all: [&[(&str, &str)]; 12] = [
+        &[("parallel", "\"l1\", \"l2\"")],
+        &[("parallel", "\"l1\", \"y_axis\"")],
+        &[("collinear", "\"l1\", \"l2\"")],
+        &[("collinear", "\"l2\", \"x_axis\"")],
+        &[("vertical", "\"l1\"")],
+        &[("horizontal", "\"l2\"")],
+        &[("vertical", "\"p1\", \"p2\"")],
+        &[("tangent", "\"l1\", \"c1\"")],
+        &[("tangent", "\"c1\", \"l1\""), ("fix", "\"l1\"")],
+        &[("tangent", "\"x_axis\", \"c1\"")],
+        &[("tangent", "\"l5\", \"a1\"")],
+        &[("perpendicular", "\"l1\", \"x_axis\"")],
+    ];
+    let mut wrong = Vec::new();
+    for of in all {
+        let s = solved(&crossed(), &rules(of));
+        let long = |a: &str, b: &str| apart(s.points[a], s.points[b]);
+        let sizes = [
+            (long("p1", "p2"), 40.0),
+            (long("p3", "p4"), 20.0),
+            (long("p7", "p9"), 11.0),
+            (s.radii["c1"], 6.0),
+        ];
+        let kept = sizes.iter().all(|(now, was)| *now > was * 0.5);
+        if s.status != SketchStatus::Under || !kept {
+            wrong.push(format!("{of:?}: {:?} {sizes:?} {:?}", s.status, s.message));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A line without a length runs every way and a circle without a radius touches
+/// everything, so a solver can meet what says two things. That is no answer.
+#[test]
+fn rules_that_only_nothing_meets_are_in_a_conflict() {
+    let box_ = points(&[
+        ("p1", [0.0, 0.0]),
+        ("p2", [40.0, 0.0]),
+        ("p3", [40.0, 20.0]),
+        ("p4", [0.0, 20.0]),
+    ]) + &line("l1", "p1", "p2")
+        + &line("l2", "p2", "p3")
+        + &line("l3", "p3", "p4")
+        + &line("l4", "p4", "p1");
+    let held = rules(&[
+        ("coincident", "\"p1\", \"origin\""),
+        ("horizontal", "\"l1\""),
+        ("vertical", "\"l2\""),
+        ("horizontal", "\"l3\""),
+        ("vertical", "\"l4\""),
+        ("vertical", "\"l1\""),
+    ]) + "\ndimensions = [{ id = \"d1\", type = \"length\", of = [\"l2\"], value = \"20 mm\" }]";
+    let s = solved(&box_, &held);
+    assert_eq!(s.status, SketchStatus::Conflict, "{s:?}");
+    assert_eq!(bad(&s), ["k2", "k6"]);
+    let what = s.message.as_deref().unwrap();
+    assert!(what.contains("`k2`") && what.contains("`k6`"), "{what}");
+    // Nothing that is shown or kept of it has shrunk.
+    assert_eq!(s.points["p2"], [40.0, 0.0]);
+
+    let s = solved(
+        &crossed(),
+        &rules(&[
+            ("horizontal", "\"p6\", \"p7\""),
+            ("vertical", "\"p6\", \"p7\""),
+        ]),
+    );
+    assert_eq!(
+        (s.status, bad(&s)),
+        (SketchStatus::Conflict, vec!["k1", "k2"])
+    );
+    let s = solved(
+        &crossed(),
+        &rules(&[
+            ("parallel", "\"l1\", \"l2\""),
+            ("coincident", "\"p2\", \"c1\""),
+            ("coincident", "\"p2\", \"p5\""),
+        ]),
+    );
+    assert_eq!(
+        (s.status, bad(&s)),
+        (SketchStatus::Conflict, vec!["k2", "k3"])
+    );
+    assert_eq!(s.radii["c1"], 6.0);
+
+    // A size that somebody gave is another matter: nothing is a size too.
+    let s = solved(
+        &box_,
+        &(rules(&[("horizontal", "\"l1\""), ("vertical", "\"l2\"")])
+            + "\ndimensions = [{ id = \"d1\", type = \"distance\", along = \"x\", of = [\"p1\", \"p2\"], value = \"0 mm\" }]"),
+    );
+    assert_eq!(s.status, SketchStatus::Under, "{s:?}");
+}

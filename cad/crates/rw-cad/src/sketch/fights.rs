@@ -1,5 +1,10 @@
 //! Solving a sketch, and what of it is in a conflict when that fails.
 //!
+//! A line without a length runs every way, and a circle without a radius touches
+//! everything that goes through its middle. So the solver can meet constraints
+//! that say two things, by shrinking what they are on to nothing. That counts as a
+//! conflict here, unless a size asks for it.
+//!
 //! The solver names the constraints it could not meet, often only the one said
 //! last. What that one stands against is found by leaving others out for as long
 //! as the sketch still does not solve: what is then left solves without any one
@@ -9,27 +14,83 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rw_part::document::sketch::Geometry;
 use rw_part::worker::RuleState;
-use solidcraft_sketch::{Sketch, SolveReport, solve_after_value_edit};
+use solidcraft_sketch::{CurveKind, Sketch, SolveReport, solve_after_value_edit};
 
-use super::{Item, Work};
+use super::{Item, Work, distance};
 use crate::vector::vec2;
 
 /// The most solves for one conflict. One of five among two hundred takes fewer
 /// than sixty.
 const MOST: u32 = 120;
 
+/// A line, circle or arc from more than the first to less than the second, in mm,
+/// was shrunk to a point: it then meets any constraint and has no direction.
+pub(crate) const SHRINK_FROM: f64 = 1e-3;
+pub(crate) const SHRINK_TO: f64 = 1e-4;
+
+/// The same by its size: a solver stops as soon as what is left of it is as good as
+/// nothing.
+const PRESSED: f64 = 1e-3;
+
+/// What the solver made of a sketch.
+pub(super) struct Outcome {
+    pub report: SolveReport,
+    /// It only solves with something shrunk to nothing, and no size asks for
+    /// that: the constraints say two things.
+    pub gone: bool,
+}
+
+impl Outcome {
+    pub fn stands(&self) -> bool {
+        self.report.keeps_orientation() && !self.gone
+    }
+}
+
+/// Whether anything that had a size in `was` has none in `now`, the same sketch.
+fn shrank(was: &Sketch, now: &Sketch) -> bool {
+    let size = |sk: &Sketch, c: usize| match sk.curves[c].kind {
+        CurveKind::Line { a, b } => {
+            Some(distance(sk.points[a].pos.into(), sk.points[b].pos.into()))
+        }
+        _ => sk.radius(c),
+    };
+    // Written so that a size that is no number counts too.
+    let gone = |was: f64, now: f64| {
+        was > SHRINK_FROM && !matches!(now, r if r >= SHRINK_TO.max(was * PRESSED))
+    };
+    (0..was.curves.len()).any(|c| {
+        let sizes = size(was, c).zip(size(now, c));
+        sizes.is_some_and(|(was, now)| gone(was, now))
+    })
+}
+
 impl Work {
-    /// Solves `sk`, a sketch of this one's points and curves. Two lines drawn
-    /// along each other that are to be square leave the solver where turning
-    /// either way changes nothing. When it fails, one of them is turned first.
-    pub(super) fn solved(&self, sk: &mut Sketch) -> SolveReport {
+    /// Solves `sk`, a sketch of this one's points and curves.
+    pub(super) fn solved(&self, sk: &mut Sketch) -> Outcome {
+        let start = sk.clone();
+        let (report, small) = self.tried(sk);
+        let gone = report.ok() && small && self.shrinks_by_itself(&start);
+        Outcome { report, gone }
+    }
+
+    /// Solves `sk`, and says whether something in it shrank to nothing. Two lines
+    /// drawn along each other that are to be square leave the solver where turning
+    /// either way changes nothing, and a level line that is to be upright it makes
+    /// a point. Then one of them is turned first.
+    fn tried(&self, sk: &mut Sketch) -> (SolveReport, bool) {
         let start = sk.clone();
         let report = solve_after_value_edit(sk, &BTreeMap::new());
+        let small = report.ok() && shrank(&start, sk);
         let mut other = (*self.from).clone();
-        if report.ok() || !other.give_way() {
-            return report;
+        // Some questions are about a part of what is said.
+        let here: BTreeSet<&str> = (sk.constraints.iter())
+            .filter_map(|k| Some(self.said.get(&k.id)?.id.as_str()))
+            .collect();
+        other.constraints.retain(|c| here.contains(&*c.id));
+        if (report.ok() && !small) || !other.give_way() {
+            return (report, small);
         }
-        let mut turned = start;
+        let mut turned = start.clone();
         for e in &other.entities {
             if let (Geometry::Point { at }, Some(Item::Point(p))) =
                 (&e.geometry, self.items.get(&e.id))
@@ -39,11 +100,40 @@ impl Work {
             }
         }
         let again = solve_after_value_edit(&mut turned, &BTreeMap::new());
-        if again.keeps_orientation() || again.failing.len() < report.failing.len() {
+        let still = shrank(&start, &turned);
+        if (again.keeps_orientation() && !still)
+            || (!report.ok() && again.failing.len() < report.failing.len())
+        {
             *sk = turned;
-            return again;
+            return (again, still);
         }
-        report
+        (report, small)
+    }
+
+    /// Whether something in `start` shrinks to nothing with no size given.
+    fn shrinks_by_itself(&self, start: &Sketch) -> bool {
+        let sizes = self.from.dimensions.iter().filter(|d| d.kind != "angle");
+        let sizes: BTreeSet<&str> = sizes.map(|d| d.id.as_str()).collect();
+        let mut sk = start.clone();
+        let is_size = |id: &str| (self.said.get(id)).is_some_and(|c| sizes.contains(&*c.id));
+        sk.constraints.retain(|c| !is_size(&c.id));
+        if sk.constraints.len() == start.constraints.len() {
+            return true;
+        }
+        let (report, small) = self.tried(&mut sk);
+        report.ok() && small
+    }
+
+    /// The fewest of all that is said that `start` does not solve with.
+    pub(super) fn cannot_all_hold(&self, start: &Sketch) -> BTreeSet<String> {
+        let all: BTreeSet<&String> = self.said.values().map(|c| &c.id).collect();
+        let all: Vec<String> = all.into_iter().cloned().collect();
+        let mut left = MOST;
+        let found = fighting(&[], &all, &mut |keep| {
+            left = left.checked_sub(1)?;
+            Some(self.fails(start, keep))
+        });
+        found.into_iter().collect()
     }
 
     /// What is in a conflict with those of `rules` that are marked as
@@ -75,8 +165,7 @@ impl Work {
             let still = |(by, c): &(String, usize)| c == curve && keep.contains(by.as_str());
             sk.curves[*curve].fixed = self.held.iter().any(still);
         }
-        let report = self.solved(&mut sk);
-        !report.keeps_orientation() || self.leaning(&sk, &|id| keep.contains(id)).is_err()
+        !self.solved(&mut sk).stands() || self.leaning(&sk, &|id| keep.contains(id)).is_err()
     }
 }
 

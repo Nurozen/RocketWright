@@ -244,49 +244,189 @@ impl Sketch {
     }
 }
 
-/// Two lines closer than this, as a sine, are drawn along each other.
+/// Two lines closer than this, as a sine, are drawn along each other, and closer
+/// than this, as a cosine, square to each other.
 const ALONG_EACH_OTHER: f64 = 1e-3;
 
 impl Sketch {
-    /// Turns one of two lines by a right angle where they are to be square and are
-    /// drawn along each other. A solver goes where the error gets less, and from
-    /// there turning either way changes it by nothing: it would call the two a
-    /// conflict. Turned all the way, as a little would do for the solver, the line
-    /// keeps its length. Returns whether anything was moved.
+    /// Moves what is drawn exactly where no solver finds the way to what is said of
+    /// it. One goes where the error gets less. From two lines along each other that
+    /// are to be square, turning either way changes it by nothing, and so it does
+    /// with lines drawn square that are to be parallel, and with a line through the
+    /// middle of a circle that it is to touch: the solver would call it a conflict.
+    /// A level line that is to be upright it makes a point.
+    ///
+    /// A line is turned by a right angle and a line or circle pushed aside by the
+    /// radius, where a little would do for the solver, so that they keep their
+    /// size. Returns whether anything was moved.
     pub fn give_way(&mut self) -> bool {
         let mut moved = false;
         for c in 0..self.constraints.len() {
-            if self.constraints[c].kind != "perpendicular" {
-                continue;
-            }
-            let [a, b] = self.constraints[c].of.as_slice() else {
-                continue;
+            let all = self.constraints[c].of.clone();
+            moved |= match (self.constraints[c].kind, all.as_slice()) {
+                ("perpendicular", [a, b]) => self.turn(a, b, true),
+                ("parallel" | "collinear", [a, b]) => self.turn(a, b, false),
+                ("tangent", [a, b]) => self.step_aside(a, b),
+                (kind @ ("horizontal" | "vertical"), of) => {
+                    let (along, other) = match kind {
+                        "horizontal" => (X_AXIS, "vertical"),
+                        _ => (Y_AXIS, "horizontal"),
+                    };
+                    let line = match of {
+                        [line] => Some(line.clone()),
+                        [p, q] => self.line_between(p, q),
+                        _ => None,
+                    };
+                    // Said to be both, it is a conflict from wherever it is drawn.
+                    line.is_some_and(|l| !self.is_said(other, &l) && self.turn(&l, along, false))
+                }
+                _ => false,
             };
-            let (Some(da), Some(db)) = (self.way(a), self.way(b)) else {
-                continue;
-            };
-            let sine = (da[0] * db[1] - da[1] * db[0]) / (da[0].hypot(da[1]) * db[0].hypot(db[1]));
-            // Not for a line without a length, which has no way at all.
-            if !matches!(sine.abs().partial_cmp(&ALONG_EACH_OTHER), Some(o) if o.is_lt()) {
-                continue;
-            }
-            // The one said last gives way, unless something holds its direction.
-            let turns = [(b, a), (a, b)].map(|(l, other)| Some((l, self.pivot(l, other)?)));
-            let free = turns.iter().flatten().find(|(l, _)| !self.is_held(l));
-            let Some((_, (end, about))) = free.or_else(|| turns.iter().flatten().next()) else {
-                continue;
-            };
-            let (Some(p), Some(o)) = (self.at(end), self.at(about)) else {
-                continue;
-            };
-            let to = [o[0] - (p[1] - o[1]), o[1] + (p[0] - o[0])];
-            let end = (*end).clone();
-            for e in self.entities.iter_mut().filter(|e| e.id == end) {
-                e.geometry = Geometry::Point { at: to };
-                moved = true;
-            }
         }
         moved
+    }
+
+    /// Turns `b`, or else `a`, when the two are drawn along each other (`along`) or
+    /// square to each other.
+    fn turn(&mut self, a: &str, b: &str, along: bool) -> bool {
+        let (Some(da), Some(db)) = (self.way(a), self.way(b)) else {
+            return false;
+        };
+        let both = da[0].hypot(da[1]) * db[0].hypot(db[1]);
+        let off = match along {
+            true => da[0] * db[1] - da[1] * db[0],
+            false => da[0] * db[0] + da[1] * db[1],
+        };
+        // Not for a line without a length, which has no way at all.
+        if !matches!((off / both).abs().partial_cmp(&ALONG_EACH_OTHER), Some(o) if o.is_lt()) {
+            return false;
+        }
+        // The one said last gives way, unless something holds its direction.
+        let turns = [(b, a), (a, b)].map(|(l, other)| Some((l, self.pivot(l, other)?)));
+        let free = turns.iter().flatten().find(|(l, _)| !self.is_held(l));
+        let Some((_, (end, about))) = free.or_else(|| turns.iter().flatten().next()) else {
+            return false;
+        };
+        let (end, about) = ((*end).clone(), (*about).clone());
+        self.turn_about(&end, &about)
+    }
+
+    /// Turns `end` a quarter about the point `about`.
+    fn turn_about(&mut self, end: &str, about: &str) -> bool {
+        let (Some(p), Some(o)) = (self.at(end), self.at(about)) else {
+            return false;
+        };
+        self.put(end, [o[0] - (p[1] - o[1]), o[1] + (p[0] - o[0])])
+    }
+
+    fn put(&mut self, point: &str, to: [f64; 2]) -> bool {
+        let of = self.entities.iter_mut().find(|e| e.id == point);
+        of.map(|e| e.geometry = Geometry::Point { at: to })
+            .is_some()
+    }
+
+    /// Takes a line that is to touch a circle or an arc out of its middle.
+    fn step_aside(&mut self, a: &str, b: &str) -> bool {
+        let (line, round) = match (self.way(a), self.way(b)) {
+            (Some(_), None) => (a, b),
+            (None, Some(_)) => (b, a),
+            _ => return false,
+        };
+        let Some((way, (center, radius, ends))) = self.way(line).zip(self.round(round)) else {
+            return false;
+        };
+        let (Some(middle), Some(start)) = (self.at(&center), self.start_of(line)) else {
+            return false;
+        };
+        let long = way[0].hypot(way[1]);
+        let to = [middle[0] - start[0], middle[1] - start[1]];
+        let off = (way[0] * to[1] - way[1] * to[0]) / long;
+        if !matches!(off.abs().partial_cmp(&(radius * ALONG_EACH_OTHER)), Some(o) if o.is_lt()) {
+            return false;
+        }
+        // From an end of the arc straight out or in: it turns about that end.
+        let own = self.ends(line).map(|ends| ends.map(Clone::clone));
+        if let Some([start, end]) = &own {
+            for (about, goes) in [(start, end), (end, start)] {
+                if ends.contains(about) && *goes != center {
+                    return self.goes(goes) && self.turn_about(goes, about);
+                }
+            }
+        }
+        let whole = [vec![center], ends].concat();
+        let parts = [(line, own.map(Vec::from)), (round, Some(whole))];
+        let free = |id: &str, points: &[String]| {
+            !self.is_said("fix", id) && points.iter().all(|p| self.goes(p))
+        };
+        // The one said last, when it can.
+        let last = |id: &str| id != b;
+        let mut can: Vec<_> = (parts.into_iter())
+            .filter_map(|(id, points)| Some((id, points?)))
+            .filter(|(id, points)| free(id, points))
+            .collect();
+        can.sort_by_key(|(id, _)| last(id));
+        let Some((_, points)) = can.into_iter().next() else {
+            return false;
+        };
+        let by = [-way[1] / long * radius, way[0] / long * radius];
+        for p in &points {
+            if let Some(at) = self.at(p) {
+                self.put(p, [at[0] + by[0], at[1] + by[1]]);
+            }
+        }
+        true
+    }
+
+    /// The centre, the radius and the ends of a circle or an arc.
+    fn round(&self, id: &str) -> Option<(String, f64, Vec<String>)> {
+        match &self.entity(id)?.geometry {
+            Geometry::Circle { center, radius } => Some((center.clone(), *radius, Vec::new())),
+            Geometry::Arc { center, start, end } => {
+                let (c, a) = (self.at(center)?, self.at(start)?);
+                let radius = (a[0] - c[0]).hypot(a[1] - c[1]);
+                Some((center.clone(), radius, vec![start.clone(), end.clone()]))
+            }
+            _ => None,
+        }
+    }
+
+    fn ends(&self, line: &str) -> Option<[&String; 2]> {
+        match &self.entity(line)?.geometry {
+            Geometry::Line { start, end } => Some([start, end]),
+            _ => None,
+        }
+    }
+
+    fn start_of(&self, line: &str) -> Option<[f64; 2]> {
+        match line {
+            X_AXIS | Y_AXIS => Some([0.0; 2]),
+            _ => self.at(self.ends(line)?[0]),
+        }
+    }
+
+    fn line_between(&self, p: &String, q: &String) -> Option<String> {
+        let is = |e: &&Entity| {
+            self.ends(&e.id)
+                .is_some_and(|ends| ends == [p, q] || ends == [q, p])
+        };
+        self.entities.iter().find(is).map(|e| e.id.clone())
+    }
+
+    /// Whether the constraint `kind` is on `id`, or on both ends of the line `id`.
+    fn is_said(&self, kind: &str, id: &str) -> bool {
+        let ends = self.ends(id);
+        (self.constraints.iter())
+            .filter(|c| c.kind == kind)
+            .any(|c| {
+                c.of.iter().any(|o| o == id)
+                    || ends.is_some_and(|ends| ends.iter().all(|e| c.of.contains(e)))
+            })
+    }
+
+    /// Whether the point `p` can be put somewhere else.
+    fn goes(&self, p: &str) -> bool {
+        let fixed = |c: &Constraint| c.kind == "fix" && c.of.first().is_some_and(|o| o == p);
+        p != ORIGIN && !self.constraints.iter().any(fixed)
     }
 
     /// Where a point of its own, or the origin, is drawn.
@@ -315,35 +455,21 @@ impl Sketch {
     /// The end of `line` that can be moved, and the one it turns about: one that
     /// is not on `other` too, which would turn with it.
     fn pivot<'s>(&'s self, line: &str, other: &str) -> Option<(&'s String, &'s String)> {
-        let ends = |l: &str| match &self.entity(l)?.geometry {
-            Geometry::Line { start, end } => Some([start, end]),
-            _ => None,
-        };
-        let [start, end] = ends(line)?;
-        let shared = ends(other).unwrap_or([start, start]);
-        let on_other = |p: &String| ends(other).is_some() && shared.contains(&p);
-        let fixed = |p: &String| {
-            (self.constraints.iter()).any(|c| c.kind == "fix" && c.of.first() == Some(p))
-        };
-        let goes = |p: &String| *p != ORIGIN && !fixed(p);
+        let [start, end] = self.ends(line)?;
+        let shared = self.ends(other);
+        let on_other = |p: &String| shared.is_some_and(|ends| ends.contains(&p));
         let ways = [(end, start), (start, end)];
-        (ways.iter().find(|(p, _)| goes(p) && !on_other(p)))
-            .or_else(|| ways.iter().find(|(p, _)| goes(p)))
+        (ways.iter().find(|(p, _)| self.goes(p) && !on_other(p)))
+            .or_else(|| ways.iter().find(|(p, _)| self.goes(p)))
             .copied()
     }
 
     /// Whether something but the other line says which way `line` runs.
     fn is_held(&self, line: &str) -> bool {
-        let ends = match self.entity(line).map(|e| &e.geometry) {
-            Some(Geometry::Line { start, end }) => [start, end],
-            _ => return true,
-        };
-        self.constraints.iter().any(|c| match c.kind {
-            "horizontal" | "vertical" | "fix" => {
-                c.of.iter().any(|o| o == line) || ends.iter().all(|e| c.of.contains(e))
-            }
-            _ => false,
-        })
+        self.ends(line).is_none()
+            || ["horizontal", "vertical", "fix"]
+                .iter()
+                .any(|kind| self.is_said(kind, line))
     }
 }
 
@@ -606,6 +732,78 @@ mod tests {
         // And about an axis there is only one to turn.
         let moved = given_way(apart.0, apart.1, square("l2", "x_axis")).unwrap();
         assert_eq!(moved[2], [5.0, 30.0]);
+    }
+
+    fn said(kind: &str, of: &[&str]) -> Json {
+        json!([{ "id": "k1", "type": kind, "of": of }])
+    }
+
+    #[test]
+    fn a_line_is_turned_to_what_it_cannot_be_moved_to() {
+        // `l1` is level, and `l2` upright.
+        let up = ([5.0, 10.0], [5.0, 30.0]);
+        for kind in ["parallel", "collinear"] {
+            let moved = given_way(up.0, up.1, said(kind, &["l1", "l2"])).unwrap();
+            assert_eq!(moved, [[30.0, 0.0], [5.0, 10.0], [-15.0, 10.0]], "{kind}");
+        }
+        let moved = given_way(up.0, up.1, said("horizontal", &["l2"])).unwrap();
+        assert_eq!(moved[2], [-15.0, 10.0]);
+        // Its ends are as good as the line.
+        let moved = given_way(up.0, up.1, said("vertical", &["p1", "p2"])).unwrap();
+        assert_eq!(moved[0], [0.0, 30.0]);
+        assert_eq!(given_way(up.0, up.1, said("vertical", &["p1", "p4"])), None);
+        // Nothing is as it should be already, or is said to be both.
+        assert_eq!(given_way(up.0, up.1, said("vertical", &["l2"])), None);
+        let mut both = said("horizontal", &["l1"]);
+        let more = json!({ "id": "k2", "type": "vertical", "of": ["l1"] });
+        both.as_array_mut().unwrap().push(more);
+        assert_eq!(given_way(up.0, up.1, both), None);
+    }
+
+    /// A circle `c1` of radius 4 about `p5`, an arc `a1` of 10 about it, and the line
+    /// `l1` from `p1` to `p2`; what of `p1`, `p2` and `p5` was moved.
+    fn stepped_aside(line: [[f64; 2]; 2], of: [&str; 2], fix: &[&str]) -> Option<[[f64; 2]; 3]> {
+        let p = |id: &str, at: [f64; 2]| json!({ "id": id, "type": "point", "at": at });
+        let mut rules = vec![json!({ "id": "k1", "type": "tangent", "of": of })];
+        rules.extend(
+            (fix.iter().enumerate())
+                .map(|(n, of)| json!({ "id": format!("k{}", n + 2), "type": "fix", "of": [of] })),
+        );
+        let f = feature_from_json(
+            "f1",
+            "Sketch",
+            &json!({ "kind": "sketch", "on": { "plane": "xy" }, "constraints": rules, "entities": [
+                p("p1", line[0]), p("p2", line[1]), p("p5", [20.0, 0.0]), p("p6", [20.0, 10.0]),
+                { "id": "l1", "type": "line", "start": "p1", "end": "p2" },
+                { "id": "c1", "type": "circle", "center": "p5", "radius": 4.0 },
+                { "id": "a1", "type": "arc", "center": "p5", "start": "p2", "end": "p6" }] }),
+        );
+        let mut s = f.unwrap().sketch.unwrap();
+        s.give_way()
+            .then(|| ["p1", "p2", "p5"].map(|id| s.at(id).unwrap()))
+    }
+
+    #[test]
+    fn a_line_through_a_middle_steps_aside() {
+        let through = [[0.0, 0.0], [30.0, 0.0]];
+        let still = [[0.0, 0.0], [30.0, 0.0], [20.0, 0.0]];
+        let moved = |of, fix: &[&str]| stepped_aside(through, of, fix);
+        // The one said last, or the other when that one is fixed.
+        let circle = Some([still[0], still[1], [20.0, 4.0]]);
+        let line = Some([[0.0, 4.0], [30.0, 4.0], still[2]]);
+        assert_eq!(moved(["l1", "c1"], &[]), circle);
+        assert_eq!(moved(["c1", "l1"], &[]), line);
+        assert_eq!(moved(["c1", "l1"], &["l1"]), circle);
+        assert_eq!(moved(["l1", "c1"], &["p5"]), line);
+        assert_eq!(moved(["l1", "c1"], &["p5", "p1"]), None);
+        // Out from the end of an arc it turns about that end.
+        let turned = Some([[30.0, -30.0], still[1], still[2]]);
+        assert_eq!(moved(["l1", "a1"], &[]), turned);
+        // Beside the middle the solver finds its way.
+        assert_eq!(
+            stepped_aside([[0.0, 1.0], [30.0, 1.0]], ["l1", "c1"], &[]),
+            None
+        );
     }
 
     #[test]

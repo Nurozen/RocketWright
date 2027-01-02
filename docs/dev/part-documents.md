@@ -338,9 +338,14 @@ caller has to know beyond the types.
     question is a solve, and it ends after 120 of them with what it has. A built
     sketch that fails says the same.
   - Two lines that are to be square and are drawn along each other leave a solver
-    where turning either way changes nothing. When such a sketch does not solve,
-    one of them is turned first (`Sketch::give_way`) and it is solved again, in a
-    build too, so a document that was saved that way builds.
+    where turning either way changes nothing. So do lines drawn square that are to
+    be parallel, and a line through the middle of a circle it is to touch. When such
+    a sketch does not solve, one of them is moved first (`Sketch::give_way`) and it
+    is solved again, in a build too, so a document that was saved that way builds.
+  - A line without a length runs every way, so the solver can meet two constraints
+    that contradict each other by making a point of the line. That is a conflict
+    here, and the positions in the answer are the drawn ones, unless one of the
+    sketch's sizes asks for it: a slot may be 0 mm long.
   - `unseen` has the `projected` entities that cannot be projected, each with
     the reason. The rest is solved without them, and without the constraints and
     dimensions on them. A build of such a sketch fails.

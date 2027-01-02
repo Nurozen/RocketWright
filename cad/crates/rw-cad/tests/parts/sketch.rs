@@ -22,6 +22,11 @@ fn open(doc: &PartDoc, id: &str, outside: &Outside) -> Sketcher {
     Sketcher::new(doc.features[i].sketch.as_ref().unwrap(), outside, &value).unwrap()
 }
 
+/// The sketch `f1` of a document that has nothing else, as it solves.
+pub(super) fn solve_of(doc: &PartDoc) -> SketchState {
+    open(doc, "f1", &Outside::default()).at_rest().state
+}
+
 /// A sketch by its lists, as lines of TOML.
 pub(super) fn sketch(entities: &str, rules: &str) -> PartDoc {
     doc(&[format!(

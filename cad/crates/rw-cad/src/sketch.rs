@@ -30,6 +30,8 @@ use crate::place::Frame;
 use crate::regions;
 use crate::vector::vec2;
 
+pub(crate) use fights::{SHRINK_FROM, SHRINK_TO};
+
 pub type P2 = [f64; 2];
 
 /// Lengths and positions closer than this are one, in millimetres: what the
@@ -644,8 +646,10 @@ impl Work {
     fn settle(&mut self, whole: bool) -> Settled {
         let start = self.sk.clone();
         let mut solved = start.clone();
-        let report = self.solved(&mut solved);
-        self.sk = solved;
+        let outcome = self.solved(&mut solved);
+        let (report, gone) = (&outcome.report, outcome.gone);
+        // What has shrunk to nothing is no place to go on from.
+        self.sk = if gone { start.clone() } else { solved };
         let clashes = |ids: &[String]| {
             let mut out: Vec<Clash> = Vec::new();
             for c in ids.iter().filter_map(|i| self.said.get(i)) {
@@ -672,15 +676,21 @@ impl Work {
         if let Some((id, _)) = &leaning {
             rules.insert(id.clone(), RuleState::Conflicting);
         }
-        if whole && rules.values().any(|r| *r == RuleState::Conflicting) {
-            let with = self.partners(&start, &rules);
+        let known = rules.values().any(|r| *r == RuleState::Conflicting);
+        if whole && (known || !outcome.stands()) && report.oversized.is_none() {
+            let with = match known {
+                true => self.partners(&start, &rules),
+                // The solver names none when it is an arc that cannot be one, or
+                // when it found a way, and the way is to nothing.
+                false => self.cannot_all_hold(&start),
+            };
             // What is said of several parts is one thing.
             let named = self.said.values().filter(|c| with.contains(&c.id));
             let named: BTreeMap<&str, &Clash> = named.map(|c| (c.id.as_str(), c)).collect();
             failing.splice(0..0, named.into_values().cloned());
             rules.extend(with.into_iter().map(|id| (id, RuleState::Conflicting)));
         }
-        let freedom = if !report.ok() {
+        let freedom = if !report.ok() || gone {
             Freedom::Conflict(failing)
         } else if !report.redundant.is_empty() {
             Freedom::Over(clashes(&report.redundant))
@@ -689,19 +699,27 @@ impl Work {
         } else {
             Freedom::Full
         };
-        let fault = if report.keeps_orientation() {
+        let fault = if outcome.stands() {
             leaning.map(|(_, e)| e)
         } else {
-            let what = report.failure(|_| match &freedom {
+            let names = |of: &[Clash]| -> String {
+                let names: Vec<String> = of.iter().map(Clash::to_string).collect();
+                names.join(", ")
+            };
+            let what = match &freedom {
+                _ if report.oversized.is_some() => report.failure(str::to_owned),
+                _ if !report.folded.is_empty() => report.failure(str::to_owned),
                 Freedom::Conflict(c) if !c.is_empty() => {
-                    let names: Vec<String> = c.iter().map(Clash::to_string).collect();
-                    format!(
-                        "the sketch cannot be solved: {} cannot all hold",
-                        names.join(", ")
-                    )
+                    let why = if gone {
+                        ": a line, circle or arc would have to shrink to nothing"
+                    } else {
+                        ""
+                    };
+                    let names = names(c);
+                    format!("the sketch cannot be solved: {names} cannot all hold{why}")
                 }
                 _ => "the sketch cannot be solved".to_owned(),
-            });
+            };
             Some(Fault::new(Code::SketchConflict, what))
         };
         let clash = rules.values().any(|r| *r == RuleState::Conflicting);

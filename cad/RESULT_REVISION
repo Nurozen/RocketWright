@@ -22,5 +22,8 @@
 #    its name when another outline is drawn; a face that several bodies have says
 #    which one it is on; a round is named after the edge it is at; the faces of a
 #    wall from curves have names; a direction taken from an edge or a round face is
-#    kept in the record
+#    kept in the record; a sketch whose constraints contradict each other is refused
+#    and not solved with a line of no length, one that is drawn where the solver finds
+#    no way solves, an arc can be fixed as it is written, and a point stays on its side
+#    of a projected edge that moves
 result_revision=3

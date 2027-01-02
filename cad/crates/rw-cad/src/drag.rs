@@ -22,6 +22,7 @@ use solidcraft_sketch::{
     move_point_towards, solve_with,
 };
 
+use crate::sketch::{SHRINK_FROM, SHRINK_TO};
 use crate::vector::Flat;
 
 /// A step's length by the smallest size that can turn over: at 1 an arc's end
@@ -35,10 +36,6 @@ const MOST_STEPS: usize = 64;
 const HALVINGS: f64 = 16.0;
 /// An arc this close to nothing or to a whole turn has met its start, radians.
 const SWEEP_EPS: f64 = 1e-6;
-/// A line or circle from more than the first to less than the second, in mm,
-/// was shrunk to a point: it then holds any constraint and has no direction.
-const SHRINK_FROM: f64 = 1e-3;
-const SHRINK_TO: f64 = 1e-4;
 /// A line that is tangent to an arc stays longer than this part of its radius.
 const LEAST_TANGENT: f64 = 0.02;
 /// A point thrown this many times the sketch's size is on another solution.

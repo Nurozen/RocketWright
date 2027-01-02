@@ -96,7 +96,9 @@ the topic `sketch_tool` has what each takes.
   (without `outline`) says where those are on the part: `origin_mm`, `x`, `y` and
   `normal`, which is the way an extrusion of it goes. Read it before you draw on
   a face, on `xz`, or in a sketch that is flipped or turned.
-- Two lines drawn along each other can be made `perpendicular`: one is turned.
+- Draw things roughly as they are to be. What is drawn the other way round can
+  still be said: two lines drawn along each other can be made `perpendicular`, two
+  drawn square `parallel`, and a level one `vertical`. One of them is turned.
   An error about constraints names those that cannot be met. What one of them
   stands against may be another, so look at all that is on the same lines.
 - To round or cut off a corner of the solid use the features fillet and chamfer.
