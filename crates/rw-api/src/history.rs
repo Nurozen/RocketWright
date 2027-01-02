@@ -73,6 +73,12 @@ pub struct HistoryStep {
     /// `history_list`, which names their files; `history_show` has it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<PartStepRecord>,
+    /// Of a step that puts back the copy from before an agent's turn: the step
+    /// after which the copy was taken. The files are as that step left them, but
+    /// for those the restore warned of. Absent when the copy does not say, or
+    /// when that step is not in this history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_after: Option<u32>,
     #[schemars(extend("pattern" = rw_model::HEX64_PATTERN))]
     pub model_hash: String,
     pub metrics: StepMetrics,

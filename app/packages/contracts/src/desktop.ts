@@ -316,7 +316,7 @@ export interface DesktopPrefs {
   lastTab: string | null;
   /** Reaches `rw init --display-units` from both creation paths. */
   defaultDisplayUnits: DisplayUnits | null;
-  /** Show the Parts tab under Design, where custom parts are made. Off until the workspace is whole. */
+  /** Show the Parts tab under Design, where custom parts are made. On unless a person turns it off. */
   partsWorkspace: boolean;
 }
 

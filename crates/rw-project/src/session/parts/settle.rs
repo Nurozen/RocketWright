@@ -94,8 +94,8 @@ impl Kernel<'_> {
     }
 
     /// `call`, whose answer is kept for the next time ([`PartCache::told`]).
-    /// `None` when there is nobody to ask. What the worker refuses is noted as a
-    /// fault of `key`, and is not asked again.
+    /// `None` when there is nobody to ask. What the worker refuses is not asked
+    /// again. Any other fault is noted for who does not ask, like the filler.
     pub(super) fn tell(
         &self,
         key: &str,
@@ -104,7 +104,7 @@ impl Kernel<'_> {
         if let Some(o) = self.cache.told(key) {
             return Ok(Some(o));
         }
-        if let Some(how) = self.cache.fault(key) {
+        if let Some(how) = self.cache.lasting_fault(key) {
             return Err(CadError::new(CadErrorCode::BadRequest, how));
         }
         let Some((cad, role)) = self.worker else {
@@ -327,8 +327,13 @@ pub(super) fn no_such_face(
         let c = &u.component;
         return Some(format!("`{c}` has no solid, so it has no face to mount on"));
     };
+    let unknown = |why: &str| format!("the faces of `{}` are not known: {why}", u.component);
     match measured(shape, kernel) {
-        Ok(None) => None,
+        // The worker may have been lost over it, which has to be said too.
+        Ok(None) => {
+            let fault = (kernel.cache).fault(&face_question(lock, rocket, u, kernel.pin)?);
+            fault.map(|why| unknown(&why))
+        }
         Ok(Some(built)) => {
             let names: Vec<String> = (built.frames.iter())
                 .map(|f| format!("`{}`", f.face))
@@ -340,10 +345,7 @@ pub(super) fn no_such_face(
                 names.join(", ")
             ))
         }
-        Err(e) => Some(format!(
-            "the faces of `{}` are not known: {}",
-            u.component, e.message
-        )),
+        Err(e) => Some(unknown(&e.message)),
     }
 }
 

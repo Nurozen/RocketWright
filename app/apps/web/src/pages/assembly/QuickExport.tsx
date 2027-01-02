@@ -16,17 +16,20 @@ import { thumbKey } from "../../render/thumbnails.ts";
 import { Icon } from "../../shell/Icon.tsx";
 import type { RpcLike } from "../../state/rpc.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
+import { failureText } from "../../state/writeWords.ts";
 import { Banner } from "../../ui/Banner.tsx";
+import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { useMenuClose } from "../../ui/Menu.tsx";
 import { Phrases } from "../../ui/Phrases.tsx";
 import { latestWins, type LatestWins } from "../fabricate/dryRun.ts";
-import { documentOf, exportBasis } from "../fabricate/customPart.ts";
+import { documentOf, exportBasis, ownValues, partNames, unsavedLine } from "../fabricate/customPart.ts";
 import { approvedOut, bedFit, componentIndex, dryRunParams, EXPORT_CONFLICT, exportFileRequest, fileNamesOf, fitsParts, formatCards, formatReasons, primaryAction, requestKey, warningsOf, type DryState, type ExportOut, type ExportRefusal } from "../fabricate/model.ts";
 import { ExportWarning } from "../fabricate/ExportWarning.tsx";
 import { fetchPreview } from "../fabricate/previewFetch.ts";
 import { renderSolidThumbs } from "../../render/solidThumbs.ts";
 import { iconFor } from "./ComponentTree.tsx";
 import { FitPhrases } from "../fabricate/FitPhrases.tsx";
+import { ThreadLines } from "../fabricate/ThreadLines.tsx";
 import { instanceCount, openExportPart, QUICK_DEFAULT, QUICK_FORMAT_DESCRIPTION, quickRequest, quickSettings, quickSummary, type QuickChoice } from "./quickExport.ts";
 import "./quickExport.css";
 
@@ -42,8 +45,6 @@ export interface QuickExportDeps {
 
 /** What the flyout needs from the surface: the tree menu is built from the store alone. */
 export const QuickExportContext = createContext<QuickExportDeps>({ client: null, writeParts: null, refusal: null });
-
-const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 const COMPUTING: DryState = { status: "computing", out: null, error: null, key: null };
 
@@ -64,7 +65,7 @@ function useQuickDryRun(client: RpcLike | null, projectId: string | null, reques
     const r = latestWins(
       (params: RpcParams<"export.file">) => client.call("export.file", params),
       (k, outcome) => {
-        const next: DryState = outcome.ok ? { status: "ready", out: outcome.value, error: null, key: k } : { status: "error", out: null, error: message(outcome.error), key: k };
+        const next: DryState = outcome.ok ? { status: "ready", out: outcome.value, error: null, key: k } : { status: "error", out: null, error: failureText(outcome.error), key: k };
         if (outcome.ok) lastAnswer = next;
         setDry(next);
       },
@@ -104,8 +105,8 @@ export function clearQuickPictures(): void {
  * per part and model, so the format and instance choices ask nothing more.
  * Null until it lands, or when it cannot be made (the model thumbnail shows).
  */
-function useSolidPicture(client: RpcLike | null, projectId: string | null, id: string, part: string | null, count: number, hash: string | null, answered: boolean): { url: string | null; state: "loading" | "solid" | "model" } {
-  const params = useMemo(() => (projectId === null ? null : { projectId, ...quickRequest(id, { format: "stl", instances: count > 1 ? "one" : null }, part) }), [projectId, id, part, count]);
+function useSolidPicture(client: RpcLike | null, projectId: string | null, id: string, part: string | null, own: boolean, count: number, hash: string | null, answered: boolean): { url: string | null; state: "loading" | "solid" | "model" } {
+  const params = useMemo(() => (projectId === null ? null : { projectId, ...quickRequest(id, { format: "stl", instances: count > 1 ? "one" : null }, part, own) }), [projectId, id, part, own, count]);
   const key = params === null ? null : `quick|${requestKey(params, hash) ?? ""}`;
   const [shown, setShown] = useState<{ key: string | null; url: string | null; done: boolean }>({ key: null, url: null, done: false });
   useEffect(() => {
@@ -209,12 +210,16 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
   const part = documentOf(component);
   const hash = useAppState(store, (s) => exportBasis(s, part));
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
+  const list = useAppState(store, (s) => s.parts.list);
+  const unsaved = useAppState(store, (s) => unsavedLine(s, part));
+  // It is this component that is exported: the part as the rocket has it here.
+  const own = part !== null && ownValues(part, evaluated).some((c) => c.id === id);
   const thumb = useAppState(store, (s) => s.thumbs.urls[thumbKey(id, "card")] ?? s.thumbs.urls[thumbKey(id)]);
   const count = instanceCount(component);
   // A host that takes one file at a time (a browser) starts a fin set on one fin: every fin is several files.
   const allRefused = count > 1 ? (refusal?.("stl", Array.from({ length: count }, (_, i) => `${id}-${i + 1}.stl`)) ?? null) : null;
   const [choice, setChoice] = useState<QuickChoice>(() => (allRefused !== null ? { ...QUICK_DEFAULT, instances: "one" } : QUICK_DEFAULT));
-  const request = useMemo(() => quickRequest(id, choice, part), [id, choice, part]);
+  const request = useMemo(() => quickRequest(id, choice, part, own), [id, choice, part, own]);
   const dry = useQuickDryRun(client, projectId, request, hash);
   const out = dry.out;
   const names = out === null ? [] : fileNamesOf(out);
@@ -222,7 +227,7 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
   const current = requestKey(request, hash);
   const action = primaryAction({ components: 1, dry, current, format: choice.format, exporting: false, refusal });
   const refused = out === null || dry.status !== "ready" ? null : (refusal?.(choice.format, names) ?? null);
-  const picture = useSolidPicture(client, projectId, id, part, count, hash, dry.status === "ready");
+  const picture = useSolidPicture(client, projectId, id, part, own, count, hash, dry.status === "ready");
   const blocked = writeParts === null ? "This build cannot write files." : null;
   const state = dry.status === "ready" ? "ready" : dry.status === "error" ? "error" : "computing";
   const summary = quickSummary(out);
@@ -277,9 +282,9 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
             <Phrases text={settings} />
           </p>
         )}
-        {component?.shape.type === "part" && Object.keys(component.shape.params ?? {}).length > 0 && (
+        {own && (
           <p className="rw-qx__note" data-testid="quick-export.own-values">
-            The rocket gives this part values of its own. The file has the part's own values.
+            The file has the values {component?.name ?? id} gives the part, not those of the part's document.
           </p>
         )}
         {fit !== null && fit.fits && (
@@ -290,6 +295,7 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
             </span>
           </p>
         )}
+        <ThreadLines out={out} testId="quick-export.threads" />
         {refused !== null && (
           <p className="rw-qx__note" data-tone="danger" data-testid="quick-export.refused">
             {refused}
@@ -297,11 +303,16 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
         )}
         {dry.status === "error" && (
           <Banner tone="danger" className="rw-qx__banner" testId="quick-export.error">
-            {dry.error}
+            <DiagnosticText text={dry.error ?? "This export cannot be written."} />
+          </Banner>
+        )}
+        {unsaved !== null && (
+          <Banner tone="warning" className="rw-qx__banner" testId="quick-export.unsaved">
+            {unsaved}
           </Banner>
         )}
         {warnings.map((w, i) => (
-          <ExportWarning key={`${w.code}:${i}`} d={w} names={{ index: componentIndex(evaluated), out }} testId="quick-export.warning" className="rw-qx__banner" />
+          <ExportWarning key={`${w.code}:${i}`} d={w} names={{ index: componentIndex(evaluated), out, parts: partNames(list, evaluated) }} testId="quick-export.warning" className="rw-qx__banner" />
         ))}
         {names.length > 0 && (
           <ul className="rw-qx__files" aria-label="Files to write" data-stale={state === "computing" || undefined}>

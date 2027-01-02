@@ -13,7 +13,7 @@ import { DEEPER, deepened } from "./presets.ts";
 import type { AssemblyModel } from "./scene.ts";
 
 /** Where the light is half as strong as at the wall, in widths of the lit body from it. */
-export const GLOW_REACH = 1.7;
+export const GLOW_REACH = 0.75;
 /** It falls off by the third power of the distance far away, so a pool of light on the floor has an end. */
 const FALL = 1.5;
 /** Brings (1 + u^2)^FALL to 2 at `GLOW_REACH`. */

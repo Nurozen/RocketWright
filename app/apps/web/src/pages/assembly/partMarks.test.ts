@@ -23,6 +23,19 @@ describe("the mark of a custom part", () => {
     expect(marks.get("light_strip")).toMatchObject({ author: null, title: "Custom part." });
   });
 
+  it("is not the person's for going back, to a step or to a snapshot", () => {
+    const back = (seq: number, tool: string, title: string) => ({ ...step(seq, "sled", "ui"), tool, title });
+    const of = (...steps: ReturnType<typeof step>[]) => partMarks(model, [entry("sled")], history(step(1, "sled", "mcp"), ...steps)).get("sled");
+    const mine = step(2, "sled", "ui");
+    const undo = back(3, "history_restore", "Restore step:1");
+    expect(of(mine, undo)).toMatchObject({ author: "agent", title: "Custom part, made by the agent." });
+    expect(of(mine, undo, back(4, "history_restore", "Restore step:2"))).toMatchObject({ author: "person", title: "Custom part, last changed by hand." });
+    // Whose the part in a snapshot was, no step says.
+    const copy = back(2, "snapshot_restore", "Restore the project from before an agent's turn");
+    expect(of(copy)).toMatchObject({ author: null, title: "Custom part." });
+    expect(of(copy, step(3, "sled", "mcp"))).toMatchObject({ author: "agent", title: "Custom part, last changed by the agent." });
+  });
+
   it("says that it is being built, that it failed and why, and that it differs", () => {
     const list = [entry("carrier", { state: "pending" }), entry("sled", { state: "failed", state_message: "The cut leaves nothing." }), entry("light_strip", { state: "differs" })];
     const marks = partMarks(model, list, null as never);

@@ -24,4 +24,10 @@ describe("the agent pane's own style", () => {
     // "Edit part · Added Flats": in one text there is no gap between the two, and Lecturn's summary starts with its dot.
     expect(PANE_STYLE).toMatch(/summary"\]::before \{\s*content: " ";/);
   });
+
+  it("leaves the composer as the pages' mockups have it but in a low window", () => {
+    const low = PANE_STYLE.indexOf("@media (max-height: 780px)");
+    expect(low).toBeGreaterThan(0);
+    expect(PANE_STYLE.slice(0, low)).not.toMatch(/composer|message/);
+  });
 });

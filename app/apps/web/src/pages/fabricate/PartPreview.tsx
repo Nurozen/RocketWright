@@ -18,7 +18,8 @@ import { Icon } from "../../shell/Icon.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { AXIS_COLORS, gizmoAxes, type GizmoAxis } from "../../viewport/gizmo.ts";
-import { bedFit, componentIndex, fmtBed, fmtLength, ofPart, type ExportOut } from "./model.ts";
+import { bedFit, componentIndex, fmtBed, fmtLength, ofPart, ON_THE_BED, type ExportOut } from "./model.ts";
+import { partNames } from "./customPart.ts";
 import { hangingPieces } from "./pieces.ts";
 import { usePreviewRequest } from "./previewFetch.ts";
 import { buildPreviewScene, solidBounds, type Bounds, type PreviewScene } from "./previewScene.ts";
@@ -58,10 +59,11 @@ type OutSolid = NonNullable<ExportOut["solids"]>[number];
 
 /** The caption under the preview: the bed and its size (print), or where the origin is (design). Sizes are the dry run's. */
 export function previewCaption(placement: "print" | "design", bedMm: readonly number[] | null, bedShown: boolean, part = false): string {
-  if (part) return "As drawn · in the part's own axes";
+  if (placement === "design" && part) return "As drawn · in the part's own axes";
   if (placement === "design") return "Design position · origin at the nose tip, +X aft, +Z up";
-  if (bedMm === null) return "Print orientation";
-  return bedShown ? `Print bed · ${fmtBed(bedMm)} mm` : `Print orientation · bed ${fmtBed(bedMm)} mm hidden`;
+  const how = part ? ON_THE_BED : "Print orientation";
+  if (bedMm === null) return how;
+  return bedShown ? `Print bed · ${fmtBed(bedMm)} mm` : `${how} · bed ${fmtBed(bedMm)} mm hidden`;
 }
 
 /** The dimension labels for the one solid shown: the dry run's size along X, Y and Z. */
@@ -87,6 +89,7 @@ export function PartPreview({ store, client, ui }: { store: AppStore; client: Rp
   const look = usePreviewUi(ui);
   const out = useAppState(store, (s) => s.fabricate.dry.out);
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
+  const list = useAppState(store, (s) => s.parts.list);
   const req = usePreviewRequest(store, client);
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -204,7 +207,7 @@ export function PartPreview({ store, client, ui }: { store: AppStore; client: Rp
     const fit = bedFit(out);
     return fit === null || !fit.fits || req.phase !== "ready" ? null : hangingPieces(fit.loose, answer?.preview.solids);
   }, [out, answer, req.phase]);
-  const verdict = useMemo(() => bedVerdict(out, { index: componentIndex(evaluated), out }, hanging), [out, evaluated, hanging]);
+  const verdict = useMemo(() => bedVerdict(out, { index: componentIndex(evaluated), out, parts: partNames(list, evaluated) }, hanging), [out, evaluated, hanging, list]);
   const solidCount = answer?.preview.solids.length ?? 0;
 
   // The bar tooling's probe: reads, never drives.

@@ -41,7 +41,7 @@ function fakeDesktopPreload(): void {
     lecturn: { onMessage: () => () => undefined },
     boot: () => Promise.resolve({ activeProjectId: null, notice: null }),
     setActiveProject: () => Promise.resolve(),
-    prefs: () => Promise.resolve({ window: null, view: {}, lastTab: null, defaultDisplayUnits: null, partsWorkspace: false }),
+    prefs: () => Promise.resolve({ window: null, view: {}, lastTab: null, defaultDisplayUnits: null, partsWorkspace: true }),
     setPrefs: () => Promise.resolve(),
     openProviders: () => Promise.resolve(),
     onCommand: () => () => undefined,

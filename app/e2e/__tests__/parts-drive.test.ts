@@ -1,7 +1,7 @@
 /** The `s-parts-*` drives refuse to capture a page that is not in the state their surface describes. */
 import { describe, expect, it } from "vitest";
 import type { DriveContext } from "../capture/hooks.ts";
-import { cannedSteps, openPart, requireAgentWork, requireParts, requireTold, requireTooLarge, type AgentWork, type DialogState, type PartsState } from "../capture/surfaces/parts.ts";
+import { cannedSteps, openPart, requireAgentWork, requireParts, requireSketch, requireTold, requireTooLarge, type AgentWork, type DialogState, type PartsState, type SketchState } from "../capture/surfaces/parts.ts";
 import { loadSurfaces } from "../bar/surfaces.ts";
 import { surfaceScript } from "../bar/visual.ts";
 
@@ -62,20 +62,43 @@ describe("a Parts drive", () => {
     for (const [change, says] of wrong) expect(() => requireTooLarge({ ...dialog, ...change }, "radius", "1.5 mm"), says).toThrow(says);
   });
 
+  it("holds the sketch to both colours, what is left to settle and the size that is being typed", () => {
+    const sketch: SketchState = { name: "Battery cradle", plane: "on Sled plate, top", status: "under", freedom: 2, curves: { full: 8, under: 10 }, legend: ["Fully constrained", "Under-constrained"], marks: ["horizontal"], field: "12 mm", buttons: ["confirm", "cancel", "tool.line", "tool.rectangle", "tool.dimension"], featureTools: false };
+    const need = { name: "Battery cradle", freedom: 2, field: "12 mm" };
+    expect(() => requireSketch(sketch, need)).not.toThrow();
+    const wrong: [Partial<SketchState>, string][] = [
+      [{ name: "Rail ends" }, "the open sketch is Rail ends"],
+      [{ status: "full", freedom: 0 }, "with 0 degrees of freedom, not 2"],
+      [{ curves: { under: 18 } }, 'in the colour of "full"'],
+      [{ legend: [] }, "no legend"],
+      [{ marks: [] }, "no constraint shows its mark"],
+      [{ field: "" }, "field reads nothing"],
+      [{ featureTools: true }, "the feature tools are still there"],
+      [{ buttons: ["confirm", "tool.line"] }, "not in view: cancel, tool.rectangle, tool.dimension"],
+    ];
+    for (const [change, says] of wrong) expect(() => requireSketch({ ...sketch, ...change }, need), says).toThrow(says);
+  });
+
   it("holds the agent's surface to whose each step and feature is, and to the card's two rows", () => {
     const steps = [
       { title: "Move the wire hole", agent: false },
       { title: "Cut four flats", agent: true },
     ];
-    const work: AgentWork = { marked: ["Flats"], legend: "Made by agent", history: [{ title: "Import", agent: false }, ...steps], cards: [{ title: "Cut four flats", rows: { expected: "1 body", measured: "1 body" } }], picked: "You changed Wire hole position. The agent picked up your change.", yours: "Wire hole position · changed by you" };
+    const work: AgentWork = { marked: ["Flats"], legend: "Made by agent", history: [{ title: "Import", agent: false }, ...steps], cards: [{ title: "Cut four flats", rows: { expected: "1 body", measured: "1 body", "new issues": "None" }, picture: { w: 640, h: 224, ground: "#171c20" } }], picked: "You changed Wire hole position. The agent picked up your change.", yours: "Wire hole position · changed by you" };
     const need = { marked: ["Flats"], steps, changed: "Wire hole position" };
     expect(() => requireAgentWork(work, need)).not.toThrow();
+    expect(() => requireAgentWork({ ...work, picked: "You changed Wire hole position, from 15 to 23 mm. The agent picked up your change." }, need)).not.toThrow();
     const wrong: [Partial<AgentWork>, string][] = [
       [{ history: steps.map((s) => ({ ...s, agent: false })) }, "the history ends with Move the wire hole, Cut four flats, not"],
       [{ marked: [] }, "marked as the agent's are none"],
       [{ marked: ["Flats", "Tube"] }, "marked as the agent's are Flats, Tube"],
       [{ cards: [] }, "the newest step card is missing"],
       [{ cards: [{ title: "Cut four flats", rows: { measured: "1 body" } }] }, "does not say what was expected"],
+      [{ cards: [{ ...work.cards[0]!, picture: null }] }, "has no picture of the step"],
+      // What the session drew before: smaller, and on a light ground.
+      [{ cards: [{ ...work.cards[0]!, picture: { w: 320, h: 180, ground: "#171c20" } }] }, "has a picture of 320 x 180, not 640 wide and 112 to 224 high"],
+      [{ cards: [{ ...work.cards[0]!, picture: { w: 640, h: 224, ground: "#ffffff" } }] }, "has a picture on #ffffff, not #171c20"],
+      [{ cards: [{ ...work.cards[0]!, rows: { expected: "1 body", measured: "1 body" } }] }, "whether the step brought new issues"],
       [{ picked: "" }, "not that Wire hole position was picked up"],
       [{ yours: "" }, "marked on the model as the person's change is nothing"],
     ];
@@ -102,7 +125,8 @@ describe("a Parts drive", () => {
     }
   });
 
-  it("exists for the part studio, the fillet dialog and the agent's work", () => {
+  it("exists for the part studio, the sketch, the fillet dialog and the agent's work", () => {
+    expect(surfaceScript("s-parts-sketch")).not.toBeNull();
     expect(surfaceScript("s-parts-agent")).not.toBeNull();
     expect(surfaceScript("s-parts-studio")).not.toBeNull();
     expect(surfaceScript("s-parts-fillet")).not.toBeNull();

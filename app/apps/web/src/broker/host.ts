@@ -15,7 +15,7 @@ import { parseRef } from "../state/slices/selection.ts";
 import type { AppStore } from "../state/store.ts";
 import { settle, waitForViewport, type ViewportController } from "../viewport/registry.ts";
 import { hookHandlers } from "../state/brokerHost.ts";
-import { hasUnsavedWork } from "../state/dirtyFields.ts";
+import { hasUnsavedOnPage } from "../state/dirtyFields.ts";
 import { renderPlotImage } from "../plots/plotImage.ts";
 import type { RunDataSource } from "../pages/results/source.ts";
 import { PlotRenderError, renderPlot, type PlotDeps } from "./plot.ts";
@@ -70,7 +70,7 @@ async function assemblyViewport(store: AppStore, deps: BrokerHostDeps): Promise<
 
 function goTo(store: AppStore, page: PageId): void {
   if (store.getState().ui.page === page) return;
-  if (hasUnsavedWork(store.getState())) throw new Error("The person has an unsaved edit open on another page, so the viewport cannot be shown yet. Try again once they have finished it.");
+  if (hasUnsavedOnPage(store.getState())) throw new Error("The person has an unsaved edit open on another page, so the viewport cannot be shown yet. Try again once they have finished it.");
   store.getState().ui.navigate(page);
 }
 

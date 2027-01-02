@@ -198,6 +198,17 @@ describe("toolbar", () => {
     expect(html).toContain("Assembled");
     expect(html).toContain('<option value="cm" selected="">cm</option>');
   });
+
+  it("ticks Show internals while the section shows them, and leaves what was asked as it was", () => {
+    const noop = () => undefined;
+    const tick = (section: boolean, showInternals: boolean) =>
+      /<input[^>]*show-internals[^>]*>/.exec(renderToStaticMarkup(<AssemblyToolbar view="top" explode={0} section={section} shadows showInternals={showInternals} units="cm" onView={noop} onExplode={noop} onSection={noop} onShowInternals={noop} onShadows={noop} onUnits={noop} />))![0];
+    expect(tick(true, false)).toMatch(/disabled=""/);
+    expect(tick(true, false)).toMatch(/checked=""/);
+    expect(tick(false, false)).not.toMatch(/checked|disabled/);
+    expect(tick(false, true)).toMatch(/checked=""/);
+    expect(tick(false, true)).not.toContain("disabled");
+  });
 });
 
 describe("page slots on a live store (mock RPC)", () => {

@@ -5,7 +5,6 @@ import type { AppState, DeepReadonly, ProjectSlice, SliceCtx } from "../types.ts
 import { DEFAULT_LENGTH_UNIT, isLengthUnit, manifestDisplayUnits, MANIFEST } from "../displayUnits.ts";
 import { handshake, loadWasm } from "../wasm.ts";
 import { onEmbedThreads, onLecturnSwitch } from "./chat.ts";
-import { withPartNames } from "../partNames.ts";
 import { followRerun, rowKey } from "./runs.ts";
 
 /** Freezes `v` and everything reachable from it (the mirror is never edited in place). */
@@ -128,8 +127,7 @@ function share(prev: unknown, v: unknown): unknown {
  * `project.subscribe` with the same snapshot, so without sharing every key
  * would churn on connect (FLK2), and a resync would re-render every selector.
  */
-export function applySnapshot(ctx: SliceCtx, sent: ProjectSnapshot): void {
-  const snap = withPartNames(sent);
+export function applySnapshot(ctx: SliceCtx, snap: ProjectSnapshot): void {
   const prev = ctx.get().project.snapshot;
   let snapshot: DeepReadonly<ProjectSnapshot>;
   if (prev === null) {
@@ -160,8 +158,7 @@ export function applyPatch(ctx: SliceCtx, patch: ProjectPatch): void {
   const prev = ctx.get().project.snapshot;
   if (prev === null) return;
   const next = { ...prev } as Record<string, unknown>;
-  const named = patch.evaluated === undefined ? patch : { ...patch, evaluated: withPartNames({ evaluated: patch.evaluated, files: patch.files ?? (prev.files as ProjectSnapshot["files"]) }).evaluated };
-  for (const [k, v] of Object.entries(named)) {
+  for (const [k, v] of Object.entries(patch)) {
     if (k === "projectId" || v === undefined) continue;
     next[k as SnapshotKey] = share(next[k], v);
   }
@@ -188,9 +185,13 @@ function afterMirrorChange(ctx: SliceCtx, prev: AppState["project"]["snapshot"])
   // Another write of ours on the way through is not the end of the wait for the last one, and not another writer either.
   const passing = ctx.landed?.through.includes(hash) === true;
   if (ctx.landed != null && hash !== ctx.landed.from && !passing) ctx.landed = null;
+  // What a landed draft still shows is the mirror's from here on, or an undo's that came with it.
+  if (s.draft.ops.length === 0 && s.draft.preview !== null && (ctx.landed === null || (snap.history !== prev?.history && !passing))) ctx.patch("draft", { preview: null, previewCheck: null, previewDeferred: false });
   if (s.draft.ops.length > 0 && s.draft.baseHash !== null && s.draft.baseHash !== hash && !s.draft.stale && !ctx.draftWriting && !passing) {
     ctx.patch("draft", { stale: true });
   }
+  // A draft that was begun before a write of ours was pushed is drawn without that write until here. One that is being written is in these files already.
+  if (snap.files !== prev?.files && prev !== null && s.draft.ops.length > 0 && !ctx.draftWriting && !ctx.get().draft.stale) s.draft.redraw();
 
   // Selection: drop component refs that no longer exist.
   if (snap.evaluated !== null && snap.evaluated !== prev?.evaluated) {

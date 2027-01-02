@@ -272,6 +272,8 @@ pub(crate) struct CommitOptions {
     /// What a `part_edit` has to say of its step, beside what the documents
     /// tell.
     pub edited: Option<rw_api::PartStepRecord>,
+    /// [`rw_api::HistoryStep::copied_after`].
+    pub copied_after: Option<u32>,
 }
 
 /// What a step says of itself.
@@ -282,6 +284,8 @@ struct StepWords<'a> {
     same: bool,
     kind: Option<String>,
     parts: Vec<rw_api::PartStepRecord>,
+    /// [`CommitOptions::copied_after`].
+    copied_after: Option<u32>,
 }
 
 impl StepWords<'_> {
@@ -293,6 +297,7 @@ impl StepWords<'_> {
             same: false,
             kind: None,
             parts,
+            copied_after: None,
         }
     }
 }
@@ -1406,6 +1411,7 @@ impl Session {
             kind,
             parts: rules,
             edited,
+            copied_after,
         } = options;
         let mut model = self.evaluate(&next, &EvalOptions::default());
         let mut warnings =
@@ -1498,6 +1504,7 @@ impl Session {
                 &self.library,
                 edited,
             ),
+            copied_after,
         };
         let (before, step) = if journal || writes.len() > 1 {
             let (report, step) =
@@ -1746,6 +1753,7 @@ impl Session {
             kind: done.kind,
             title: done.title,
             parts: done.parts,
+            copied_after: done.copied_after,
             model_hash: model.model_hash.clone(),
             metrics: self.checker.metrics(report),
             unread: Vec::new(),

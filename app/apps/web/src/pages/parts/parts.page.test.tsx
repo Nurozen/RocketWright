@@ -17,6 +17,7 @@ import { entry, fakeSession, partsStore, plate, refused, took } from "./fixtures
 import { PartsWorkspace } from "./PartsPage.tsx";
 import { PartsRail } from "./PartsRail.tsx";
 import { createPartsUi, type PartsUi } from "./partsUi.ts";
+import { kernelNames } from "./PartUpgradeNote.tsx";
 import { canvas, resetCanvas, scene } from "./previewDouble.ts";
 
 vi.mock("../fabricate/previewView.ts", () => import("./previewDouble.ts"));
@@ -41,21 +42,26 @@ afterEach(unmountAll);
 
 interface World {
   parts: schema.PartEntry[];
+  bodies?: schema.PartBodyFile[];
+  /** What the STEP file dialog answers, and the session to the file. */
+  file?: string | null;
+  bring?: (p: Record<string, unknown>) => unknown;
   doc: (id: string) => schema.PartGetOut;
   edit: (p: Record<string, unknown>) => unknown;
+  meshes?: KernelMeshDeps;
 }
 
 const docOf = (w: World, id: string, over: Partial<schema.PartGetOut> = {}) => plate({ part: id, name: w.parts.find((p) => p.id === id)?.name ?? id, meshes: MESHES, ...over });
 
 async function open(over: Partial<World> = {}): Promise<{ world: World; store: AppStore; ui: PartsUi; edits: () => Record<string, unknown>[] }> {
   const world: World = { parts: [entry("plate"), entry("sled")], doc: (id) => docOf(world, id), edit: () => took(), ...over };
-  const { client, edits } = fakeSession({ "part.list": () => ({ parts: world.parts }), "part.get": ({ part }) => world.doc(part as string), "part.edit": (p) => world.edit(p) });
+  const { client, edits } = fakeSession({ "part.list": () => ({ parts: [...world.parts], bodies: world.bodies }), "part.importBody": (p) => world.bring!(p), "part.measure": ({ part }) => ({ part, revision: "r1", numbers: { bodies: 1, volume_mm3: 10, area_mm2: 10, center_mm: [0, 0, 0] } }), "part.help": () => ({ summary: "", kinds: [], ops: [] }), "part.get": ({ part }) => world.doc(part as string), "part.edit": (p) => world.edit(p) });
   const store = await partsStore(client);
   const ui = createPartsUi();
   await renderInto(
     <>
       <PartsRail store={store} ui={ui} />
-      <PartsWorkspace store={store} ui={ui} httpBase="http://127.0.0.1:9" meshDeps={meshDeps} />
+      <PartsWorkspace store={store} ui={ui} httpBase="http://127.0.0.1:9" meshDeps={world.meshes ?? meshDeps} pickStep={async () => world.file ?? null} />
     </>,
   );
   await settle();
@@ -64,10 +70,10 @@ async function open(over: Partial<World> = {}): Promise<{ world: World; store: A
 
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 80))));
 const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click());
-const type = (el: HTMLInputElement, value: string) =>
+const type = (el: HTMLInputElement | HTMLSelectElement, value: string) =>
   act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
   });
 const key = (el: Element, k: string) => act(async () => void el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })));
 const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((i) => i.textContent?.startsWith(label));
@@ -221,6 +227,29 @@ describe("the view", () => {
     expect(q("parts.view.build")).toBeNull();
   });
 
+  it("shows a shape that could not be had once it is there again, though it has the same key", async () => {
+    let gone = true;
+    const meshes: KernelMeshDeps = { ...meshDeps, fetchMesh: async () => (gone ? null : wedge) };
+    const { store } = await open({ meshes });
+    expect(view().dataset["state"]).toBe("error");
+    await act(async () => store.getState().parts.refresh());
+    await settle();
+    expect(view().dataset["state"]).toBe("error");
+    gone = false;
+    await act(async () => store.getState().parts.refresh());
+    await settle();
+    expect(view().dataset["state"]).toBe("ready");
+    expect(q("parts.view.error")).toBeNull();
+    await unmountAll();
+    // Nobody has to wait for news: it can be built from there.
+    gone = true;
+    await open({ meshes });
+    gone = false;
+    await click(q("parts.view.build"));
+    await settle();
+    expect(view().dataset["state"]).toBe("ready");
+  });
+
   it("goes to each standard view from the cube or its menu, and cuts on a plane that moves", async () => {
     await open();
     const pose = () => (canvas.look as PreviewLook).pose!.dir.map((x) => Math.round(x * 100) / 100);
@@ -349,10 +378,184 @@ describe("the parameters", () => {
     expect(edits()).toHaveLength(1);
   });
 
+  it("says over the view that a value was refused once its row is gone: with another part, or behind a dialog", async () => {
+    const { world, store } = await open();
+    let answer: (v: unknown) => void = () => undefined;
+    world.edit = () => new Promise((r) => (answer = r));
+    await act(async () => input("width").focus());
+    await type(input("width"), "60 mm");
+    await key(input("width"), "Enter");
+    await act(async () => store.getState().parts.show("sled"));
+    await settle();
+    await act(async () => answer(refused(["Rounded edge fails"])));
+    await settle();
+    expect(q("parts.problem")!.textContent).toContain("Plate: width was not set to 60 mm");
+    expect(q("parts.problem")!.textContent).toContain("Rounded edge fails");
+  });
+
+  it("adds one by its name, its value and what it measures, and says why it will not", async () => {
+    const { world, edits } = await open();
+    const form = () => q("parts.params.new");
+    const said = () => q("parts.params.new.error")?.textContent;
+    const [name, value] = ["Name of the new parameter", "Value of the new parameter"].map((l) => () => document.querySelector<HTMLInputElement>(`input[aria-label="${l}"]`)!) as [() => HTMLInputElement, () => HTMLInputElement];
+    const kind = () => form()!.querySelector("select")!;
+    await click(q("parts.params.add"));
+    expect(document.activeElement).toBe(name());
+    await click(q("parts.params.new.add"));
+    expect(said()).toBe("Give it a name, such as wall_height.");
+    await type(name(), "Width");
+    await click(q("parts.params.new.add"));
+    expect(said()).toBe("There is a parameter width already.");
+    await type(name(), "Wall height");
+    await type(value(), "tall");
+    await click(q("parts.params.new.add"));
+    expect(said()).toContain("Give a value, such as 20 mm");
+    expect(edits()).toEqual([]);
+    // A bare number is in the project's unit, and a name after = is the part's own.
+    await type(value(), "20");
+    world.edit = () => refused(["wall_height is taken"]);
+    await click(q("parts.params.new.add"));
+    await settle();
+    expect(said()).toContain("wall_height is taken");
+    expect([name().value, value().value]).toEqual(["Wall height", "20"]);
+    world.edit = () => took();
+    await type(value(), "= width / 2");
+    await click(q("parts.params.new.add"));
+    await settle();
+    expect(edits()).toMatchObject([
+      { label: "Add parameter wall_height", ops: [{ op: "set_param", add: true, name: "wall_height", value: "20 mm", kind: "length" }] },
+      { ops: [{ op: "set_param", add: true, name: "wall_height", value: "= params.width / 2", kind: "length" }] },
+    ]);
+    expect([form(), document.activeElement]).toEqual([null, q("parts.params.add")]);
+    await click(q("parts.params.add"));
+    await type(name(), "holes");
+    await type(value(), "4");
+    await type(kind(), "count");
+    await click(q("parts.params.new.add"));
+    await settle();
+    expect(edits().at(-1)).toMatchObject({ ops: [{ name: "holes", value: 4, kind: "count" }] });
+    await click(q("parts.params.add"));
+    await key(name(), "Escape");
+    expect(form()).toBeNull();
+  });
+
+  it("deletes one, and says beside it what still uses it", async () => {
+    const { world, edits } = await open();
+    const drop = (name: string) => click(document.querySelector<HTMLElement>(`[data-param="${name}"] [data-testid="parts.param.delete"]`)!);
+    world.edit = () => refused(["half uses params.width"]);
+    await drop("width");
+    await settle();
+    expect(edits()).toMatchObject([{ label: "Delete parameter width", ops: [{ op: "delete_param", name: "width" }] }]);
+    expect(document.querySelector('[data-param="width"] [data-testid="parts.param.error"]')!.textContent).toContain("half uses params.width");
+  });
+
+  it("takes the part's own names after an = without their prefix", async () => {
+    const { edits } = await open();
+    await enter(input("half"), "= width / 4");
+    expect(edits()).toMatchObject([{ ops: [{ op: "set_param", name: "half", value: "= params.width / 4" }] }]);
+  });
+
   it("says so when a part has none", async () => {
     await open({ parts: [entry("plate")], doc: () => plate({ params: [], features: [], meshes: MESHES }) });
     expect(q("parts.params")!.textContent).toContain("No parameters.");
     expect(q("parts.features")!.textContent).toContain("No features yet.");
+  });
+});
+
+describe("a part another version of the CAD kernel worked out", () => {
+  const upgrade = (result: schema.PartUpgradeResult, changes: string[] = []): schema.PartUpgrade => ({ built_with: "v0.76.0@1111aaaa", now: "v0.77.0@2222bbbb", result, changes });
+
+  it("says what is another in this version, and takes the new numbers when asked", async () => {
+    const u = upgrade("differs", ["volume 48750 mm^3, was 48731.1 mm^3 (+0.039%)", "mate frame `f4` at [1, 2, 3] mm, was [1, 2, 2] mm", "12 names of faces, edges and corners, were 11", "names that are new: `f4:side:c3`"]);
+    const { world, edits } = await open({ parts: [entry("plate", { revision: "r1", state: "differs", state_message: "in the session's words", upgrade: u })], doc: () => plate({ state: "differs", meshes: MESHES, upgrade: u, rebuilt: { bodies: 1 } as never }) });
+    expect(q("parts.upgrade")!.textContent).toContain("This version builds the part differentlyCAD kernel 0.76.0 worked out its numbers; this version has 0.77.0. They stay as they are until you take the new ones.");
+    expect([...q("parts.upgrade.changes")!.children].map((c) => c.textContent)).toEqual(["Volume 48750 mm³, was 48731.1 mm³ (+0.039%)", "Mate frame Slab at (1, 2, 3) mm, was (1, 2, 2) mm", "12 names of faces, edges and corners, were 11"]);
+    expect(q("parts.view.note")).toBeNull();
+    world.parts = [entry("plate", { revision: "r1" })];
+    world.doc = () => plate({ meshes: MESHES });
+    await click(q("parts.upgrade.accept"));
+    await settle();
+    expect(edits().map((e) => e["ops"])).toEqual([[{ op: "accept_rebuilt" }]]);
+    expect(q("parts.upgrade")).toBeNull();
+  });
+
+  it("tells the two apart by as little as they differ in", () => {
+    const names = (built_with: string, now: string) => Object.values(kernelNames({ built_with, now }));
+    expect(names("v0.78.0@1111aaaa2222", "v0.79.0@5aa5a232+579d1e6c2bee.2")).toEqual(["0.78.0", "0.79.0"]);
+    expect(names("v0.79.0@1111aaaa2222+579d1e6c2bee.2", "v0.79.0@5aa5a232+579d1e6c2bee.2")).toEqual(["0.79.0 (1111aaaa)", "0.79.0 (5aa5a232)"]);
+    expect(names("v0.79.0@5aa5a232+579d1e6c2bee.1", "v0.79.0@5aa5a232+579d1e6c2bee.2")).toEqual(["0.79.0 (worker 579d1e6c.1)", "0.79.0 (worker 579d1e6c.2)"]);
+  });
+
+  it("offers nothing to take of a part it cannot build, and tells of agreement beside the numbers", async () => {
+    const u = upgrade("cannot_build", ["`Rounded edge` fails: the radius is too large"]);
+    await open({ parts: [entry("plate", { state: "differs", upgrade: u })], doc: () => plate({ state: "differs", meshes: MESHES, upgrade: u }) });
+    expect(q("parts.upgrade")!.textContent).toContain("This version cannot build the part");
+    expect(q("parts.upgrade")!.textContent).toContain("Rounded edge fails: the radius is too large");
+    expect(q("parts.upgrade.accept")).toBeNull();
+    await unmountAll();
+    const { ui } = await open({ parts: [entry("plate", { upgrade: upgrade("agrees") })] });
+    expect(q("parts.upgrade")).toBeNull();
+    await act(async () => ui.setMeasure(true));
+    expect(q("parts.measure.upgrade")!.textContent).toBe("Worked out by CAD kernel 0.76.0. This version's, 0.77.0, makes the same of it.");
+  });
+});
+
+describe("STEP bodies of other programs", () => {
+  const came = (id: string, over: Partial<schema.PartImportBodyOut> = {}) => ({ id, path: `lib/bodies/${id}.step`, replaced: false, body_count: 2, bodies: [], min_mm: [0, 0, 0], max_mm: [30, 20, 10.5], notes: ["the file's colours are left out"], model_hash: "h", step: "step:9", ...over });
+
+  it("lists them with where each is used, and brings one in under a name no part has", async () => {
+    const asked: Record<string, unknown>[] = [];
+    const { world } = await open({ bodies: [{ id: "battery_pack", path: "lib/bodies/battery_pack.step", bytes: 106086, used_by: ["sled"] }], file: "/in/Sled.STEP" });
+    world.bring = (p) => {
+      asked.push(p);
+      world.bodies = [...world.bodies!, { id: p["id"] as string, path: "x", bytes: 300 }];
+      return came(p["id"] as string);
+    };
+    await click(q("parts.bodies"));
+    expect(qa("part-bodies.row").map((r) => r.textContent)).toEqual(["Battery packUsed by Sled106 kB"]);
+    await click(q("part-bodies.import"));
+    await settle();
+    expect(asked).toEqual([{ projectId: "p", path: "/in/Sled.STEP", id: "sled_2" }]);
+    expect(q("part-bodies.said")!.textContent).toBe("Sled 2 is in the project: 2 solids, 30 × 20 × 10.5 mm.The file's colours are left out");
+    expect(qa("part-bodies.row").map((r) => r.textContent)).toEqual(["Battery packUsed by Sled106 kB", "Sled 2Not used yet1 kB"]);
+  });
+
+  it("asks before one takes the place of another, and says why a file is refused", async () => {
+    const asked: Record<string, unknown>[] = [];
+    const { world } = await open({ bodies: [{ id: "motor", path: "x", bytes: 2e6, used_by: ["sled"] }], file: "/in/motor.stp" });
+    world.bring = (p) => {
+      asked.push(p);
+      if (asked.length > 2) throw new Error("`motor` cannot be used as a body: it has an open solid");
+      return came(p["id"] as string);
+    };
+    await click(q("parts.bodies"));
+    await click(q("part-bodies.import"));
+    expect(asked).toEqual([]);
+    expect(q("part-bodies.clash")!.textContent).toContain("The project has a Motor already. Put in its place, this one changes Sled.");
+    await click(q("part-bodies.both"));
+    await settle();
+    await click(q("part-bodies.import"));
+    await click(q("part-bodies.replace"));
+    await settle();
+    expect(asked.map(({ id, replace }) => [id, replace])).toEqual([["motor_2", undefined], ["motor", true]]);
+    await click(q("part-bodies.import"));
+    await click(q("part-bodies.replace"));
+    await settle();
+    expect(q("part-bodies.said")!.dataset["tone"]).toBe("danger");
+    expect(q("part-bodies.said")!.textContent).toContain("it has an open solid");
+    // Nothing chosen, nothing asked.
+    world.file = null;
+    await click(q("part-bodies.import"));
+    expect(asked).toHaveLength(3);
+  });
+});
+
+describe("a thread in the feature list", () => {
+  it("has its size beside its name, and a cosmetic one what is left to do", async () => {
+    const thread = (id: string, internal: boolean, modelled: boolean) => ({ id, name: id, kind: "thread", status: "ok" as const, fields: {}, thread: { size: "M5", diameter_mm: 5, pitch_mm: 0.8, length_mm: 20, internal, modelled } });
+    await open({ doc: () => plate({ features: [thread("Cap", false, true), thread("Hole", true, false), thread("Rod", false, false)], meshes: MESHES }) });
+    expect(qa("parts.feature.thread").map((t) => [t.textContent, t.dataset["toDo"]])).toEqual([["M5", undefined], ["M5 · to tap", "true"], ["M5 · to cut", "true"]]);
+    expect(qa("parts.feature").map((f) => f.getAttribute("aria-label"))).toEqual(["Cap · Thread · M5 thread, pitch 0.8 mm, 20 mm long", "Hole · Thread · M5 thread, pitch 0.8 mm, 20 mm long, not in the shape: still to be tapped", "Rod · Thread · M5 thread, pitch 0.8 mm, 20 mm long, not in the shape: still to be cut"]);
   });
 });
 

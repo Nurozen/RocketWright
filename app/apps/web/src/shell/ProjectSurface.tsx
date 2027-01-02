@@ -16,7 +16,6 @@ import { FabricatePage } from "../pages/fabricate/FabricatePage.tsx";
 import { FabricatePreview } from "../pages/fabricate/FabricatePreview.tsx";
 import { createPreviewUi } from "../pages/fabricate/previewUi.ts";
 import { PreviewToolbar } from "../pages/fabricate/PreviewToolbar.tsx";
-import { withPartPreviews } from "../pages/fabricate/partPreviews.ts";
 import { writeArgsOf, type ExportRefusal } from "../pages/fabricate/model.ts";
 import { browserExportRefusal } from "../host/browserHost.ts";
 import { ComparePage } from "../pages/compare/ComparePage.tsx";
@@ -27,6 +26,7 @@ import type { HostApi } from "../host/HostApi.ts";
 import { createCfdUi } from "../pages/propsim/cfd.tsx";
 import { createEngineeringUi } from "../pages/propsim/engineering.tsx";
 import { createPartsUi } from "../pages/parts/partsUi.ts";
+import { STEP_FILTERS } from "../pages/parts/BodiesDialog.tsx";
 import { partsSlots } from "../pages/parts/PartsPage.tsx";
 import { propSimSlots } from "../pages/propsim/PropSimPage.tsx";
 import { createVisualUi } from "../pages/propsim/visual.tsx";
@@ -35,13 +35,14 @@ import { RunSnapshots } from "../pages/results/RunSnapshots.tsx";
 import { RunsRail } from "../pages/results/RunsRail.tsx";
 import type { RunDataSource } from "../pages/results/source.ts";
 import { ThumbnailBaker } from "../render/ThumbnailBaker.tsx";
-import { flushProject, hasUnsavedWork, onDirtyFieldsChanged, watchDirty } from "../state/dirtyFields.ts";
+import { flushAll, flushProject, hasUnsavedWork, onDirtyFieldsChanged, watchDirty } from "../state/dirtyFields.ts";
 import { exportChoices } from "../state/selectors.ts";
 import type { RpcLike } from "../state/rpc.ts";
 import { createAppStore, useAppState } from "../state/store.ts";
 import { restoredViewOptions, viewOptionsOf } from "../state/slices/ui.ts";
 import { browserGlbDeps } from "../viewport/glb-source.ts";
 import { browserKernelMeshDeps } from "../viewport/kernel-source.ts";
+import { projectComponentFaces } from "../viewport/componentFaces.ts";
 import { projectPartShapes } from "../viewport/part-shapes.ts";
 import { ConnectedShell, type PageSlots } from "./ConnectedShell.tsx";
 import type { CommandHandlers } from "./commands.ts";
@@ -65,6 +66,7 @@ export interface ProjectSurfaceProps {
   onSidecarState?: ((state: SidecarState | null) => void) | undefined;
   /** A shell action failed: `AppRoot` shows it on the dismissible banner. */
   onError?: ((message: string) => void) | undefined;
+  onFileNotes?: ((notes: readonly string[]) => void) | undefined;
   projectMenu?: ProjectMenuModel | undefined;
   /** Filled while this surface is mounted: what `AppRoot` needs before it can leave the project. */
   surfaceRef?: RefObject<SurfaceHandle | null> | undefined;
@@ -85,7 +87,7 @@ export interface ProjectSurfaceProps {
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export function ProjectSurface({ client, projectId, initialPage, runSource, httpBase, onPageChange, onOpenFailed, onSwitchProject, onProjectInfo, onSidecarState, onError, projectMenu, surfaceRef, commandsRef, onOpenHelp, initialView, onViewOptions, onOpenSettings, host = undefined, exportParts, partsWorkspace = false }: ProjectSurfaceProps) {
+export function ProjectSurface({ client, projectId, initialPage, runSource, httpBase, onPageChange, onOpenFailed, onSwitchProject, onProjectInfo, onSidecarState, onError, onFileNotes, projectMenu, surfaceRef, commandsRef, onOpenHelp, initialView, onViewOptions, onOpenSettings, host = undefined, exportParts, partsWorkspace = true }: ProjectSurfaceProps) {
   const [store] = useState(() => {
     const st = createAppStore();
     st.getState().ui.navigate(initialPage);
@@ -127,7 +129,7 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
   useEffect(() => {
     if (surfaceRef === undefined) return;
     const handle: SurfaceHandle = {
-      flush: () => flushProject(store),
+      flush: (leaving = true) => (leaving ? flushAll(store) : flushProject(store)),
       hasUnsavedWork: () => hasUnsavedWork(store.getState()),
       exportChoices: () => exportChoices(store.getState()),
       disconnect: () => store.getState().project.disconnect(),
@@ -180,15 +182,14 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
   useEffect(() => () => onSidecarState?.(null), [onSidecarState]);
 
   const meshDeps = useMemo(browserKernelMeshDeps, []);
-  // What Fabricate and Quick export ask with: a custom part's preview is drawn from the meshes the Parts page draws.
-  const exportClient = useMemo(() => withPartPreviews(client, httpBase, meshDeps), [client, httpBase, meshDeps]);
   const glbDeps = useMemo(() => browserGlbDeps(import.meta.env.BASE_URL, projectPartShapes(client, projectId, httpBase, meshDeps)), [client, projectId, httpBase, meshDeps]);
-  const assembly = useMemo(() => assemblySlots(store, glbDeps, client, httpBase), [store, glbDeps, client, httpBase]);
+  const faces = useMemo(() => projectComponentFaces(client, projectId, httpBase, meshDeps), [client, projectId, httpBase, meshDeps]);
+  const assembly = useMemo(() => assemblySlots(store, glbDeps, client, httpBase, faces), [store, glbDeps, client, httpBase, faces]);
   const [componentsUi] = useState(createComponentsUi);
   const [previewUi] = useState(() => createPreviewUi());
   const components = useMemo(() => componentsSlots(store, client, glbDeps, componentsUi), [store, client, glbDeps, componentsUi]);
   const [partsUi] = useState(createPartsUi);
-  const parts = useMemo(() => partsSlots(store, partsUi, httpBase, meshDeps), [store, partsUi, httpBase, meshDeps]);
+  const parts = useMemo(() => partsSlots(store, partsUi, httpBase, meshDeps, host === undefined ? null : () => host.pickFile({ title: "Import a STEP body", filters: STEP_FILTERS })), [store, partsUi, httpBase, meshDeps, host]);
   const [configurationsUi] = useState(createConfigurationsUi);
   const configurations = useMemo(() => configurationsSlots(store, client, configurationsUi), [store, client, configurationsUi]);
   const [liquidUi] = useState(createLiquidUi);
@@ -234,11 +235,11 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
         title: fabricateMode === "result" ? "Export result" : "Export parts",
         testId: "fabricate.panel",
         mode: fabricateMode,
-        body: <ExportPartsBody store={store} client={exportClient} refusal={exportRefusal} />,
+        body: <ExportPartsBody store={store} client={client} refusal={exportRefusal} />,
         footer: <ExportPartsFooter store={store} exportParts={writeParts} refusal={exportRefusal} />,
       },
     }),
-    [store, exportClient, assembly.nav, assembly.navAdd, fabricateMode, writeParts, previewUi, exportRefusal],
+    [store, client, assembly.nav, assembly.navAdd, fabricateMode, writeParts, previewUi, exportRefusal],
   );
   const pageSlots = (p: PageId): PageSlots | null =>
     p === "assembly"
@@ -262,7 +263,7 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
     p === "assembly"
       ? assembly.content
       : p === "fabricate"
-        ? <FabricatePage store={store} client={exportClient} renderPreview={(p) => <FabricatePreview {...p} ui={previewUi} />} showInFolder={host?.showInFolder} onError={onError} />
+        ? <FabricatePage store={store} client={client} renderPreview={(p) => <FabricatePreview {...p} ui={previewUi} />} showInFolder={host?.showInFolder} onError={onError} />
         : p === "components"
         ? components.content
         : p === "configurations"
@@ -278,10 +279,10 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
                   : null;
   const renderCompare = () => <ComparePage store={store} client={client} glbDeps={glbDeps} />;
   // The tree menu's Quick export flyout dry-runs and writes as Fabricate does (R7.4).
-  const quickExport: QuickExportDeps = useMemo(() => ({ client: exportClient, writeParts, refusal: exportRefusal }), [exportClient, writeParts, exportRefusal]);
+  const quickExport: QuickExportDeps = useMemo(() => ({ client, writeParts, refusal: exportRefusal }), [client, writeParts, exportRefusal]);
   return (
     <QuickExportContext.Provider value={quickExport}>
-      <ConnectedShell store={store} client={client} renderPage={renderPage} renderCompare={renderCompare} pageSlots={pageSlots} onSwitchProject={onSwitchProject} onError={onError} projectMenu={projectMenu} commandsRef={commandsRef} onOpenHelp={onOpenHelp} onOpenSettings={onOpenSettings} />
+      <ConnectedShell store={store} client={client} renderPage={renderPage} renderCompare={renderCompare} pageSlots={pageSlots} onSwitchProject={onSwitchProject} onError={onError} onFileNotes={onFileNotes} projectMenu={projectMenu} commandsRef={commandsRef} onOpenHelp={onOpenHelp} onOpenSettings={onOpenSettings} />
       <ThumbnailBaker store={store} glbDeps={glbDeps} />
     </QuickExportContext.Provider>
   );

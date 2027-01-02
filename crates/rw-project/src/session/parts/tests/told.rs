@@ -524,11 +524,61 @@ fn the_first_write_of_a_turn_is_preceded_by_a_copy() {
     let step = last_step(&s);
     assert_eq!(step.tool.as_deref(), Some("snapshot_restore"));
     assert!(step.parts.iter().any(|p| p.part == "n"));
+    assert_eq!(step.copied_after, all[0].step);
     // Once more is nothing to do.
     let out = put_back(&mut s, &all[0].id, Origin::Ui, false).unwrap();
     assert_eq!((out.step, out.files.len()), (None, 0));
     let e = put_back(&mut s, "nothing", Origin::Ui, false).unwrap_err();
     assert_eq!(e.code, ApiErrorCode::NotFound);
+}
+
+/// The step a copy was taken after is told only where it is a step of this
+/// history: one that was deleted and begun again has others under its numbers.
+#[test]
+fn a_restored_copy_says_which_step_it_was_taken_after() {
+    let (d, cad, s) = project("told-after", &[("a", plain("10 mm"))]);
+    drop(s);
+    let kept = TempDir::new("told-after-kept");
+    let mut s = open_keeping(&d, &cad, &kept);
+    s.execute(&set("/params/span/value", "61 mm"), &ctx())
+        .unwrap();
+    let head = last_step(&s);
+    assert_eq!(head.copied_after, None);
+    s.execute(&longer("a", false), &turn("one")).unwrap();
+    let copy = copies(&mut s).remove(0);
+    put_back(&mut s, &copy.id, Origin::Ui, false).unwrap();
+    assert_eq!(last_step(&s).copied_after, Some(head.seq));
+    // As it is listed, and when the list is made again from the commits.
+    drop(s);
+    let list = d.path().join(".rw/history/steps.jsonl");
+    std::fs::remove_file(&list).unwrap();
+    let mut s = open_keeping(&d, &cad, &kept);
+    assert_eq!(last_step(&s).copied_after, Some(head.seq));
+
+    // A copy of before this was written down.
+    let folder = std::fs::read_dir(kept.path()).unwrap().next().unwrap();
+    let about = folder.unwrap().path().join(&copy.id).join("copy.json");
+    let text = std::fs::read_to_string(&about).unwrap();
+    let mut old: serde_json::Value = serde_json::from_str(&text).unwrap();
+    old.as_object_mut().unwrap().remove("after").unwrap();
+    std::fs::write(&about, old.to_string()).unwrap();
+    s.execute(&set("/params/span/value", "62 mm"), &ctx())
+        .unwrap();
+    put_back(&mut s, &copy.id, Origin::Ui, false).unwrap();
+    assert_eq!(last_step(&s).copied_after, None);
+    std::fs::write(&about, text).unwrap();
+
+    drop(s);
+    std::fs::remove_dir_all(d.path().join(".rw")).unwrap();
+    let mut s = open_keeping(&d, &cad, &kept);
+    for n in 0..head.seq {
+        let span = format!("{} mm", 70 + n);
+        s.execute(&set("/params/span/value", &span), &ctx())
+            .unwrap();
+    }
+    assert!(last_step(&s).seq > head.seq);
+    put_back(&mut s, &copy.id, Origin::Ui, false).unwrap();
+    assert_eq!(last_step(&s).copied_after, None);
 }
 
 /// A folder nobody can write to does not keep an agent from its work.

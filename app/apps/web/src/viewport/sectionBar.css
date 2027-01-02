@@ -68,14 +68,16 @@
 
 /* Beside the controls and not one of them. */
 .rw-section-bar__note {
+  display: -webkit-box;
   overflow: hidden;
   flex: none;
-  max-width: 180px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-width: 200px;
   padding-left: 11px;
   border-left: var(--rw-hairline) solid var(--rw-line);
   color: var(--rw-text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
 }
 
 .rw-section-bar__button {
@@ -114,4 +116,25 @@
 .rw-section-bar__button[aria-pressed="true"] {
   background: var(--rw-selection-row);
   color: var(--rw-accent);
+}
+
+/* In a window this small what is left whole is said in place of where the plane is, which the slider shows. */
+@container rw-work (max-width: 440px) {
+  .rw-section-bar:has(> .rw-section-bar__note) > .rw-section-bar__value {
+    display: none;
+  }
+
+  .rw-section-bar:has(> .rw-section-bar__note) > .rw-section-bar__slider {
+    min-width: 48px;
+  }
+
+  .rw-section-bar__note {
+    flex: none;
+    width: 112px;
+    box-sizing: border-box;
+    -webkit-line-clamp: 3;
+    padding-left: 8px;
+    font-size: 11px;
+    line-height: 1.05;
+  }
 }

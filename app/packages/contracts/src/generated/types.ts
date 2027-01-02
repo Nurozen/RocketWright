@@ -3198,6 +3198,13 @@ export interface HistoryStep {
    * `history_list`, which names their files; `history_show` has it.
    */
   parts?: PartStepRecord[];
+  /**
+   * Of a step that puts back the copy from before an agent's turn: the step
+   * after which the copy was taken. The files are as that step left them, but
+   * for those the restore warned of. Absent when the copy does not say, or
+   * when that step is not in this history.
+   */
+  copied_after?: number | null;
   model_hash: string;
   metrics: StepMetrics;
   /**

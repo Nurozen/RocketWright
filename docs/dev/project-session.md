@@ -221,7 +221,13 @@ ended in a fault is not tried again on its own until the part's key changes
 (`Session::part_states` says `Failed`), or until `[cad]` sets another limit than
 the one it ran past. Whoever asks for a build gets one more try
 (`Session::build_again`); a missing worker is asked for again at
-the next event. `Session::fill_parts` does one round in place.
+the next event. A face a part is mounted on is measured by the same rule.
+
+A command that asks the worker something itself (`component_faces`,
+`component_outlines`, a tool of the sketcher, an edit that mounts a part on a
+face) goes by what the worker refused, and answers `invalid_input` without asking
+twice (`PartCache::lasting_fault`). A crash, a limit that was passed or an answer
+that cannot be read fails that call alone: the next one asks again. `Session::fill_parts` does one round in place.
 
 With nothing pending, `PartFiller` has the parts drawn whose rows are there and
 whose meshes are not, as in a fresh clone (`next_drawing`), each once in a
@@ -499,7 +505,9 @@ what. None of this is written into the project.
 - `part_draft` is the app's word for the parts a person has open with unsaved
   changes, always the whole list. An edit of such a part by anybody but the
   window has `draft_open: true` and says so in its `summary`; it is not refused.
-  The list goes with the connection that sent it (`Hub::drop_conn`).
+  The list goes with the connection that sent it (`Hub::drop_conn`). The app
+  server sends one for all of its windows, without those of a window that closed
+  or that left the project.
 - **Copies.** Before the first write of an agent's turn the sources and library
   files are copied to `<user data>/copies/<project>-<hash of its path>/<id>/`,
   outside the project, since an agent with a shell can delete `.rw/` with the
@@ -513,7 +521,11 @@ what. None of this is written into the project.
   came later stays, and what was in one that is replaced is copied to
   `.rw/conflicts/` first, which `warnings` says. A source that did not parse when it was copied stays
   as it is now. Parts that the copy does not have are deleted, which asks as
-  `history_restore` does (`guard.rs`).
+  `history_restore` does (`guard.rs`). The step says in `copied_after` which step
+  the copy was taken after, so that what the history tells of that state holds
+  again. The copy names that step by its commit: a history that was deleted and
+  began again has another one under the number, and `copied_after` is then absent,
+  as it is for a copy without the commit.
 - `part_draft`, `snapshot_list` and `snapshot_restore` are the app's, and
   `rw snapshot` has the last two. They are in no `tools/list`, and a call that
   Lecturn proxied is told they are unknown.

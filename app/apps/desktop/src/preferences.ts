@@ -22,7 +22,7 @@ const DEBOUNCE_MS = 400;
 const MIN_VISIBLE_WIDTH = 120;
 const TITLE_BAR_HEIGHT = 32;
 
-export const defaultPrefs = (): DesktopPrefs => ({ window: null, view: {}, lastTab: null, defaultDisplayUnits: null, partsWorkspace: false });
+export const defaultPrefs = (): DesktopPrefs => ({ window: null, view: {}, lastTab: null, defaultDisplayUnits: null, partsWorkspace: true });
 
 export interface PreferencesOptions {
   /** `<userData>/preferences.json`. */
@@ -80,7 +80,8 @@ function parsePrefs(text: string): DesktopPrefs {
       view: cleanView(v.view),
       lastTab: typeof v.lastTab === "string" && v.lastTab !== "" ? v.lastTab : null,
       defaultDisplayUnits: cleanDisplayUnits(v.defaultDisplayUnits),
-      partsWorkspace: v.partsWorkspace === true,
+      // A file from before the setting says nothing of it.
+      partsWorkspace: v.partsWorkspace !== false,
     };
   } catch {
     return defaultPrefs();
@@ -94,7 +95,7 @@ export function prefsPatch(raw: unknown): Partial<DesktopPrefs> {
   if (raw.view !== undefined) out.view = cleanView(raw.view);
   if (raw.lastTab !== undefined) out.lastTab = typeof raw.lastTab === "string" && raw.lastTab !== "" ? raw.lastTab : null;
   if (raw.defaultDisplayUnits !== undefined) out.defaultDisplayUnits = cleanDisplayUnits(raw.defaultDisplayUnits);
-  if (raw.partsWorkspace !== undefined) out.partsWorkspace = raw.partsWorkspace === true;
+  if (raw.partsWorkspace !== undefined) out.partsWorkspace = raw.partsWorkspace !== false;
   return out;
 }
 

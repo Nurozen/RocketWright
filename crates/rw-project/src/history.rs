@@ -81,6 +81,8 @@ pub struct StepMeta {
     pub kind: Option<String>,
     pub title: String,
     pub parts: Vec<PartStepRecord>,
+    /// [`HistoryStep::copied_after`].
+    pub copied_after: Option<u32>,
     pub model_hash: String,
     pub metrics: StepMetrics,
     /// Files that were there and are not in the step, since they did not parse
@@ -375,6 +377,7 @@ impl History {
                 title: meta.title.clone(),
                 files: changes,
                 parts: meta.parts.clone(),
+                copied_after: meta.copied_after,
                 model_hash: meta.model_hash.clone(),
                 metrics: meta.metrics.clone(),
                 rev: None,

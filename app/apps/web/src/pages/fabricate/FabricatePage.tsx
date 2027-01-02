@@ -20,7 +20,7 @@ import { ExportWarnings } from "./ExportWarning.tsx";
 import { FitPhrases } from "./FitPhrases.tsx";
 import { FolderPath } from "./FolderPath.tsx";
 import { usePartsSync } from "../parts/usePartsSync.ts";
-import { choiceOf, partNames } from "./customPart.ts";
+import { choiceOf, partNames, partSubject } from "./customPart.ts";
 import { useFabricateDryRun } from "./fabricateDryRun.ts";
 import { FilesTable } from "./FilesTable.tsx";
 import { useRowThumbs } from "./rowThumbs.ts";
@@ -61,7 +61,7 @@ function useTreePicks(store: AppStore): void {
     if (ids.length === 0) return;
     const next = choiceOf(ids, s.project.snapshot?.evaluated?.components);
     const now = s.fabricate;
-    if (next.part !== now.part || next.components.join() !== now.components.join() || next.leftOut.join() !== now.leftOut.join()) now.setComponents(ids);
+    if (next.part !== now.part || next.at !== now.at || next.components.join() !== now.components.join() || next.leftOut.join() !== now.leftOut.join()) now.setComponents(ids);
   }, [seq, store]);
 }
 
@@ -158,8 +158,8 @@ export function FabricatePage({ store, client, renderPreview, showInFolder, onEr
   const solidThumbs = useRowThumbs(store, client);
   const components = useAppState(store, (s) => s.fabricate.components);
   const part = useAppState(store, (s) => s.fabricate.part);
+  const at = useAppState(store, (s) => s.fabricate.at);
   const list = useAppState(store, (s) => s.parts.list);
-  const customs = useMemo(() => partNames(list), [list]);
   const chosen = chosenCount({ components, part });
   const panel = useAppState(store, (s) => s.fabricate.panel);
   const view = useAppState(store, (s) => s.fabricate.view);
@@ -169,6 +169,7 @@ export function FabricatePage({ store, client, renderPreview, showInFolder, onEr
   const result = useAppState(store, (s) => s.fabricate.result);
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const index = useMemo(() => componentIndex(evaluated), [evaluated]);
+  const customs = useMemo(() => partNames(list, evaluated), [list, evaluated]);
   const flat = panel.format === "dxf" || panel.format === "svg";
   const state = pageState({ components: chosen, dry, exporting, written: result !== null, cancelled });
   const shownView = result !== null ? "files" : view === "preview" ? (flat ? "outline" : "preview") : "files";
@@ -210,7 +211,7 @@ export function FabricatePage({ store, client, renderPreview, showInFolder, onEr
   } else {
     const out = dry.out;
     const files = out === null || dry.status === "error" ? null : fileNamesOf(out).length;
-    const subject = part !== null ? (customs.get(part) ?? part) : subjectOf(index, components, panel.includeChildren);
+    const subject = part !== null ? partSubject(part, at, customs) : subjectOf(index, components, panel.includeChildren);
     const merge = part === null && panel.merge;
     // Over a preview the heading names the part it shows (mockup 05).
     const previewShown = shownView !== "files" && chosen > 0;

@@ -46,6 +46,8 @@ export function Strip({ current, on, names, className, children }: { current: st
   const row = useRef<HTMLElement>(null);
   const anchor = useRef<StripAnchor>({ at: 0, way: "after" });
   const run = useRef({ first: 0, last: 0 });
+  /** The labels and the bar, by their widths, that there was no room for. */
+  const over = useRef("");
   const [state, setState] = useState({ scrolls: false, before: false, after: false });
 
   /** Measures the row with every label in it, then takes out those past the run. With `seek`, the run is moved to have the current label. */
@@ -58,8 +60,12 @@ export function Strip({ current, on, names, className, children }: { current: st
       const style = getComputedStyle(box.current);
       const room = box.current.clientWidth - (Number.parseFloat(style.paddingLeft) || 0) - (Number.parseFloat(style.paddingRight) || 0);
       const arrows = box.current.dataset["scrolls"] === "true";
-      // Both arrows take their room, so what decides is the room without them.
-      const scrolls = arrows ? el.scrollWidth > room + 1 : el.scrollWidth > el.clientWidth + 1;
+      const [head, tail] = [children[0]?.getBoundingClientRect(), children.at(-1)?.getBoundingClientRect()];
+      const what = `${Math.round((tail?.right ?? 0) - (head?.left ?? 0))} in ${box.current.parentElement?.clientWidth}`;
+      // Both arrows take their room, so what decides is the room without them. But with them the strip asks for
+      // more, and can be given more, than it gets without: what it had no room for once it has none for now.
+      const scrolls = arrows ? el.scrollWidth > room + 1 || what === over.current : el.scrollWidth > el.clientWidth + 1;
+      if (!arrows && scrolls) over.current = what;
       const tell = (before: boolean, after: boolean): void => setState((s) => (s.scrolls === scrolls && s.before === before && s.after === after ? s : { scrolls, before, after }));
       // The arrows are drawn first; what is left beside them is the room there is.
       if (!scrolls || !arrows) return tell(false, false);

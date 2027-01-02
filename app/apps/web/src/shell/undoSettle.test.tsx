@@ -50,9 +50,26 @@ describe("settleForHistory", () => {
     release("h1");
     await new Promise((r) => setTimeout(r, 5));
     expect(done).toBe(false);
-    s.setState((x) => ({ ...x, project: { ...x.project, snapshot: { evaluated: { model_hash: "h1" }, files: {} } as never } }));
+    s.setState((x) => ({ ...x, project: { ...x.project, snapshot: { evaluated: { model_hash: "h1" }, files: {}, history: { steps: [] } } as never } }));
     await vi.waitFor(() => expect(done).toBe(true));
     await expect(settle).resolves.toBe(true);
+  });
+
+  it("waits for a write on its way that leaves the rocket as it was, which shows only as a step", async () => {
+    resetDirtyFields();
+    const s = store();
+    const at = (...seqs: number[]) => s.setState((x) => ({ ...x, project: { ...x.project, snapshot: { evaluated: { model_hash: "h1" }, files: {}, history: { steps: seqs.map((seq) => ({ seq })) } } as never } }));
+    at(1);
+    let land: () => void = () => undefined;
+    void trackWrite(new Promise<void>((r) => (land = r)));
+    let done: boolean | null = null;
+    const settle = settleForHistory(s, "undo").then((v) => (done = v));
+    land();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(done).toBeNull();
+    at(1, 2);
+    await settle;
+    expect(done).toBe(true);
   });
 
   it("does not wait on the mirror for a write that failed: nothing landed, so nothing is coming", async () => {
@@ -169,7 +186,14 @@ describe("Cmd-Z in the shell", () => {
     document.body.replaceChildren();
   });
 
-  function setup(onError?: (message: string) => void) {
+  const show = (s: AppStore, hash: string, steps: readonly unknown[]) =>
+    s.setState((x) => {
+      const old = x.project.snapshot!;
+      return { ...x, project: { ...x.project, snapshot: { ...old, evaluated: { ...old.evaluated, model_hash: hash }, history: { ...old.history, steps: [...steps] } } as never } };
+    });
+
+  /** `answer`: what a restore comes back with. A store that is not connected to its client has no write of its own on the way. */
+  function setup(onError?: (message: string) => void, answer: (version: string) => unknown = () => ({ model_hash: new MockRpc().snapshot().evaluated!.model_hash })) {
     const s = createAppStore();
     const snapshot = new MockRpc().snapshot();
     const history = { ...snapshot.history, steps: [{ seq: 1, title: "One", tool: "model_patch" }, { seq: 2, title: "Two", tool: "model_patch" }] };
@@ -177,7 +201,10 @@ describe("Cmd-Z in the shell", () => {
     const restores: string[] = [];
     const client = {
       call: (method: string, params: { version?: string }) => {
-        if (method === "history.restore") restores.push(params.version ?? "");
+        if (method === "history.restore") {
+          restores.push(params.version ?? "");
+          return Promise.resolve(answer(params.version ?? ""));
+        }
         if (method === "project.list") return Promise.resolve({ projects: [] });
         return Promise.resolve({});
       },
@@ -200,6 +227,24 @@ describe("Cmd-Z in the shell", () => {
     await vi.waitFor(() => expect(restores).toEqual(["step:1"]));
   });
 
+  it("is the open sketch's: its buttons are on by what was drawn and not by the history", async () => {
+    const { s, restores } = setup();
+    const button = (k: string) => document.querySelector<HTMLButtonElement>(`[data-testid="header.${k}"]`)!;
+    const fields = { on: { plane: "xy" }, entities: [], constraints: [], dimensions: [], shapes: [] };
+    const sketch = (over: object) => act(() => s.setState((x) => ({ ...x, ui: { ...x.ui, page: "parts" }, parts: { ...x.parts, sketch: { part: "plate", feature: null, fields, past: [], future: [], stale: false, working: false, saving: false, ...over } as never } })));
+    sketch({});
+    // The history has a step to go back to, and the sketch has none.
+    expect([button("undo").disabled, button("redo").disabled]).toEqual([true, true]);
+    sketch({ past: [fields], future: [fields] });
+    expect([button("undo").disabled, button("redo").disabled]).toEqual([false, false]);
+    expect(button("undo").title).toContain("the last change to the sketch");
+    sketch({ past: [fields], saving: true });
+    expect(button("undo").disabled).toBe(true);
+    act(() => s.setState((x) => ({ ...x, parts: { ...x.parts, sketch: null } })));
+    expect(button("undo").title).toContain("Step 01");
+    expect(restores).toEqual([]);
+  });
+
   it("does nothing behind an open dialog", async () => {
     const { restores } = setup();
     const box = document.createElement("div");
@@ -217,6 +262,41 @@ describe("Cmd-Z in the shell", () => {
     await cmdZ();
     await vi.waitFor(() => expect(notices.join()).toMatch(/press Undo again/i), { timeout: 3000 });
     expect(restores).toEqual([]);
+  });
+
+  it("right after another, goes on from where that one went, although its push has not come", async () => {
+    const pushes: (() => void)[] = [];
+    const steps = [{ seq: 1, title: "One", tool: "model_patch" }, { seq: 2, title: "Two", tool: "model_patch" }, { seq: 3, title: "Three", tool: "model_patch" }];
+    const { s, restores } = setup(undefined, (version) => {
+      const seq = 3 + restores.length;
+      const hash = `h${seq}`;
+      pushes.push(() => {
+        steps.push({ seq, title: `Restore ${version}`, tool: "history_restore" });
+        show(s, hash, steps);
+      });
+      return { model_hash: hash, step: `step:${seq}` };
+    });
+    show(s, "h3", steps);
+    await cmdZ();
+    await vi.waitFor(() => expect(restores).toEqual(["step:2"]));
+    // The history in the window still says that step 2 is the one to go back to.
+    await cmdZ();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(restores).toEqual(["step:2"]);
+    await act(async () => pushes[0]!());
+    await vi.waitFor(() => expect(restores).toEqual(["step:2", "step:1"]));
+  });
+
+  it("waits for the step of a write that left the rocket as it was: the name of a part's feature", async () => {
+    const steps = [{ seq: 1, title: "One", tool: "model_patch" }, { seq: 2, title: "Two", tool: "model_patch" }];
+    const { s, restores } = setup();
+    show(s, "h", steps);
+    s.getState().draft.noteLanded({ model_hash: "h", step: "step:3" });
+    await cmdZ();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(restores).toEqual([]);
+    await act(async () => show(s, "h", [...steps, { seq: 3, title: "Rename", tool: "part_edit" }]));
+    await vi.waitFor(() => expect(restores).toEqual(["step:2"]));
   });
 
   it("with a stale draft, drops it and leaves direct edits working", async () => {

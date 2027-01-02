@@ -105,14 +105,18 @@ export type HistoryMove = "undo" | "redo" | "revert";
 
 /** How long a move waits for the mirror to show the write it just waited for. */
 const MIRROR_WAIT_MS = 1_500;
+/** The same for a step a write said it recorded: it is certain to come, and a rocket with custom parts on a busy machine takes its time. */
+const STEP_WAIT_MS = 10_000;
 
 function mirrorHash(store: Pick<AppStore, "getState">): string | null {
   const snap = store.getState().project.snapshot;
   return snap?.evaluated?.model_hash ?? snap?.files.model_hash ?? null;
 }
 
+const lastStep = (store: Pick<AppStore, "getState">): number => (store.getState().project.snapshot?.history?.steps ?? []).reduce((n, s) => Math.max(n, s.seq), 0);
+
 /** Resolves to whether `ready` said so within the wait: the push of a landed write comes a moment after its answer. */
-function untilMirror(store: AppStore, ready: () => boolean): Promise<boolean> {
+function untilMirror(store: AppStore, ready: () => boolean, ms = MIRROR_WAIT_MS): Promise<boolean> {
   if (ready()) return Promise.resolve(true);
   return new Promise((resolve) => {
     const finish = (caughtUp: boolean) => {
@@ -120,7 +124,7 @@ function untilMirror(store: AppStore, ready: () => boolean): Promise<boolean> {
       off();
       resolve(caughtUp);
     };
-    const timer = setTimeout(() => finish(false), MIRROR_WAIT_MS);
+    const timer = setTimeout(() => finish(false), ms);
     const off = store.subscribe(() => {
       if (ready()) finish(true);
     });
@@ -137,7 +141,7 @@ const BEHIND_WORDS: Record<HistoryMove, { done: string; press: string }> = {
  * Settles the draft before the history moves. Writes already on their way (a
  * blur from clicking Undo starts one) land first, and the mirror catches up
  * with whichever write last answered (even one that answered before this
- * click: its push comes separately), so the target is worked out from the
+ * click: its push comes separately; a restore is such a write too), so the target is worked out from the
  * state the person is undoing. A draft still
  * open after that is one that could not be saved or is out of date: left open
  * across a restore it goes stale and blocks every direct edit, so it is
@@ -150,12 +154,15 @@ const BEHIND_WORDS: Record<HistoryMove, { done: string; press: string }> = {
  */
 export async function settleForHistory(store: AppStore, kind: HistoryMove): Promise<boolean> {
   const before = mirrorHash(store);
+  const last = lastStep(store);
   const writing = writesPending();
   const problems = await settleWrites();
   const hash = await store.getState().draft.settled();
+  // The target is worked out from the steps, and one need not change the model: the name of a part's feature does not.
+  const stepped = await untilMirror(store, () => store.getState().draft.stepDue() === null, STEP_WAIT_MS);
   // A write that failed changed nothing, so no push is coming for it.
-  const caughtUp = hash !== null ? await untilMirror(store, () => mirrorHash(store) === hash) : writing && problems.length === 0 ? await untilMirror(store, () => mirrorHash(store) !== before) : true;
-  if (!caughtUp) {
+  const shown = hash !== null ? await untilMirror(store, () => mirrorHash(store) === hash) : writing && problems.length === 0 ? await untilMirror(store, () => mirrorHash(store) !== before || lastStep(store) !== last) : true;
+  if (!stepped || !shown) {
     const { done, press } = BEHIND_WORDS[kind];
     throw new Error(`The last change has not finished saving, so nothing was ${done}. Press ${press} again in a moment.`);
   }

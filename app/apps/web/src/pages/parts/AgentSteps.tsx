@@ -46,7 +46,9 @@ function useTold(store: AppStore): ReadonlySet<number> {
 export function usePickedUp(store: AppStore, part: string | null): PickedUp | null {
   const history = useAppState(store, (s) => s.project.snapshot?.history ?? null);
   const seen = useAppState(store, (s) => s.parts.seen);
-  return useMemo(() => (part === null || history === null ? null : pickedUp(history, part, seen)), [history, seen, part]);
+  const sizes = useAppState(store, (s) => s.parts.sizes);
+  const units = useAppState(store, (s) => s.ui.units);
+  return useMemo(() => (part === null || history === null ? null : pickedUp(history, part, seen, sizes, units)), [history, seen, sizes, units, part]);
 }
 
 /** The section through what the newest step made, once that shape is on the canvas. */
@@ -124,6 +126,12 @@ function StepCard({ store, of: { step, record, newest }, doc, open, picture }: {
           <div className="rw-agent-step__picture">
             <Section of={picture} name={doc.name} />
             <span>{sectionText(picture, units)}</span>
+            {picture.lines.some((l) => l.own) && (
+              <span className="rw-agent-section__key" data-testid="parts.agent-section.key">
+                <i aria-hidden />
+                What this step made or changed
+              </span>
+            )}
           </div>
         )}
         {record?.problems != null && <Row id="problems" title="New issues" text={failed ? record.problems.map((p) => p.message).join(" ") : "None"} />}

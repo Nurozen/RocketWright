@@ -30,6 +30,7 @@ import {
   projectFraction,
   type Vec3,
 } from "./registry.ts";
+import type { Pose } from "./framing.ts";
 
 const repo = new URL("../../../../../", import.meta.url);
 const glbBytes = readFileSync(new URL("app/apps/web/public/fixtures/contract-vehicle.glb", repo));
@@ -291,6 +292,21 @@ describe("framing presets", () => {
       expect(ang).toBeCloseTo(p.axisTiltDeg, 6);
       const d = pose.right[0] * pose.up[0] + pose.right[1] * pose.up[1] + pose.right[2] * pose.up[2];
       expect(d).toBeCloseTo(0, 9);
+    }
+  });
+
+  it("fits a long part that is seen from its end, wherever most of its points are", () => {
+    const pose: Pose = { back: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0] };
+    const fit = { x0: 0.08, y0: 0.06, x1: 0.92, y1: 0.86 };
+    const block = (l: number, w: number, h: number): Vec3[] => [0, l].flatMap((x) => [0, h].flatMap((y) => [-w / 2, w / 2].map((z): Vec3 => [x, y, z])));
+    // The rounds of a plate's far corners: small, and most of what there is.
+    const rounds = Array.from({ length: 200 }, (_, i): Vec3 => [5 * Math.sin(i), 1.5, 29 - 5 * Math.cos(i)]);
+    for (const points of [block(150, 58, 3), [...block(150, 58, 3), ...rounds], block(280, 36.5, 36.5), block(900, 40, 40)]) {
+      const { bounds: b, position } = fitCamera(points, pose, 24, 893 / 692, fit);
+      expect(position[0]).toBeGreaterThan(Math.max(...points.map((p) => p[0])));
+      expect((b.x0 + b.x1) / 2).toBeCloseTo(0.5, 6);
+      expect((b.y0 + b.y1) / 2).toBeCloseTo(0.46, 6);
+      expect(Math.max((b.x1 - b.x0) / (fit.x1 - fit.x0), (b.y1 - b.y0) / (fit.y1 - fit.y0))).toBeCloseTo(1, 6);
     }
   });
 

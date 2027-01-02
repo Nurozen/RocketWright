@@ -8,11 +8,11 @@
  * before (`noticed`). What neither tells stays unmarked; a feature is never
  * guessed to be the agent's.
  */
-import type { HistoryStep, PartStepRecord, PartWriting, Revision, schema, WithPartSteps } from "@rw/contracts";
+import type { HistoryStep, PartStepRecord, PartStepSize, PartStepValue, PartWriting, Revision, schema, WithPartSteps } from "@rw/contracts";
 import { restoreTarget } from "../../shell/undo.ts";
 import type { DeepReadonly, Units } from "../../state/index.ts";
 import type { PartDoc, PartFeature } from "./model.ts";
-import { lengthText, volumeText } from "./partUnits.ts";
+import { angleText, lengthText, volumeText } from "./partUnits.ts";
 
 export type Step = DeepReadonly<HistoryStep & WithPartSteps>;
 type History = { readonly steps: readonly Step[]; readonly revisions: readonly DeepReadonly<Revision>[] } | null | undefined;
@@ -40,7 +40,14 @@ export function recordOf(step: Step, part: string, seen: SeenSteps): DeepReadonl
 
 // ---- whose each feature is ----------------------------------------------------------
 
-type Author = "agent" | "person";
+export type Author = "agent" | "person";
+
+/** Going back to a snapshot is the person's wish and nobody's work on the part: whose the features in it are, the step does not say. */
+const fromSnapshot = (step: Step): boolean => step.tool === "snapshot_restore";
+
+/** Whose work on a part the step is; null when nobody can tell. Not to be asked of a step that goes back to another (`restoreTarget`). */
+export const authorOf = (step: Step): Author | null => (fromSnapshot(step) ? null : byAgent(step) ? "agent" : "person");
+
 interface Made {
   by: Author | null;
   /** Who changed it last. */
@@ -66,7 +73,7 @@ export function agentMarks(history: History, part: string, seen: SeenSteps, feat
       const rec = recordOf(step, part, seen);
       if (back !== null) now = at.get(back) ?? { of: new Map(), rest: null };
       else {
-        const author: Author = byAgent(step) ? "agent" : "person";
+        const author = authorOf(step);
         const file = step.files.find((f) => f.path === `parts/${part}.part.toml`);
         const was: Work = now ?? { of: new Map(), rest: file?.status === "A" ? author : null };
         now = rec === null ? unsaid(was, author) : told(was, author, rec);
@@ -83,12 +90,12 @@ export function agentMarks(history: History, part: string, seen: SeenSteps, feat
 }
 
 /** A step that does not say what it changed: what another author had may be theirs now, or not. */
-function unsaid(was: Work, author: Author): Work {
+function unsaid(was: Work, author: Author | null): Work {
   if (was.rest === author && [...was.of.values()].every((m) => m.last === author)) return was;
   return { of: new Map([...was.of].map(([id, m]) => [id, { by: m.by, last: m.last === author ? author : null }])), rest: was.rest === author ? author : null };
 }
 
-function told(was: Work, author: Author, rec: DeepReadonly<PartStepRecord>): Work {
+function told(was: Work, author: Author | null, rec: DeepReadonly<PartStepRecord>): Work {
   const of = new Map(was.of);
   for (const f of rec.features) {
     if (f.change === "added") of.set(f.id, { by: author, last: author });
@@ -139,10 +146,63 @@ export function noticed(was: Seen, doc: PartDoc, history: History, seen: SeenSte
   return { step: last.seq, record: { part: doc.part, features: changesBetween(was.doc, doc).filter((f) => !later.has(f.id)) } };
 }
 
+/** The one number a step changed of a feature, as the document writes it: `15 mm`. */
+export interface Resized {
+  was: string;
+  now: string;
+}
+/** The numbers the page saw change, by step (`step:4`) and then by feature. A step's record has none of them. */
+export type SeenSizes = Readonly<Record<string, Readonly<Record<string, Resized>>>>;
+
+const QUANTITY = /^-?\d+(\.\d+)?( ?(mm|cm|m|in|deg|°))?$/;
+type Item = Readonly<Record<string, unknown>>;
+
+/** The number that is all a person would say is other in the feature; null when it is more than one, or something else. */
+export function resized(was: PartFeature, now: PartFeature): Resized | null {
+  // A drawing's points move with its dimensions: what was done to it is the dimension.
+  const sizes = (f: PartFeature): Map<string, unknown> =>
+    f.kind === "sketch"
+      ? new Map(((f.fields?.["dimensions"] ?? []) as Item[]).map((d, i) => [String(d["id"] ?? d["name"] ?? i), d["value"]]))
+      : new Map(Object.entries(f.fields ?? {}));
+  if (was.kind !== now.kind || was.name !== now.name || off(was) !== off(now)) return null;
+  const [old, all] = [sizes(was), sizes(now)];
+  const other = [...new Set([...old.keys(), ...all.keys()])].filter((k) => !same(old.get(k), all.get(k)));
+  const [a, b] = [old.get(other[0] ?? ""), all.get(other[0] ?? "")];
+  return other.length === 1 && typeof a === "string" && typeof b === "string" && QUANTITY.test(a) && QUANTITY.test(b) ? { was: a, now: b } : null;
+}
+
+/** What the one step since `was` changed in number; null when there were more, or none. */
+export function sizesSince(was: Seen, doc: PartDoc, history: History): { step: number; sizes: Record<string, Resized> } | null {
+  const [step, ...more] = stepsOn(history, doc.part).filter((s) => s.seq > was.seq);
+  if (step === undefined || more.length > 0) return null;
+  const old = new Map(was.doc.features.map((f) => [f.id, f]));
+  const sizes = Object.fromEntries(
+    doc.features.flatMap((f): [string, Resized][] => {
+      const o = old.get(f.id);
+      const size = o === undefined ? null : resized(o, f);
+      return size === null ? [] : [[f.id, size]];
+    }),
+  );
+  return Object.keys(sizes).length === 0 ? null : { step: step.seq, sizes };
+}
+
 /** What the person did to the part that the agent then went on from. */
 export interface PickedUp {
   step: Step;
   features: DeepReadonly<PartStepRecord>["features"];
+  /** The parameters, where no feature was changed itself. */
+  params?: readonly string[];
+  /** The number that was changed, where it is one and is known. */
+  size?: Resized;
+}
+
+/** The one size of a record, in the project's units; null for none, several, or an expression that came to nothing. */
+function saidSize(sizes: DeepReadonly<PartStepSize[]> | undefined, units: Units): Resized | null {
+  const [s, ...more] = sizes ?? [];
+  if (s === undefined || more.length > 0) return null;
+  const text = ({ value: v }: DeepReadonly<PartStepValue>): string | null => (v == null ? null : s.kind === "length" ? lengthText(v, units) : s.kind === "angle" ? angleText(v) : String(Number(v.toFixed(4))));
+  const [was, now] = [text(s.from), text(s.to)];
+  return was === null || now === null ? null : { was, now };
 }
 
 /**
@@ -150,22 +210,38 @@ export interface PickedUp {
  * nothing has since. What they only added counts where the agent had already
  * been at work: before that there was nothing of the agent's to change.
  */
-export function pickedUp(history: History, part: string, seen: SeenSteps): PickedUp | null {
+export function pickedUp(history: History, part: string, seen: SeenSteps, sizes: SeenSizes = {}, units: Units = "mm"): PickedUp | null {
   const steps = stepsOn(history, part);
   const at = steps.findLastIndex((s) => !byAgent(s));
   const step = steps[at];
-  if (step?.origin !== "ui" || at === steps.length - 1 || restoreTarget(step, history?.revisions ?? []) !== null) return null;
-  const all = (recordOf(step, part, seen)?.features ?? []).filter((f) => f.change !== "rebuilt" && f.change !== "moved");
+  if (step?.origin !== "ui" || at === steps.length - 1 || fromSnapshot(step) || restoreTarget(step, history?.revisions ?? []) !== null) return null;
+  const record = recordOf(step, part, seen);
+  const all = (record?.features ?? []).filter((f) => f.change !== "rebuilt" && f.change !== "moved");
   const changed = all.filter((f) => f.change !== "added");
   const features = changed.length > 0 ? changed : steps.slice(0, at).some(byAgent) ? all : [];
-  return features.length === 0 ? null : { step, features };
+  const params = record?.params ?? [];
+  if (features.length === 0) {
+    if (params.length === 0) return null;
+    const size = saidSize(params, units);
+    return { step, features, params: params.map((p) => p.name), ...(size === null ? {} : { size }) };
+  }
+  // The session's word; of a step it says no sizes of, what the page saw.
+  const [only] = features;
+  const size = features.length > 1 ? null : only!.sizes === undefined ? sizes[stepKey(step.seq)]?.[only!.id] : saidSize(only!.sizes, units);
+  return { step, features, ...(size == null ? {} : { size }) };
 }
 
-/** "You changed Wire hole position" */
-export function pickedUpText({ features }: PickedUp): string {
-  const [first, ...rest] = features;
-  const verb = { added: "added", changed: "changed", deleted: "deleted" }[first!.change as string] ?? "changed";
-  return `You ${verb} ${first!.name}${rest.length === 0 ? "" : ` and ${rest.length} more`}`;
+/** "from 15 to 23 mm", and both units where they are not the same. */
+export function sizeText({ was, now }: Resized): string {
+  const unit = (s: string): string => s.replace(/^-?[\d.,]+ ?/, "");
+  return `from ${unit(was) === unit(now) ? was.slice(0, was.length - unit(was).length).trimEnd() : was} to ${now}`;
+}
+
+/** "You changed Wire hole position", and "…, from 15 to 23 mm" where that is all it was. */
+export function pickedUpText({ features, params = [], size }: PickedUp): string {
+  const [first, ...rest] = [...features.map((f) => f.name), ...params];
+  const verb = { added: "added", changed: "changed", deleted: "deleted" }[features[0]?.change as string] ?? "changed";
+  return `You ${verb} ${first!}${rest.length === 0 ? "" : ` and ${rest.length} more`}${size === undefined ? "" : `, ${sizeText(size)}`}`;
 }
 
 type Problems = NonNullable<PartStepRecord["problems"]>;

@@ -119,7 +119,7 @@ for (const size of SIZES) {
     const fit = await localRow.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
     test.info().annotations.push({ type: "local tab row", description: `${fit.scroll} px of tabs in ${fit.client} px` });
     const labels = await page.getByTestId("workspace.local-tab").allTextContents();
-    expect(labels).toEqual(["Assembly", "Components", "Configurations", "Fabricate"]);
+    expect(labels).toEqual(["Assembly", "Components", "Parts", "Configurations", "Fabricate"]);
     for (const label of labels) await clickLocal(page, label);
     // Fabricate's panel now covers the chat pane: the row is still whole, and every tab still takes a click.
     await expect(page.getByTestId("fabricate.panel")).toBeVisible();

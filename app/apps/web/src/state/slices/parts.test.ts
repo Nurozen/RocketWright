@@ -2,6 +2,7 @@
 import type { schema } from "@rw/contracts";
 import { describe, expect, it } from "vitest";
 import { entry, fakeSession, partsStore, plate, refused, took } from "../../pages/parts/fixtures.ts";
+import { RpcCallError } from "../rpc.ts";
 import type { AppStore } from "../store.ts";
 
 /** A project whose list and documents the edits change. */
@@ -51,6 +52,30 @@ describe("reading", () => {
     slice(store).selectFeature("f1");
     slice(store).show("sled");
     expect(slice(store).feature).toBeNull();
+  });
+
+  it("does not read a document again that the list says is as it was read", async () => {
+    let row: Partial<schema.PartEntry> = { revision: "r1", state: "pending" };
+    let doc: Partial<schema.PartGetOut> = { state: "pending", meshes: [] };
+    const { client, sent } = fakeSession({ "part.list": () => ({ parts: [entry("plate", row)] }), "part.get": () => plate(doc), "part.names": () => ({ part: "plate", revision: "r1", total: 0, names: [] }) });
+    const store = await partsStore(client);
+    const gets = () => sent.filter((s) => s.method === "part.get").length;
+    const read = async (more: { row?: Partial<schema.PartEntry>; doc?: Partial<schema.PartGetOut> } = {}) => {
+      row = { ...row, ...more.row };
+      doc = { ...doc, ...more.doc };
+      await slice(store).refresh();
+      return gets();
+    };
+    expect([await read(), await read()]).toEqual([1, 1]);
+    // Built since, and then with no mesh at hand until one was made, then changed, then looked at by another CAD version.
+    expect(await read({ row: { state: "current" }, doc: { state: "current" } })).toBe(2);
+    expect(await read({ doc: { meshes: [{ body: "f4", key: "k", bytes: 1 }] } })).toBe(3);
+    expect(await read()).toBe(3);
+    expect(await read({ row: { revision: "r2" }, doc: { revision: "r2" } })).toBe(4);
+    const upgrade = { built_with: "a", now: "b", result: "waiting" } as const;
+    expect(await read({ row: { upgrade }, doc: { upgrade } })).toBe(5);
+    expect(await read()).toBe(5);
+    expect(await read({ row: { upgrade: { ...upgrade, result: "agrees" } } })).toBe(6);
   });
 
   it("shows the later of two answers, whichever arrives last", async () => {
@@ -114,6 +139,26 @@ describe("editing", () => {
     expect(slice(store)).toMatchObject({ open: "tail_block_2", busy: false, problem: null });
   });
 
+  it("opens the new part though news of it had the list read again meanwhile", async () => {
+    const waiting: (() => void)[] = [];
+    const world = { parts: [entry("plate")] };
+    const { client } = fakeSession({
+      "part.list": () => new Promise((r) => waiting.push(() => r({ parts: world.parts }))),
+      "part.get": ({ part }) => plate({ part: part as string }),
+      "part.edit": () => ((world.parts = [entry("plate"), entry("clip")]), took()),
+    });
+    const store = await partsStore(client);
+    void slice(store).refresh();
+    waiting[0]!();
+    await settled();
+    void slice(store).create("Clip");
+    await settled();
+    void slice(store).refresh();
+    for (const answer of waiting.slice(1).toReversed()) answer();
+    await settled();
+    expect(slice(store)).toMatchObject({ open: "clip", doc: { part: "clip" } });
+  });
+
   it("renames, and sends nothing when the name is the same", async () => {
     const { client, edits } = project();
     const store = await partsStore(client);
@@ -162,12 +207,44 @@ describe("editing", () => {
     expect(slice(store).problem).toBeNull();
   });
 
+  it("does not take an edit for written that another program's save came before, and reads the part again", async () => {
+    const { client, world, sent } = project();
+    const store = await partsStore(client);
+    await slice(store).refresh();
+    world.edit = () => ({ applied: false, summary: "parts/plate.part.toml was saved by another program while this was written. Read the part again (part_get) and send the edit once more.", step: "step:4", model_hash: "h2" });
+    const lists = () => sent.filter((s) => s.method === "part.list").length;
+    const before = lists();
+    expect(await slice(store).rename("plate", "Lid")).toBe(false);
+    expect(slice(store).problem).toEqual({ title: "The part was not renamed", messages: [expect.stringContaining("Another program saved the part's file")], hint: "Look at the part as it is now, and make the change again." });
+    expect(await slice(store).setParam("plate", "width", "54 mm")).toContain("Another program saved");
+    expect(lists()).toBe(before + 2);
+    // Nor is the feature's change, which goes by another way.
+    expect(await slice(store).renameFeature("f4", "Base")).toBe(false);
+    expect(slice(store).problem).toMatchObject({ title: "The feature was not renamed", messages: [expect.stringContaining("Another program saved")] });
+  });
+
+  it("says of a file with mistakes in it which it is, what they are, and what waits for it", async () => {
+    const { client, world } = project();
+    const store = await partsStore(client);
+    await slice(store).refresh();
+    world.edit = () => {
+      throw new RpcCallError("api_error", "parts/plate.part.toml has errors, so it cannot be changed; nothing is written", { code: "invalid_input", message: "", hint: "mend the file; project_validate lists what is wrong and where", diagnostics: [{ code: "RW-E001", severity: "error", message: "expected a name", line: 4 }] });
+    };
+    expect(await slice(store).rename("plate", "Lid")).toBe(false);
+    expect(slice(store).problem).toEqual({ title: "The part was not renamed", messages: ["`parts/plate.part.toml` has errors, so it cannot be changed.", "Line 4: expected a name."], hint: expect.stringContaining("Mend the file") });
+    world.edit = () => {
+      throw new RpcCallError("api_error", "`parts/plate.part.toml` was changed on disk and is not read yet, because `sims.toml` has errors; nothing is written", { code: "conflict", message: "", hint: "mend `sims.toml` first (project_validate lists what is wrong and where), then read the project again" });
+    };
+    expect(await slice(store).rename("plate", "Lid")).toBe(false);
+    expect(slice(store).problem).toMatchObject({ messages: ["`parts/plate.part.toml` was changed on disk and is not read yet, because `sims.toml` has errors. Nothing was written."], hint: "Mend `sims.toml` first." });
+  });
+
   it("changes a parameter, and hands back why a value was not taken", async () => {
     const { client, world, edits } = project();
     const store = await partsStore(client);
     await slice(store).refresh();
     expect(await slice(store).setParam("plate", "width", "54 mm")).toBeNull();
-    expect(edits()).toEqual([{ projectId: "p", part: "plate", ops: [{ op: "set_param", name: "width", value: "54 mm" }], label: "Set width to 54 mm" }]);
+    expect(edits()).toEqual([{ projectId: "p", part: "plate", ops: [{ op: "set_param", name: "width", value: "54 mm" }], label: "Set width to 54 mm", if_revision: "r1" }]);
     world.edit = () => refused(["`params.nope` is not a parameter"]);
     expect(await slice(store).setParam("plate", "width", "= params.nope")).toBe("`params.nope` is not a parameter");
     // The row says it; no banner does.

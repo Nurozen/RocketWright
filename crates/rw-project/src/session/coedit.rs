@@ -143,9 +143,9 @@ impl Session {
             return None;
         }
         if !copies.has(ctx.thread.as_deref(), turn) {
-            let step = self.steps().ok().and_then(|s| Some(s.last()?.seq));
+            let step = self.steps().ok().and_then(|mut s| s.pop());
             let taken = layout::read_project(&self.root)
-                .and_then(|files| copies.take(&files, ctx.thread.as_deref(), turn, step));
+                .and_then(|files| copies.take(&files, ctx.thread.as_deref(), turn, step.as_ref()));
             if let Err(e) = taken {
                 return Some(format!(
                     "no copy of the project from before this turn could be kept ({e}); the design history has every step"
@@ -178,6 +178,14 @@ impl Session {
                 "snapshot_list has the copies there are",
             )
         })
+    }
+
+    /// The step the copy `id` was taken after, if it is one of this history's:
+    /// after a history was deleted, another step has the number.
+    fn copied_after(&self, id: &str) -> Option<u32> {
+        let commit = self.coedit.copies.as_ref()?.taken_after(id)?;
+        let steps = self.steps().ok()?;
+        steps.iter().find(|s| s.id == commit).map(|s| s.seq)
     }
 
     /// The sources of a copy, and what is said of those that did not parse
@@ -249,6 +257,7 @@ impl Session {
             dry_run: i.dry_run,
             journal: true,
             parts: parts::PartRules::Restore,
+            copied_after: self.copied_after(&i.id),
             ..CommitOptions::default()
         };
         let done = self.commit_with(next, writes, ctx, Some("snapshot_restore"), title, options);

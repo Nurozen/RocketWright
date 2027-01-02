@@ -7088,6 +7088,15 @@
           },
           "description": "What the step did to the custom parts it changed. Not in the answer of\n`history_list`, which names their files; `history_show` has it."
         },
+        "copied_after": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Of a step that puts back the copy from before an agent's turn: the step\nafter which the copy was taken. The files are as that step left them, but\nfor those the restore warned of. Absent when the copy does not say, or\nwhen that step is not in this history."
+        },
         "model_hash": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"

@@ -60,6 +60,7 @@ describe("the looks of the view", () => {
     const onLook = await show({ look: "night", brightness: 0.7 });
     expect(look()).toBe("night");
     const slider = q("brightness-bar.value") as HTMLInputElement;
+    expect(slider.labels![0]!.textContent).toBe("Light brightness");
     expect([slider.value, slider.getAttribute("aria-valuetext")]).toEqual(["70", "70%"]);
     expect(document.getElementById(slider.getAttribute("aria-describedby")!)!.textContent).toBe("A picture, not a brightness calculation");
     await act(async () => {

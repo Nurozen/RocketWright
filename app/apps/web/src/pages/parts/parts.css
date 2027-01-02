@@ -403,35 +403,37 @@
   min-height: 130px;
 }
 
-/* A short window: the rows and heads sit closer, so more of what was built is in sight. */
+/* The rows and heads sit close, so that a part of some size has all it is made of in sight. */
+.rw-rail:has(.rw-parts-rail) .rw-rail__threads {
+  padding-block: 8px;
+}
+
+.rw-rail:has(.rw-parts-rail) .rw-thread {
+  height: 32px;
+}
+
+.rw-parts-rail .rw-rail__nav {
+  padding-block: 4px;
+}
+
+.rw-parts-rail .rw-rail__nav-head {
+  min-height: 36px;
+}
+
+.rw-parts-rail .rw-parts-rail__foot {
+  min-height: 22px;
+  margin-top: 2px;
+  padding-top: 2px;
+}
+
+.rw-parts-rail .rw-parts-rail__page {
+  height: 22px;
+}
+
+/* A short window: the same of a dialog. */
 @media (max-height: 919.98px) {
-  .rw-rail:has(.rw-parts-rail) .rw-rail__threads {
-    padding-block: 8px;
-  }
-
-  .rw-rail:has(.rw-parts-rail) .rw-thread {
-    height: 32px;
-  }
-
-  .rw-parts-rail .rw-rail__nav {
-    padding-block: 4px;
-  }
-
-  .rw-parts-rail .rw-rail__nav-head {
-    min-height: 36px;
-  }
-
-  .rw-parts-rail .rw-feature-row {
-    min-height: 28px;
-  }
-
   .rw-parts-rail .rw-feature-row__message {
     margin-bottom: 3px;
-  }
-
-  .rw-parts-rail .rw-rollback {
-    height: 22px;
-    margin-block: 3px;
   }
 
   /* One value is as low as they go before the list gives way. */
@@ -459,16 +461,6 @@
 
   .rw-parts-rail .rw-feature-dialog + .rw-parts-rail__features {
     min-height: 148px;
-  }
-
-  .rw-parts-rail .rw-parts-rail__foot {
-    min-height: 22px;
-    margin-top: 2px;
-    padding-top: 2px;
-  }
-
-  .rw-parts-rail .rw-parts-rail__page {
-    height: 22px;
   }
 }
 
@@ -540,20 +532,21 @@
 .rw-parts-rail__list::after {
   bottom: 0;
   height: 26px;
-  /* With the room the list's end needs to rest on a whole row. */
-  margin-top: calc(var(--rw-rest, 0px) - 26px);
+  /* Under it, the room the list's end needs to rest on a whole row. Over it, that would run into the margin of the bar. */
+  margin: -26px 0 var(--rw-rest, 0px);
   background: linear-gradient(transparent, var(--rw-bg-canvas));
 }
 
 .rw-parts-rail__list[data-more~="before"]::before,
-.rw-parts-rail__list[data-more~="after"]::after {
+.rw-parts-rail__list[data-more~="after"]:not([data-end])::after {
   opacity: 1;
 }
 
+/* As high in every window: a part has more features than the rest of the rail has rows. */
 .rw-feature-row {
   gap: 12px;
   height: auto;
-  min-height: 36px;
+  min-height: 28px;
 }
 
 .rw-feature-row > .rw-icon {
@@ -587,6 +580,17 @@
   white-space: nowrap;
 }
 
+.rw-feature-row__thread {
+  flex: none;
+  margin-left: auto;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-feature-row__thread[data-to-do] {
+  color: var(--rw-warning);
+}
+
 .rw-feature-row__message {
   display: -webkit-box;
   overflow: hidden;
@@ -616,6 +620,7 @@
 }
 
 .rw-params__name {
+  position: relative;
   width: 50%;
   overflow: hidden;
   padding: 0 8px 0 0;
@@ -626,6 +631,62 @@
   vertical-align: top;
   line-height: 32px;
   white-space: nowrap;
+}
+
+/* Over the end of a name that is too long for both. */
+.rw-params__drop {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  color: var(--rw-text-secondary);
+  opacity: 0;
+}
+
+.rw-params__row:hover .rw-params__drop,
+.rw-params__drop:focus-visible {
+  opacity: 1;
+}
+
+.rw-params__drop:hover {
+  color: var(--rw-text-primary);
+}
+
+.rw-params__add {
+  margin-left: auto;
+}
+
+.rw-params__new {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px 8px;
+  margin: 0 12px 10px;
+}
+
+.rw-params__new .rw-params__input {
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  border: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-params__new .rw-params__input:focus {
+  border-color: var(--rw-accent);
+}
+
+.rw-params__new .rw-params__input[aria-invalid="true"] {
+  border-color: var(--rw-danger);
+}
+
+.rw-params__new .rw-params__error {
+  grid-column: 1 / -1;
 }
 
 .rw-params__value {
@@ -760,25 +821,83 @@
   gap: 8px;
   width: max-content;
   max-width: 340px;
+  box-sizing: border-box;
   padding: 7px 11px;
   border: var(--rw-hairline) solid var(--rw-line);
   border-radius: var(--rw-radius-sm);
   background: color-mix(in srgb, var(--rw-bg-canvas) 94%, transparent);
   color: var(--rw-text-primary);
   line-height: 18px;
-  transform: translate(16px, 18px);
 }
 
-.rw-part-picking__tip[data-flip-x="true"] {
-  transform: translate(calc(-100% - 12px), 18px);
+.rw-part-picking__nameless {
+  color: var(--rw-warning);
 }
 
-.rw-part-picking__tip[data-flip-y="true"] {
-  transform: translate(16px, calc(-100% - 12px));
+/* The part's drawings, while a field takes what is drawn. */
+.rw-sketch-picks {
+  --rw-sketch-free: oklch(from var(--rw-series-c) 0.74 0.13 h);
+
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
-.rw-part-picking__tip[data-flip-x="true"][data-flip-y="true"] {
-  transform: translate(calc(-100% - 12px), calc(-100% - 12px));
+.rw-sketch-picks path {
+  fill: none;
+}
+
+.rw-sketch-picks__item {
+  cursor: pointer;
+}
+
+.rw-sketch-picks [data-aside="true"] .rw-sketch-picks__item:not([data-over="true"]) {
+  opacity: 0.35;
+}
+
+.rw-sketch-picks__reach {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+}
+
+circle.rw-sketch-picks__reach {
+  stroke-width: 0;
+  pointer-events: fill;
+}
+
+.rw-sketch-picks__curve {
+  stroke: var(--rw-sketch-free);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.rw-sketch-picks__item[data-construction="true"] .rw-sketch-picks__curve {
+  stroke-dasharray: 6 5;
+}
+
+.rw-sketch-picks__point {
+  fill: var(--rw-bg-canvas);
+  stroke: var(--rw-sketch-free);
+  stroke-width: 2;
+}
+
+.rw-sketch-picks__item:is([data-picked="true"], [data-over="true"]) :is(.rw-sketch-picks__curve, .rw-sketch-picks__point) {
+  stroke: var(--rw-accent);
+  stroke-width: 3;
+}
+
+.rw-part-picking__ring {
+  fill: none;
+  stroke: var(--rw-warning);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.rw-part-picking__ring[data-behind="true"] {
+  stroke-dasharray: 4 3;
 }
 
 .rw-part-picking__lead {
@@ -786,9 +905,26 @@
   stroke-width: 1.25;
 }
 
+/* From the words to what they name, where they stand off it. */
+.rw-part-picking__tie line {
+  stroke: var(--rw-text-primary);
+  stroke-width: 1.25;
+}
+
+.rw-part-picking__tie line[data-under="true"] {
+  stroke: var(--rw-bg-canvas);
+  stroke-width: 3.5;
+}
+
+.rw-part-picking__tie circle {
+  fill: var(--rw-text-primary);
+  stroke: var(--rw-bg-canvas);
+  stroke-width: 1.5;
+}
+
 .rw-part-picking__yours {
   position: absolute;
-  max-width: 320px;
+  max-width: 420px;
   padding: 4px 10px;
   overflow: hidden;
   border: var(--rw-hairline) solid var(--rw-warning);
@@ -1011,15 +1147,22 @@
   opacity: 1;
 }
 
-/* The features that made what is picked. */
-.rw-feature-row[data-made="true"]:not([aria-selected="true"]) {
-  background: color-mix(in srgb, var(--rw-accent-fill) 70%, transparent);
+/* What made what is picked, and what made the thing under the pointer: a tint, as a ring is what has the focus. The chosen row's fill is stronger, and has a bar at its start. It ends short of the row, so that nothing of it is left at the edge of the list by a row that is scrolled away. */
+.rw-feature-row:is([data-made="true"], [data-over="true"]):not([aria-selected="true"]) {
+  --rw-row-tint: color-mix(in srgb, var(--rw-accent) 14%, transparent);
+  background: linear-gradient(var(--rw-row-tint), var(--rw-row-tint)) center / 100% calc(100% - 4px) no-repeat;
+}
+
+.rw-feature-row[data-over="true"]:not([aria-selected="true"]) {
   color: var(--rw-accent);
 }
 
-/* The one that made what is under the pointer. */
-.rw-feature-row[data-over="true"]:not([aria-selected="true"], [data-made="true"]) {
-  background: color-mix(in srgb, var(--rw-accent-fill) 45%, transparent);
+.rw-feature-row:is([data-made="true"], [data-over="true"]):not([aria-selected="true"], [data-rolled="true"]) > .rw-icon:first-child {
+  color: var(--rw-accent);
+}
+
+.rw-parts-rail__page[data-over="true"] {
+  color: var(--rw-accent);
 }
 
 /* ---- the feature list ------------------------------------------------------- */
@@ -1098,6 +1241,11 @@
   color: inherit;
 }
 
+/* A sketch says that it is open by its tag. Amber is for a change that is not applied. */
+.rw-feature-row:is([data-editing="true"], [data-draft="true"]):has(> .rw-feature-row__tag) {
+  color: var(--rw-text-primary);
+}
+
 .rw-feature-row__input {
   width: 100%;
   height: 26px;
@@ -1116,11 +1264,11 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 26px;
-  margin: 4px 10px;
+  height: 22px;
+  margin: 3px 10px;
   padding: 0 10px;
-  border-radius: 13px;
-  background: var(--rw-line);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--rw-text-secondary) 42%, var(--rw-bg-canvas));
   color: var(--rw-text-primary);
   font-size: var(--rw-font-size-secondary);
   cursor: grab;
@@ -1139,13 +1287,17 @@
   white-space: nowrap;
 }
 
+/* With a dialog or a sketch open it stays where it is, and as plain to see. */
 .rw-rollback[aria-disabled="true"] {
-  color: var(--rw-text-secondary);
   cursor: default;
 }
 
+.rw-rollback[aria-disabled="true"] > .rw-icon:first-child {
+  opacity: 0.4;
+}
+
 .rw-rollback:hover:not([aria-disabled="true"]) {
-  background: color-mix(in srgb, var(--rw-line) 70%, var(--rw-text-secondary));
+  background: color-mix(in srgb, var(--rw-text-secondary) 58%, var(--rw-bg-canvas));
 }
 
 .rw-rollback[aria-selected="true"],
@@ -1227,6 +1379,18 @@
   color: var(--rw-accent);
 }
 
+/* As it is there is nothing to apply: what is missing, or does not build, comes first. */
+.rw-feature-dialog:is([data-state="failed"], [data-state="incomplete"]) .rw-feature-dialog__accept {
+  border-color: var(--rw-line);
+  background: none;
+  color: color-mix(in srgb, var(--rw-text-secondary) 70%, transparent);
+}
+
+/* What it holds is on its way, and takes no change until the answer. */
+.rw-feature-dialog[data-saving="true"] :is(.rw-feature-dialog__body, .rw-feature-dialog__cancel) {
+  opacity: 0.55;
+}
+
 .rw-feature-dialog__body {
   display: flex;
   flex: 0 1 auto;
@@ -1285,6 +1449,26 @@
   margin: 0;
   color: var(--rw-text-secondary);
   font-size: var(--rw-font-size-secondary);
+}
+
+.rw-feature-dialog__slow {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-feature-dialog__slow p {
+  margin: 0;
+}
+
+.rw-feature-dialog__slow .rw-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--rw-accent);
 }
 
 .rw-feature-dialog__said {
@@ -1616,14 +1800,13 @@
 
 .rw-part-tool--small {
   min-width: 44px;
-  color: var(--rw-text-secondary);
 }
 
 /* ---- the list of shortcuts ---------------------------------------------------- */
 
 .rw-shortcuts__groups {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px 32px;
 }
 
@@ -1660,8 +1843,14 @@
   color: var(--rw-accent);
 }
 
-.rw-feature-row > .rw-feature-row__agent {
+.rw-feature-row > :is(.rw-feature-row__agent, .rw-feature-row__yours) {
   margin-left: auto;
+}
+
+/* What the person changed and the agent went on from: as the notice and the model have it. */
+.rw-feature-row > .rw-feature-row__yours {
+  flex: none;
+  color: var(--rw-warning);
 }
 
 .rw-feature-row > .rw-feature-row__alert + .rw-feature-row__agent {
@@ -1728,6 +1917,21 @@
 /* The notice alone is a line over the conversation, not a block in front of it. */
 .rw-agent-extras[data-placement="embed"]:has(> .rw-agent-steps:only-child > .rw-agent-picked:only-child) {
   padding: 0 16px 8px;
+}
+
+/* A short window: the conversation under it has the newest step's card, whose title is at its top. */
+@media (max-height: 919.98px) {
+  .rw-agent-extras[data-placement="embed"]:has(> .rw-agent-steps:only-child > .rw-agent-picked:only-child) {
+    padding-bottom: 3px;
+  }
+
+  .rw-agent-extras[data-placement="embed"] > .rw-agent-steps:first-child {
+    margin-top: 3px;
+  }
+
+  .rw-agent-extras .rw-agent-picked {
+    padding-block: 3px;
+  }
 }
 
 .rw-agent-step {
@@ -1836,6 +2040,18 @@
   stroke-width: 2;
 }
 
+.rw-agent-section__key {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rw-agent-section__key > i {
+  width: 16px;
+  height: 2px;
+  background: var(--rw-accent);
+}
+
 .rw-agent-picked {
   display: flex;
   align-items: flex-start;
@@ -1920,4 +2136,86 @@
 .rw-feature-dialog[data-state="stale"] .rw-feature-dialog__accept {
   opacity: 0.4;
   cursor: default;
+}
+
+/* ---- a part another CAD kernel worked out ---------------------------------- */
+
+.rw-part-upgrade {
+  padding: 10px 14px 12px 12px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  color: var(--rw-text-primary);
+}
+
+.rw-part-upgrade p {
+  margin: 0;
+}
+
+.rw-part-upgrade__title {
+  font-weight: 600;
+}
+
+.rw-part-upgrade__changes {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--rw-text-secondary);
+}
+
+.rw-part-upgrade .rw-button {
+  margin-top: 10px;
+  pointer-events: auto;
+}
+
+/* ---- STEP bodies ------------------------------------------------------------ */
+
+.rw-part-bodies__what,
+.rw-part-bodies__none {
+  margin: 0 0 12px;
+  color: var(--rw-text-secondary);
+  line-height: 1.45;
+}
+
+.rw-part-bodies {
+  margin: 0 0 12px;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  list-style: none;
+}
+
+.rw-part-bodies__row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+}
+
+.rw-part-bodies__row + .rw-part-bodies__row {
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-part-bodies__use,
+.rw-part-bodies__size {
+  color: var(--rw-text-secondary);
+}
+
+.rw-part-bodies__use {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-part-bodies__ways {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.rw-part-bodies__note {
+  display: block;
+  margin-top: 4px;
 }

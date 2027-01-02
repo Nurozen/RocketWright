@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rw_api::ProjectCopy;
+use rw_api::{HistoryStep, ProjectCopy};
 use serde::{Deserialize, Serialize};
 
 use crate::layout::{self, DiskProject, sha256_hex};
@@ -32,6 +32,9 @@ struct About {
     /// The project's folder, for a person who looks in here.
     project: String,
     turn: String,
+    /// The commit of [`ProjectCopy::step`]. Older copies have none.
+    #[serde(default)]
+    after: Option<String>,
     #[serde(flatten)]
     copy: ProjectCopy,
 }
@@ -74,13 +77,13 @@ impl Copies {
         self.ids().iter().any(|id| id.ends_with(&mark))
     }
 
-    /// Copies `files`, as they are before `turn` writes.
+    /// Copies `files`, as they are before `turn` writes and after `step`.
     pub(crate) fn take(
         &self,
         files: &DiskProject,
         thread: Option<&str>,
         turn: &str,
-        step: Option<u32>,
+        step: Option<&HistoryStep>,
     ) -> std::io::Result<()> {
         let ts = clock::now().1;
         let when: String = ts.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
@@ -88,11 +91,12 @@ impl Copies {
         let about = About {
             project: self.project.clone(),
             turn: turn.to_owned(),
+            after: step.map(|s| s.id.clone()),
             copy: ProjectCopy {
                 id: id.clone(),
                 ts,
                 thread: thread.map(str::to_owned),
-                step,
+                step: step.map(|s| s.seq),
             },
         };
         let making = self.dir.join(format!("{UNFINISHED}{id}"));
@@ -140,12 +144,22 @@ impl Copies {
     /// The newest first. One that cannot be read is not among them.
     pub(crate) fn list(&self) -> Vec<ProjectCopy> {
         (self.ids().iter().rev())
-            .filter_map(|id| {
-                let text = std::fs::read(self.dir.join(id).join(ABOUT)).ok()?;
-                let about: About = serde_json::from_slice(&text).ok()?;
-                (about.copy.id == *id).then_some(about.copy)
-            })
+            .filter_map(|id| Some(self.about(id)?.copy))
             .collect()
+    }
+
+    /// What is written down of the copy in the folder `id`.
+    fn about(&self, id: &str) -> Option<About> {
+        let text = std::fs::read(self.dir.join(id).join(ABOUT)).ok()?;
+        let about: About = serde_json::from_slice(&text).ok()?;
+        (about.copy.id == *id).then_some(about)
+    }
+
+    /// The commit of the step the copy `id` was taken after.
+    pub(crate) fn taken_after(&self, id: &str) -> Option<String> {
+        // As in [`Copies::read`], an id is never made into a path.
+        let id = self.ids().into_iter().find(|i| i == id)?;
+        self.about(&id)?.after
     }
 
     /// The files of the copy `id`; `None` when there is no such copy.
@@ -178,8 +192,7 @@ mod tests {
         for n in 0..KEPT + 2 {
             let turn = format!("turn {n}");
             assert!(!c.has(Some("t"), &turn));
-            c.take(&files(&turn), Some("t"), &turn, Some(n as u32))
-                .unwrap();
+            c.take(&files(&turn), Some("t"), &turn, None).unwrap();
             assert!(c.has(Some("t"), &turn));
             assert!(!c.has(None, &turn), "another thread's turn");
         }

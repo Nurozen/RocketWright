@@ -9,6 +9,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import type { Hit, PickFilter } from "../../viewport/topoPick.ts";
 import type { ViewPose } from "../../viewport/views.ts";
 import type { Tight } from "./topoWords.ts";
+import { createSketchUi, type SketchUi } from "./sketch/sketchUi.ts";
 
 export type SectionAxis = "x" | "y" | "z";
 
@@ -143,6 +144,8 @@ export interface PartsUi {
   setWhole(whole: Whole | null): void;
   setRenaming(feature: string | null): void;
   setSheet(open: boolean): void;
+  /** Of the sketch that is open. */
+  sketch: SketchUi;
   /** Apart from the rest: it changes with every move of the pointer. */
   hover: { get(): Hover | null; set(hover: Hover | null): void; subscribe(fn: () => void): () => void };
   subscribe(fn: () => void): () => void;
@@ -179,6 +182,7 @@ export function createPartsUi(): PartsUi {
     setWhole: (whole) => set({ whole }),
     setRenaming: (renaming) => set({ renaming }),
     setSheet: (sheet) => set({ sheet }),
+    sketch: createSketchUi(),
     hover: {
       get: () => hover,
       set(next) {

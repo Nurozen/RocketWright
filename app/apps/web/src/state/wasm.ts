@@ -5,7 +5,16 @@
  * the wasm core and the sidecar are the same build. On a mismatch the draft falls back to sidecar dry runs and
  * the UI says why; it never shows a preview from a different core.
  */
-import type { CheckReport, EvaluatedModel, PatchOp, ProjectFiles } from "@rw/contracts";
+import type { CheckReport, EvaluatedModel, PatchOp, ProjectFiles, schema } from "@rw/contracts";
+
+/** `faces`: where faces of the rocket's components are that nothing is mounted on yet, so that the part lock has none of them (`measured` of `component.faces`). */
+export interface PreviewReq {
+  files: ProjectFiles["files"];
+  ops: readonly PatchOp[];
+  faces?: readonly schema.LockedFace[];
+  /** The edits that put in what the session merges from the project's `lib/`, before `ops` (`libraryMaterials.ts`). */
+  library?: readonly PatchOp[];
+}
 
 /** The preview surface the draft slice needs from rw-wasm (IF9 via `@rw/rw-wasm`). */
 export interface PreviewCore {
@@ -14,9 +23,9 @@ export interface PreviewCore {
    * Applies `ops` to the project sources and evaluates (M1.32 `apply_and_eval`).
    * Optional so a core without it previews through sidecar dry runs only.
    */
-  applyAndEval?(req: { files: ProjectFiles["files"]; ops: readonly PatchOp[] }): EvaluatedModel;
+  applyAndEval?(req: PreviewReq): EvaluatedModel;
   /** The same draft with its static check (live CG/CP while editing, M2.9); optional for older cores. */
-  applyAndCheck?(req: { files: ProjectFiles["files"]; ops: readonly PatchOp[] }): { evaluated: EvaluatedModel; check: CheckReport };
+  applyAndCheck?(req: PreviewReq): { evaluated: EvaluatedModel; check: CheckReport };
 }
 
 export type WasmStatus =
@@ -75,11 +84,11 @@ export async function loadDefaultCore(): Promise<PreviewCore> {
  */
 export function fromRwWasm(rw: {
   coreVersion(): string;
-  applyAndEval?: (req: { files: ProjectFiles["files"]; ops: readonly PatchOp[] }) => { evaluated: EvaluatedModel; check?: CheckReport };
+  applyAndEval?: (req: PreviewReq) => { evaluated: EvaluatedModel; check?: CheckReport };
 }): PreviewCore {
   const core: PreviewCore = { coreVersion: () => rw.coreVersion() };
   if (typeof rw.applyAndEval === "function") {
-    const apply = rw.applyAndEval.bind(rw);
+    const apply = ({ library = [], ...req }: PreviewReq) => rw.applyAndEval!({ ...req, ops: [...library, ...req.ops] });
     core.applyAndEval = (req) => apply(req).evaluated;
     core.applyAndCheck = (req) => {
       const d = apply(req);

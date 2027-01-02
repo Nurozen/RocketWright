@@ -49,7 +49,7 @@ const CUT_GLASS = { color: [0.62, 0.86, 0.92], face: 0.03, edge: 0.4, falloff: 3
  * line where the wall turns away. Its ends have none: they are ring faces a
  * fraction of a pixel wide against the next part, and drew a row of dots there.
  */
-const LIT_GLASS = { face: 0.004, edge: 0.7, falloff: 6, ends: 0 } as const;
+const LIT_GLASS = { face: 0.012, edge: 0.9, falloff: 4, ends: 0 } as const;
 
 /** A window's light along a clear wall, on both its sides, where it is turned this much toward the eye: without one a wall with nothing behind it is only dark. */
 const SHEEN = { at: 0.5, wide: 0.075, strength: 0.2 } as const;
@@ -103,7 +103,7 @@ export function placingLight(root: THREE.Object3D, on: boolean): void {
 }
 
 /** How much deeper: 1 leaves the colour as it is. */
-export const DEEPER = 5;
+export const DEEPER = 4;
 
 /**
  * The colour of a light where there is no other to see by. A warm white lamp is

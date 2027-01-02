@@ -28,5 +28,6 @@ export default defineConfig({
   },
   optimizeDeps: { exclude: ["@rw/rw-wasm", "manifold-3d"] },
   server: { host: "127.0.0.1" },
-  test: { setupFiles: ["./src/testing/setup.ts"] },
+  // Dates are shown by the clock of the machine: the tests' machine is in UTC.
+  test: { setupFiles: ["./src/testing/setup.ts"], env: { TZ: "UTC" } },
 });

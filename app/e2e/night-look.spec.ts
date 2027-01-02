@@ -178,6 +178,9 @@ test("the strips light what is next to them, warm and fading", async ({ page }) 
     const levels = patches.map(level);
     expect(levels[0], `${levels}`).toBeGreaterThan(1.25 * levels[2]!);
     expect(levels[1], `${levels}`).toBeGreaterThan(levels[2]!);
+    // Lit, and not only tinted, at the rim; most of that is gone half a tube on.
+    expect(levels[0], `${levels}`).toBeGreaterThan(130);
+    expect(levels[0], `${levels}`).toBeGreaterThan(1.5 * levels[2]!);
     expect(patches[0]!.r, JSON.stringify(patches[0])).toBeGreaterThan(1.05 * patches[0]!.b);
     console.log(`the light along the body: ${levels.map((l) => l.toFixed(0)).join(", ")}, ${(patches[0]!.r / patches[0]!.b).toFixed(2)} red over blue`);
   }

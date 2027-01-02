@@ -67,17 +67,17 @@ test("features are rolled back, changed with a preview, moved and renamed, and o
   await radius.fill(real ? "1.5 mm" : "12 mm");
   await expect(dialog).toHaveAttribute("data-state", "failed", SLOW);
   const said = page.getByTestId("parts.dialog.said");
-  await expect(said).toContainText(real ? /Too large: “Wall tops, inside” leaves 1 mm of the top face\. Use 0\.9\d* mm, which builds/ : /10 mm/);
+  await expect(said).toContainText(real ? /Too large: “Wall tops, inside” leaves 1 mm of the top face\. Use 1 mm, which builds/ : /10 mm/);
   // The view shows the one that builds, and says which it is, on the tag too; the stand-in names none, and has no edge to put a tag at.
   await expect(page.getByTestId("parts.view")).toHaveAttribute("data-showing", real ? "would" : "before", SLOW);
-  await expect(page.getByTestId("parts.view.preview")).toHaveText(real ? /Preview at 0\.9\d* mm · not applied/ : "Preview · not applied");
-  if (real) await expect(page.getByTestId("parts.handle.tag")).toHaveText(/^R 0\.9\d* mm$/);
+  await expect(page.getByTestId("parts.view.preview")).toHaveText(real ? "Preview at 1 mm · not applied" : "Preview · not applied");
+  if (real) await expect(page.getByTestId("parts.handle.tag")).toHaveText("R 1 mm");
   await expect(page.getByTestId("parts.rollback")).toBeInViewport({ ratio: 0.9 });
   await expect(said).not.toContainText(/`|part_edit|\bf\d+[:/]/);
   if (real) {
     await page.getByTestId("parts.dialog.fix").click();
     await expect(dialog).toHaveAttribute("data-state", "ready", SLOW);
-    await expect(radius).toHaveValue(/^0\.9\d* mm$/);
+    await expect(radius).toHaveValue("1 mm");
   }
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
@@ -148,4 +148,33 @@ test("features are rolled back, changed with a preview, moved and renamed, and o
   await expect(row(page, "Fillet edges")).toHaveAttribute("data-status", "suppressed", SLOW);
   await undo.click();
   await expect(row(page, "Fillet edges")).toHaveAttribute("data-status", "ok", SLOW);
+});
+
+test("the list comes to rest at its end on a whole row, at every height it can have", async ({ page }) => {
+  test.slow();
+  await openPart(page, night.aux, "sled");
+  const restless = await page.evaluate(async () => {
+    const list = document.querySelector<HTMLElement>(".rw-parts-rail__list")!;
+    const rail = document.querySelector<HTMLElement>(".rw-parts-rail")!;
+    const tall = rail.getBoundingClientRect().height;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const out: string[] = [];
+    rail.style.flex = "none";
+    // A row's height, a pixel at a time.
+    for (let less = 1; less <= 37; less++) {
+      rail.style.height = `${tall - less}px`;
+      await wait(50);
+      list.scrollTop = list.scrollHeight;
+      await wait(100);
+      const seen = new Set<string>();
+      for (let i = 0; i < 5; i++) {
+        await wait(17);
+        const rows = [...list.querySelectorAll<HTMLElement>(".rw-feature-row")].map((r) => r.offsetTop - list.scrollTop);
+        seen.add(String(rows.find((y) => y >= -2)));
+      }
+      if (seen.size > 1 || Number([...seen][0]) > 2) out.push(`${less} px less: the first whole row at ${[...seen].join(", ")}`);
+    }
+    return out;
+  });
+  expect(restless).toEqual([]);
 });

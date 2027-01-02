@@ -42,6 +42,10 @@
  * `sidecar` field names (`chooseSidecar`), and native save and folder dialogs
  * answer into a hidden save folder (`--hidden-save-dir`, `RW_BAR_SAVE_DIR`).
  *
+ * `--size 1280x800` (the script's own argument; surfaces only) captures a
+ * surface in a window of that size, into `<out>/<surface>-1280x800/` and with
+ * no packet: the mockups are for 1536x1024.
+ *
  * The Makefile builds the web bundle and the sidecar (`RW_SIDECAR_BIN`) first.
  * Exit 1 when any gated row fails or a capture script fails; exit 3 when the
  * only shortfall is a surface that is not built yet (or, with
@@ -145,6 +149,11 @@ export function desktopArgs(page: PageId, outDir: string, live: { project: strin
   return [join(DESKTOP, "src/main.ts"), ...(live === null ? [] : ["--project", live.project, "--drive", live.drive, "--timeout-ms", "120000"]), ...renderArgs(outDir, `page=${page}`)];
 }
 
+export interface WindowSize {
+  width: number;
+  height: number;
+}
+
 /** Where `s-*` capture scripts live. A surface is built when its script exists. */
 export const SURFACE_CAPTURE_DIR = join(REPO_ROOT, "app/e2e/capture/surfaces");
 
@@ -161,11 +170,12 @@ export function surfaceScript(id: SurfaceId, dir = SURFACE_CAPTURE_DIR): string 
  * the sample open (`project`). `saves`: the hidden window answers save and
  * folder dialogs into this folder instead of cancelling (an export writes there).
  */
-export function surfaceDesktopArgs(id: SurfaceId, outDir: string, drive: string, project: string | null, saves: string | null = null): string[] {
+export function surfaceDesktopArgs(id: SurfaceId, outDir: string, drive: string, project: string | null, saves: string | null = null, size: WindowSize | null = null): string[] {
   return [
     join(DESKTOP, "src/main.ts"),
     ...(project === null ? ["--zero-project"] : ["--project", project]),
     ...(saves === null ? [] : ["--hidden-save-dir", saves]),
+    ...(size === null ? [] : ["--width", String(size.width), "--height", String(size.height)]),
     "--drive",
     drive,
     "--timeout-ms",
@@ -201,7 +211,6 @@ export const SEEDED_RECENTS = [
  * surface has one, else the sample rocket. Recent omits what the window has
  * open, so none of these is that project: the same three rows show whichever
  * way the window boots.
- * `settings` are choices of the Settings dialog the profile already has.
  * `init` runs `rw init <dir> --name=<name> --template=<template>`.
  */
 export function seedSurfaceFixture(
@@ -209,7 +218,6 @@ export function seedSurfaceFixture(
   clockMs: number,
   init: (dir: string, name: string, template: string) => void,
   seeded: { name: string; write: (dir: string) => void } | null = null,
-  settings: SurfaceSpec["settings"] = undefined,
 ): SurfaceFixture {
   const scratch = realpathSync(mkdtempSync(join(SCRATCH, "rw-bar-surface-")));
   const documents = join(scratch, "Documents");
@@ -225,7 +233,6 @@ export function seedSurfaceFixture(
     return { dir, name: r.name, lastOpened: new Date(clockMs - r.ageMs).toISOString() };
   });
   writeFileSync(join(profile, "recents.json"), `${JSON.stringify({ version: 1, recents, lastActive: null }, null, 2)}\n`);
-  if (settings !== undefined) writeFileSync(join(profile, "preferences.json"), `${JSON.stringify(settings, null, 2)}\n`);
   let project: string | null = null;
   if (boot === "project") {
     project = join(location, seeded?.name ?? "Sample rocket");
@@ -309,7 +316,7 @@ export function surfaceReport(id: SurfaceId, spec: SurfaceSpec, probe: SurfacePr
   return { pass: failures.length === 0, lines };
 }
 
-async function captureSurface(id: SurfaceId, dir: string, packets: boolean): Promise<SurfaceOutcome> {
+async function captureSurface(id: SurfaceId, dir: string, packets: boolean, size: WindowSize | null): Promise<SurfaceOutcome> {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const drive = surfaceScript(id);
@@ -340,7 +347,7 @@ async function captureSurface(id: SurfaceId, dir: string, packets: boolean): Pro
   Object.assign(env, lecturn.env);
   const fixture = seedSurfaceFixture(spec.boot, SURFACE_CLOCK_MS, (projectDir, name, template) => {
     execFileSync(rw, ["init", projectDir, `--name=${name}`, `--template=${template}`, "--json"], { stdio: "ignore" });
-  }, spec.seed === undefined ? null : { name: spec.seed.name, write: (projectDir) => writeSurfaceSeed(spec.seed!, projectDir, rw) }, spec.settings);
+  }, spec.seed === undefined ? null : { name: spec.seed.name, write: (projectDir) => writeSurfaceSeed(spec.seed!, projectDir, rw) });
   env["RW_SEEDED_PROFILE"] = fixture.profile;
   env["RW_DOCUMENTS_DIR"] = fixture.documents;
   env["RW_BAR_CAPTURE_DIR"] = dir;
@@ -349,7 +356,7 @@ async function captureSurface(id: SurfaceId, dir: string, packets: boolean): Pro
   if (spec.thread !== undefined) env["RW_TEST_SEED_THREADS"] = "1";
   try {
     const { standIn } = spec.seed === undefined || fixture.project === null ? { standIn: false } : await recordSeedSteps(spec.seed, fixture.project, rw);
-    const run = await runPage(surfaceDesktopArgs(id, dir, drive, fixture.project, fixture.saves), env, 480_000);
+    const run = await runPage(surfaceDesktopArgs(id, dir, drive, fixture.project, fixture.saves, size), env, 480_000);
     let probe: SurfaceProbe;
     try {
       probe = JSON.parse(readFileSync(join(dir, "probe.json"), "utf8")) as SurfaceProbe;
@@ -444,7 +451,7 @@ export function packetScope(page: PageId, req: ScopeRequest = {}): { milestone: 
   return { milestone, fidelity };
 }
 
-export function parseArgs(argv: string[]): { pages: CaptureTarget[]; surfaces: SurfaceId[]; rows: RowsMode; out: string; packets: boolean; scope: ScopeRequest } {
+export function parseArgs(argv: string[]): { pages: CaptureTarget[]; surfaces: SurfaceId[]; rows: RowsMode; out: string; packets: boolean; scope: ScopeRequest; size: WindowSize | null } {
   const arg = (name: string): string | undefined => {
     const i = argv.indexOf(name);
     return i >= 0 ? argv[i + 1] : undefined;
@@ -464,7 +471,11 @@ export function parseArgs(argv: string[]): { pages: CaptureTarget[]; surfaces: S
   const scope: ScopeRequest = { fidelity: argv.includes("--fidelity"), bc: arg("--bc") || null, milestone: arg("--milestone") || null };
   // Fail early on a bad checkpoint or milestone (before any capture runs).
   for (const t of targets) packetScope(t.page, scope);
-  return { pages: targets, surfaces, rows, out: resolve(arg("--out") ?? join(REPO_ROOT, "dist/bar-visual")), packets: !argv.includes("--no-packet"), scope };
+  const asked = arg("--size");
+  const wh = /^(\d{3,4})x(\d{3,4})$/.exec(asked ?? "");
+  if (asked !== undefined && (wh === null || targets.length > 0)) throw new Error(`--size: a width and height such as 1280x800, for surfaces only, got ${asked}`);
+  const size = wh === null ? null : { width: Number(wh[1]), height: Number(wh[2]) };
+  return { pages: targets, surfaces, rows, out: resolve(arg("--out") ?? join(REPO_ROOT, "dist/bar-visual")), packets: !argv.includes("--no-packet"), scope, size };
 }
 
 /** The motion clip a capture script wrote (`drive.clip`, inside the page's output directory), if any. */
@@ -571,12 +582,12 @@ async function capturePage(target: CaptureTarget, dir: string, rows: RowsMode, p
 }
 
 async function main(argv: string[]): Promise<number> {
-  const { pages, surfaces, rows, out, packets, scope } = parseArgs(argv);
+  const { pages, surfaces, rows, out, packets, scope, size } = parseArgs(argv);
   let failed = 0;
   let notBuilt = 0;
   for (const t of pages) if (!(await capturePage(t, join(out, targetName(t)), rows, packets, scope))) failed++;
   for (const id of surfaces) {
-    const outcome = await captureSurface(id, join(out, id), packets);
+    const outcome = await captureSurface(id, join(out, size === null ? id : `${id}-${size.width}x${size.height}`), packets && size === null, size);
     if (outcome === "failed") failed++;
     else if (outcome === "not-built" || outcome === "unmet") notBuilt++;
   }

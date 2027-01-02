@@ -76,7 +76,7 @@ export function AppRoot({ url, requestedProjectId, initialPage, pageForced = fal
   const page = useRef(initialPage);
   // A ref: a drag of the explode slider must not re-render the window for this.
   const viewOptions = useRef<DesktopPrefs["view"] | undefined>(undefined);
-  const [partsWorkspace, setPartsWorkspace] = useState(false);
+  const [partsWorkspace, setPartsWorkspace] = useState(true);
   const onPageChange = useCallback(
     (p: PageId) => {
       // Fabricate covers the chat and has no page to go back to after a relaunch or a switch: it is never remembered (R7.4).
@@ -137,9 +137,9 @@ export function AppRoot({ url, requestedProjectId, initialPage, pageForced = fal
       if (!live) return;
       if (saved !== null) {
         viewOptions.current = saved.view;
-        setPartsWorkspace(saved.partsWorkspace === true);
+        setPartsWorkspace(saved.partsWorkspace !== false);
         // With its setting off, the Parts tab is not there to come back to.
-        const gone = saved.lastTab === "parts" && saved.partsWorkspace !== true;
+        const gone = saved.lastTab === "parts" && saved.partsWorkspace === false;
         if (!pageForced && !gone && isPageId(saved.lastTab) && !COVERS_CHAT.has(saved.lastTab)) page.current = saved.lastTab;
       }
       dispatch({ type: "listed", requested: requestedProjectId, active: boot.activeProjectId, projects: list.projects.map((p) => p.projectId), notice: boot.notice });
@@ -292,6 +292,7 @@ export function AppRoot({ url, requestedProjectId, initialPage, pageForced = fal
         onProjectInfo={onProjectInfo}
         onSidecarState={setSidecar}
         onError={report}
+        onFileNotes={actions.tellFiles}
         projectMenu={actions.menu}
         surfaceRef={surfaceRef}
         commandsRef={surfaceCommands}

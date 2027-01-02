@@ -40,7 +40,7 @@ function setup(opts: { headless?: boolean; window?: FakeWindow | null; exportFil
   let documents = "/docs";
   const boot: { value: DesktopBoot } = { value: { activeProjectId: null, notice: null } };
   const documentsCalls = { count: 0 };
-  const prefs = { get: vi.fn<Preferences["get"]>(() => ({ window: null, view: {}, lastTab: "results", defaultDisplayUnits: null, partsWorkspace: false })), update: vi.fn<Preferences["update"]>(() => Promise.resolve()) };
+  const prefs = { get: vi.fn<Preferences["get"]>(() => ({ window: null, view: {}, lastTab: "results", defaultDisplayUnits: null, partsWorkspace: true })), update: vi.fn<Preferences["update"]>(() => Promise.resolve()) };
   const openProviders = vi.fn<() => void>();
   const dispose = registerDesktopServices({
     ipc,

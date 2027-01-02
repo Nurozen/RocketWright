@@ -14,11 +14,10 @@ import { useEffect, useMemo, useRef } from "react";
 import type { RpcParams } from "@rw/contracts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
+import { failureText } from "../../state/writeWords.ts";
 import { latestWins, type LatestWins } from "./dryRun.ts";
-import { exportBasis } from "./customPart.ts";
+import { exportBasis, ownValues } from "./customPart.ts";
 import { componentIndex, dryRunParams, IDLE_DRY, partRequest, requestKey, withoutHiddenSlots } from "./model.ts";
-
-const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 interface Shared {
   client: RpcLike;
@@ -37,7 +36,7 @@ function acquire(store: AppStore, client: RpcLike): Shared {
   const fab = () => store.getState().fabricate;
   const runner = latestWins(
     (params: RpcParams<"export.file">) => client.call("export.file", params),
-    (key, outcome) => fab().setDry(outcome.ok ? { status: "ready", out: outcome.value, error: null, key } : { status: "error", out: null, error: message(outcome.error), key }),
+    (key, outcome) => fab().setDry(outcome.ok ? { status: "ready", out: outcome.value, error: null, key } : { status: "error", out: null, error: failureText(outcome.error), key }),
     // The last answer stays on screen, marked as being worked out again.
     () => fab().setDry({ ...fab().dry, status: "computing", error: null }),
   );
@@ -58,9 +57,10 @@ function release(store: AppStore, s: Shared): void {
 export function useFabricateRequestKey(store: AppStore): string | null {
   const components = useAppState(store, (s) => s.fabricate.components);
   const part = useAppState(store, (s) => s.fabricate.part);
+  const at = useAppState(store, (s) => s.fabricate.at);
   const panel = useAppState(store, (s) => s.fabricate.panel);
   const basis = useAppState(store, (s) => exportBasis(s, s.fabricate.part));
-  return useMemo(() => requestKey(partRequest(components, panel, part), basis), [components, panel, part, basis]);
+  return useMemo(() => requestKey(partRequest(components, panel, part, at), basis), [components, panel, part, at, basis]);
 }
 
 /** Runs the panel's dry runs while the caller is mounted. No client (a surface without an engine): nothing. */
@@ -87,7 +87,12 @@ export function useFabricateDryRun(store: AppStore, client: RpcLike | null): voi
       f.setPanel({ tabSlots: null, slotClearance: null });
       return;
     }
-    const request = partRequest(f.components, f.panel, f.part);
+    // The component whose values the file was to have is gone, or has none of its own any more.
+    if (f.part !== null && f.at !== null && !ownValues(f.part, evaluated).some((c) => c.id === f.at)) {
+      f.setPart(f.part);
+      return;
+    }
+    const request = partRequest(f.components, f.panel, f.part, f.at);
     if (request === null || key === null || projectId === null) {
       r.request(null, null);
       if (f.dry !== IDLE_DRY) f.setDry(IDLE_DRY);

@@ -32,6 +32,33 @@ describe("a form from a kind's definition", () => {
     expect(keys(plane, { by: "points" })).toEqual(["by", "points", "flip"]);
   });
 
+  it("asks for words where a kind wants them, and takes no example for an answer", () => {
+    const thread = formOf("thread");
+    expect(thread.fields.find((f) => f.key === "size")).toMatchObject({ type: "text", title: "Size", sample: "M6", help: "M6, M8x1, or an inch size as 1/4-20 UNC." });
+    expect(cannotSay(thread)).toEqual([]);
+    const values = newValues(thread, null, { face: { face: "Rod/side" } });
+    expect(values["size"]).toBe("");
+    expect(newValues(thread, { size: "M8x1" }, {})["size"]).toBe("M8x1");
+    expect(formProblems(thread, values, SI)).toEqual({ size: "Still to be given, such as M6." });
+    expect(formProblems(thread, { ...values, size: "1/4-20 UNC" }, SI)).toEqual({});
+    expect(writtenFields(thread, { ...values, size: " M8x1 " }, SI)).toMatchObject({ size: "M8x1", style: "modelled", clearance: "0 mm" });
+    expect(writtenFields(thread, values, SI)).not.toHaveProperty("size");
+    // Only turns that are cut can be given room, or their ends cut off.
+    expect(keys(thread, { style: "modelled" })).toEqual(["face", "size", "style", "left_handed", "extent", "clearance", "chamfer"]);
+    expect(keys(thread, { style: "cosmetic", extent: "length" })).toEqual(["face", "size", "style", "left_handed", "extent", "length", "from"]);
+  });
+
+  it("offers a hole both ways only where it goes through everything from a plain mouth", () => {
+    const hole = formOf("hole");
+    expect(keys(hole, { place: "sketch_points", extent: "through_all", mouth: "simple" })).toContain("both_sides");
+    for (const other of [{ extent: "blind", mouth: "simple" }, { extent: "through_all", mouth: "countersink" }]) expect(keys(hole, { place: "sketch_points", ...other })).not.toContain("both_sides");
+    expect(hole.fields.find((f) => f.key === "both_sides")).toMatchObject({ type: "flag", title: "Both sides", initial: false });
+  });
+
+  it("can say all that each of the late kinds needs", () => {
+    for (const kind of ["draft", "variable_fillet", "thicken", "offset_face", "thread", "emboss", "helix"]) expect([kind, cannotSay(formOf(kind)), formOf(kind).beyond]).toEqual([kind, [], []]);
+  });
+
   it("says which kinds need what it cannot ask for", () => {
     expect(formOf("sketch").beyond).toEqual(["entities", "constraints", "dimensions", "shapes"]);
     expect(cannotSay(formOf("sketch"))).toEqual([]);
@@ -52,6 +79,10 @@ describe("the values", () => {
     expect(quantity("= params.width / 2", "length", SI)).toBe("= params.width / 2");
     expect([quantity("=", "length", SI), quantity("wide", "length", SI), quantity("3 mm", "dimensionless", SI)]).toEqual([null, null, null]);
     expect(quantity("6", "dimensionless", SI)).toBe(6);
+    // To the last digit, whatever the fields beside it round to.
+    const IN = "in" as Units;
+    expect(["0.0625", "0.1875", ".3125", "1e-4"].map((v) => quantity(v, "length", IN))).toEqual(["0.0625 in", "0.1875 in", "0.3125 in", "0.0001 in"]);
+    expect(quantity("0.00125", "length", "m" as Units)).toBe("0.00125 m");
     expect(shownNumber("1.5 cm", "length", SI)).toBeCloseTo(15);
     expect(shownNumber("= 2 mm", "length", SI)).toBeNull();
   });
@@ -69,5 +100,19 @@ describe("the values", () => {
     expect(changedFields(fillet, now, was, SI)).toEqual({});
     expect(changedFields(fillet, { ...now, radius: "2" }, was, SI)).toEqual({ radius: "2 mm" });
     expect(changedFields(fillet, { ...now, edges: [{ edge: "a" }, { edge: "b" }] }, was, SI)).toEqual({ edges: [{ edge: "a" }, { edge: "b" }] });
+  });
+
+  it("take away what was emptied, as a field that is left out stays as it was", () => {
+    const was = { profiles: { sketch: "f1", pick: "material" }, distance: "5 mm", start_offset: "5 mm" };
+    for (const start_offset of ["", "  ", null]) expect(changedFields(extrude, { ...was, start_offset }, was, SI)).toEqual({ start_offset: null });
+    // Nothing is taken away that was not there, or that stood at what it falls back to.
+    expect(changedFields(extrude, { ...was, start_offset: "" }, { ...was, start_offset: "0 mm" }, SI)).toEqual({});
+    const { start_offset: _, ...without } = was;
+    expect(changedFields(extrude, { ...without, start_offset: "" }, without, SI)).toEqual({});
+    // A field that a choice hides is not asked about.
+    expect(changedFields(extrude, { ...was, distance: "", extent: "through_all" }, was, SI)).toEqual({ extent: "through_all" });
+    // A thing that was picked is taken away the same way.
+    const upTo = { ...was, extent: "up_to_face", to: { face: "a" } };
+    expect(changedFields(extrude, { ...upTo, to: null }, upTo, SI)).toEqual({ to: null });
   });
 });

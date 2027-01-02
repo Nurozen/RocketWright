@@ -548,8 +548,8 @@ caller has to know beyond the types.
 ## In the app
 
 The Parts page (`app/apps/web/src/pages/parts/`, state in
-`state/slices/parts.ts` and `partFeatures.ts`) is behind the `partsWorkspace`
-setting until the workspace is whole. Each of its actions is one `part.edit`, so
+`state/slices/parts.ts`, `partFeatures.ts` and `partSketch.ts`) is shown unless
+the `partsWorkspace` setting is turned off. Each of its actions is one `part.edit`, so
 one step of the history.
 
 - **Duplicate** has no op of its own. The page sends the ops that make the part
@@ -565,8 +565,37 @@ one step of the history.
   person reads is made in `topoWords.ts` from the label the mesh file gives a
   face and the names of the features. The mesh names the feature a face was
   drawn by; for a pattern's copy `part_names` says which feature made it.
+- **Reading** compares `PartEntry.revision` and the state of `part.list` with the
+  document on screen and asks `part.get` only where they differ, so a step of the
+  history elsewhere, or a wait for a worker, costs the list alone (`isAsRead`).
+  A mesh file that could not be had is asked for again with each reading, as one
+  that is made again has the key it had.
+- **The colours over the part** (`topoMarks.ts`) each have a role. While a round
+  or a chamfer is tried, the edges of its faces that are turned from the eye are
+  drawn wider (`turnedAway.ts`): on the far side of a wall little else shows.
+  The words of a face stand off it, with a line to the pointer (`tipAt.ts`).
+- **Writing** goes one edit after another (`inTurn` in `slices/parts.ts`), each
+  with `if_revision` of the part as it is on screen (`send`). Of a part that
+  somebody changed meanwhile nothing is written: the page reads it again, and a
+  dialog or a sketch is then out of date with its values kept. Only when the end
+  of a build changed the revision is it sent once more. Undo waits for every
+  edit on its way, a page change only for a parameter's. What a dialog held when
+  it was accepted is what is written: until the answer it is neither changed nor
+  closed (`FeatureDialog.saving`), and it can be left for another part.
+- **Unsaved work** (`unsavedParts`) is a dialog with something given in it or a
+  sketch with something drawn, on screen or left on another part. The header,
+  closing, switching and quitting go by it, and name it. It is never written for
+  the person, and a page change inside the project keeps it. Fabricate and Quick
+  export say that a file is without it.
+- **A part of another CAD kernel** (`upgrade`): what is another in this version
+  stands over the part, with "Use the new numbers" (`accept_rebuilt`) where
+  `part.get` has `rebuilt`. One that agrees is told of in Measure only.
+- **STEP bodies** (`BodiesDialog.tsx`) lists `part.list`'s `bodies` with the parts
+  that use them and brings one in with `part.importBody`. The page picks the id,
+  since a part's id is not free for a body, and a Boolean or a Transform offers the
+  body among the parts.
 - **Measure** asks `part_measure`; the page formats the answer and works
-  nothing out. A document names no material, so a part is weighed as the
+  nothing out. Two round things are told from axis to axis first. A document names no material, so a part is weighed as the
   component that places it, or as a material the person chooses.
 - **Dialogs** are not written by kind. `featureForm.ts` reads the schema
   `part_help` gives of a kind when asked for it: the fields, their words, their choices and when
@@ -580,7 +609,12 @@ one step of the history.
   typed meanwhile are tried once, together. A feature whose outcome is the
   saved one is not in the answer: its saved state stands.
 - **A dialog's picks** are made on the part before its feature, which is what
-  the feature's references mean, while its result is what is drawn.
+  the feature's references mean, while its result is what is drawn. A field
+  that takes a curve or a point of a sketch has the sketches before the feature
+  drawn over the view while it is the one being filled (`SketchPicks.tsx`).
+  What has no lasting name cannot be picked, and the view says so.
+- **A slow kind** (a modelled thread takes 10 to 60 s) keeps its dialog open to
+  changes, with the seconds it has taken. What is typed meanwhile is tried next.
 - **Moving and suppressing** a feature are sent with `allow_errors`: they are
   done, and the list marks what broke. Every other change that would break a
   feature is refused first, with a way to make it all the same.
@@ -604,8 +638,72 @@ one step of the history.
   (`FeatureDialog.stale`): nothing is tried or written until the person
   re-applies or discards it. An undo outdates it like anybody's change; only
   what the page itself writes does not. Dialogs of parts that are not on screen
-  wait in `parts.drafts`. `part.draft` tells the session which parts have one,
+  wait in `parts.drafts`, and an open sketch in `parts.sketches` by the same
+  rules. What the page wrote is known by the revision in the answer, because the
+  part is often read again only after something else was opened on it.
+  `part.draft` tells the session which parts have one,
   so that an agent's edit of such a part says so (`draft_open`).
+- **Sketch mode** (`pages/parts/sketch/`) keeps the whole drawing in the window
+  and writes it with Confirm, as one step. Undo and redo go through the drawing
+  while it is open. The page draws shapes itself, with the entities and
+  constraints the worker's `draw` tool makes, because a pointer cannot wait for
+  an answer; the other tools are a dry run of `sketch_tool` whose answer becomes
+  the drawing.
+- **Curves the page draws and curves it is given.** A spline is drawn by
+  `sketch/spline.ts` from its points, by the rule the worker uses (cubic pieces
+  by the length of the chords, free ends, or round without a seam), because
+  they move while it is dragged and an answer comes later. Its test holds it to
+  numbers of the worker's: change the two together. A text, and what is
+  projected, are only ever drawn from the answer (`solved.drawn`). One edge that
+  is projected is a line or a round curve that takes constraints; a text, or
+  the outline of a face, is `whole` and takes none, as the reader has it.
+- **A text is solved before it is added**, because a letter the font does not
+  have makes the sketch fail. The font that comes with the CAD worker has no
+  bold letters, so Bold is offered only for a font file of the project.
+- **Projecting.** What is clicked is picked on the part as it is before the
+  sketch. For a component of the rocket the page asks `component.outlines` once:
+  every edge and flat face that can be seen on the sketch's plane, with its
+  curves, and the reason for those that cannot. `outlineName` in
+  `sketch/onBase.ts` puts the lasting names in words.
+- **DXF and SVG** are read in the page (`sketch/files/`), from the published
+  DXF reference and SVG 2. An agent's sketch tool `import` has readers of its
+  own in the session, by the same rules: change the two together. Lines, circles,
+  arcs, ellipses and splines through points stay what they are. A Bézier that
+  is round to 5e-4 of its radius is an arc; any other, a B-spline and a piece of
+  an ellipse become splines within 3e-4 of their size, and the form says how
+  far off that is. Ends within 1 µm are one point. Nothing is constrained, and
+  more than 1,500 curves are refused.
+- **Who solves a sketch.** `part.sketch`, asked with the window's drawing. One
+  that is not saved goes without `feature`, with the place it will get in
+  `after` or `before`, so the first sketch of a part is solved as any other is.
+  A tool is the same call with `tool`: the page draws on with `change.sketch`,
+  and a tool that cannot work is a failed call whose message is shown.
+- **A drag** sends one frame at a time, each for where the pointer is by then,
+  and draws the answer at once. A frame is `{part, drawing, drag}`, with the
+  name the last whole answer gave the drawing; on `not_found` that frame goes
+  whole once more, and its answer has a name again. A frame's answer has no
+  `free`, `rules` or `frame`: those of the last whole answer stay. Frames do not go through the store and are no
+  render of React's: `sketch/paint.ts` moves the elements React drew
+  (`drawOver`), by the same layout React draws by, and React catches up when the
+  pointer lets go. Whatever a sketch shows that moves with its curves has to be
+  moved there too. A frame that answers `more` is sent again only once the
+  pointer has rested, because that search takes longer than a frame. A build
+  without optimisation is many times slower at it: do not judge a drag by one.
+- **What fights** is every rule the answer marks `conflicting`. Where none is
+  marked and there is still no solution, the page shows `message`, with the ids
+  in it put in words. An inferred constraint that turns out to say nothing new
+  is taken out again.
+- **Where a sketch lies** is the session's to say (`frame` of a sketch in
+  `part_get` and of an answer of `part.sketch`). On a face that can take a
+  build, so the page asks for it by itself: one `part.sketch` with `place: true`
+  and nothing drawn in it, on opening, for another plane and for another
+  revision of the part. Solving does not wait for it. Until it is there nothing
+  is drawn, and the page says so once that takes a while. A plane that cannot be
+  worked out fails that call; the sketch is then drawn on an empty sheet with
+  the reason, rather than in a wrong place on the part.
+- **Places of dimensions** are not in the document. They are found on each
+  opening, outside the drawing, and one that is pulled stays only while the
+  sketch is open.
 - **"Agent is working"** shows while `ProjectSnapshot.writing` names the open
   part with origin `mcp`. The app server mirrors that from
   `rw://project/writing`: the page cannot find it out, because an agent's calls
@@ -658,9 +756,11 @@ one step of the history.
   meshes; the worker writes the STEP, and it moves nothing) and compares it with
   `bed`, or with the one of `[cad]`. It chooses no side to print on: down is
   down in the drawing. `export_preview` answers for a part as for components
-  (`session/parts/preview.rs`) and files no row for it. The panel does not offer
-  the placement and the bed yet, and `partPreviews.ts` still draws the preview
-  from the worker's meshes, which are where the part was drawn.
+  (`session/parts/preview.rs`) and files no row for it. So the panel offers the
+  placement and the bed for STL and 3MF only, and never sends `print` with STEP,
+  which the engine refuses. `ExportOut.threads` has the part's threads: one that
+  is not `modelled` is in no file, and the panel, the result and Quick export
+  say that it is still to be tapped or cut.
 
 The Playwright specs `app/e2e/parts-*.spec.ts` and
 `fabricate-parts-electron.spec.ts` run with the stand-in worker that
@@ -680,19 +780,52 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
   `attach` alone where that says the same, and a `mount` beside it otherwise.
   What a mounted part is attached to decides what it is inside of, so it
   follows from what it is mounted on (`hostAnchor`).
+  An attachment names anchors, and not all of those are frames (`nose.base`,
+  `<tube>.inner`), and a part attached to a tube's outside keeps its own axes
+  where one mounted there is turned a quarter about them. So the panel shows an
+  attachment as an end and the distance from the axis, which a mount can say
+  with the same pose.
 - **What can be picked** (`viewport/mates.ts`): the computed frames of every
   component (ends, middle, axis, bore, outside) and the mate frames of placed
   parts. Each frame has to lie where the model puts a part mounted on it; the
-  tests compare the two. The page does not ask for the faces of the other
-  components (`component.faces`), so a click on a surface means the frame it
-  belongs to. A mount on a named face is shown and kept.
+  tests compare the two. So can any face of the rocket's own components
+  (`viewport/componentFaces.ts`): `component.faces` lists them with a mesh in
+  the rocket's axes, and the point that was clicked is looked up on that mesh,
+  because the rocket that is drawn has no names. Each list takes the worker
+  0.2 to 2 s, so they are fetched one at a time while picking is on, what the
+  pointer is on first; until one is there, a click on that component means a
+  frame. A face that is a frame too is written as the frame (`frameOfFace`): a
+  tube's wall always, a flat end only for a part that goes by its own end,
+  because the frame there lies along the rocket and the face's looks out of it.
+  A face that is not `drawn` is only in the list.
+- **A face just picked is not in the part lock**, which has only those a part
+  is mounted on. `component.faces` measures every one (`measured`), and the page
+  lends them to the preview core (`draft.lendFaces`), which then puts the part
+  where the written one goes. Those rows are in SI and in the component's own
+  axes; a face's `frame` is in mm and in the rocket's. A row holds for the shape
+  it was measured on: until it is there, and for a component the draft changes,
+  the part waits and the dry run has the numbers (`previewDeferred`). So it is
+  with a part the draft changes a value of: the core has no solid for it, and a
+  balance without it would pass for the rocket's.
 - **Nothing is written** until the tick: the edits are one draft, and one step.
   Undo with the panel open takes the draft away and nothing else. A placement
-  the model cannot be worked out with is refused.
-- **Interference and fit** are the check's `solids`, which a dry run does not
-  have. While a part is being moved the page says that they are to come, and
-  never repeats those of where the part was. `pending` and `unavailable` are
-  said too: neither is a pass.
+  the model cannot be worked out with is refused. What saves a draft of another
+  kind leaves this one (`draft.placement`) alone. A page change, an export or
+  another part's Placement names it and asks. A direct edit (Units, a rename)
+  is written beside it, and the placement is then tried on the rocket as that
+  left it (`draft.rebase`), unless the edit moved or removed the placed part,
+  which makes it out of date as another writer's would. While the tick's write
+  is on its way, seconds when a face has to be measured first, the panel is off.
+- **Interference and fit** are the check's `solids`. For a part that is being
+  moved a second dry run asks for them (`model.patch` with `solids`), 4 to 20 s
+  with the real worker, so only once the placement has stood still for
+  `REST_MS`, and one at a time (`draft.compareSolids`). Until it answers, the
+  page says that they are being checked and never repeats those of where the
+  part was. Its `diagnostics` are then the whole list: a finding that stays can
+  have other numbers, which the delta does not name. `pending` and `unavailable`
+  are said too: neither is a pass. Nor is `done` for a part that is not built or
+  not where its mount puts it: the report leaves it out without naming it, so
+  the page goes by `RW-W151`, `RW-W153` and the errors at the part (`leftOut`).
 - **Mass, centre of gravity and stability** come from the preview of the draft,
   or from the dry run where the preview has none. The change a placement made
   stays in the status line until the rocket changes again (`ui.placed`).
@@ -701,9 +834,22 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
   leaves `state.uncut` (the part and what is mounted on it) whole. Uncut parts
   hang from `AssemblyModel.whole`, outside the clipping group; whatever walks
   the drawn parts walks both groups. While a target is being picked the view
-  is of the whole rocket again. `WholeRocket.tsx` has it in small at every
-  size, with the balance and the way to all of it: a view this close has no
-  station of its own to mark.
+  is of the whole rocket again. The close view stays the large one: a rocket
+  is twenty times as long as it is wide, so from nose to fins its tube is some
+  30 px high, and whether a part is in the right place in it cannot be seen.
+  `WholeRocket.tsx` has the rest in small at every size, with the balance and
+  the way to all of it: a view this close has no station of its own to mark.
+  In a small window it takes the gizmo's place too (`wholeSize`), and the
+  gizmo goes under it.
+- **The panel never lies over the rocket it is about.** It leaves the foot of
+  the view free and scrolls in itself before it grows further, with the results
+  always in sight. Where it does grow over the rocket, once an answer takes two
+  lines or there is a finding to list, the camera frames again
+  (`engine.makeWay`), unless the person has moved the view.
+- **Nothing in the cut is whole without a word.** Packed soft parts and masses
+  are drawn as their contents, which have no cut face (`CAP_PROXY_KINDS`), so
+  while a part is placed they are in `uncut` as well, and the section bar names
+  every whole part that is in the view.
 - **Its names** (`viewport/callouts.ts`) are not laid out as the exploded
   view's are (`labels.ts`): the parts lie in one another, so the view looks
   for points where a click would find each part and a line may end only there.

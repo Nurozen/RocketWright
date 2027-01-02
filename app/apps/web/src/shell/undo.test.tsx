@@ -140,6 +140,17 @@ describe("Header undo/redo", () => {
     const busy = renderToStaticMarkup(<Header {...base} undo={{ undo: s3, redo: s3 }} undoBusy />);
     expect(busy.match(/disabled=""/g)?.length).toBe(2);
   });
+  it("is the drawing's own while a sketch is open, whatever the history has", () => {
+    const none = { undo: null, redo: null };
+    const html = renderToStaticMarkup(<Header {...base} undo={none} sketchUndo={{ undo: true, redo: false }} />);
+    expect(html).toMatch(/data-testid="header.undo" data-target=""[^>]*title="Undo the last change to the sketch \((⌘Z|Ctrl\+Z)\)"/);
+    expect(html).not.toMatch(/data-testid="header.undo"[^>]*disabled=""/);
+    expect(html).toMatch(/data-testid="header.redo"[^>]*title="Nothing to redo in the sketch"[^>]*disabled=""/);
+    const other = renderToStaticMarkup(<Header {...base} undo={{ undo: s3, redo: s3 }} sketchUndo={{ undo: false, redo: true }} />);
+    expect(other).not.toContain("Fin revision");
+    expect(other).toMatch(/data-testid="header.undo"[^>]*disabled=""/);
+    expect(other).toMatch(/data-testid="header.redo"[^>]*title="Redo the last change to the sketch/);
+  });
   it("names the shortcut per platform", () => {
     expect(undoTitle("redo", s3, true)).toBe("Redo: forward to Step 03 · Fin revision (⇧⌘Z)");
     expect(undoTitle("redo", s3, false)).toBe("Redo: forward to Step 03 · Fin revision (Ctrl+Y)");

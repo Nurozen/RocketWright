@@ -36,7 +36,7 @@ export function BrightnessBar({ value, insetRight, raised, onChange }: { value: 
   return (
     <div className="rw-section-bar rw-brightness" role="group" aria-label="Night" data-testid="brightness-bar" style={{ ["--rw-section-inset" as string]: `${insetRight}px`, ...(raised ? { bottom: SECTION_BAR_HEIGHT } : {}) }}>
       <label className="rw-brightness__label" htmlFor="rw-brightness">
-        Brightness
+        Light brightness
       </label>
       <input
         id="rw-brightness"

@@ -20,6 +20,8 @@ export interface PickCamera {
   clip: THREE.Matrix4;
   /** Where the camera stands, in the part's coordinates. */
   eye: THREE.Vector3;
+  /** Without perspective: the one way it looks, in the part's coordinates. Every ray goes that way, from a plane through `eye`. */
+  way?: THREE.Vector3;
   /** The canvas, in CSS pixels. */
   w: number;
   h: number;
@@ -106,9 +108,11 @@ export function topoOf(index: TopoIndex, kind: TopoKind): Topo[] {
 }
 
 /** The camera a renderer draws the part with; `frame` takes the part's coordinates to the world. */
-export function pickCamera(camera: THREE.PerspectiveCamera, frame: THREE.Matrix4, size: { w: number; h: number }): PickCamera {
+export function pickCamera(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, frame: THREE.Matrix4, size: { w: number; h: number }): PickCamera {
   const clip = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(frame);
-  return { clip, eye: camera.position.clone().applyMatrix4(frame.clone().invert()), ...size };
+  const back = frame.clone().invert();
+  const way = camera instanceof THREE.OrthographicCamera ? { way: camera.getWorldDirection(new THREE.Vector3()).transformDirection(back) } : {};
+  return { clip, eye: camera.position.clone().applyMatrix4(back), ...way, ...size };
 }
 
 interface Screen {
@@ -137,8 +141,16 @@ export function project(c: PickCamera, p: THREE.Vector3 | readonly [number, numb
 
 /** The ray under a point of the canvas. */
 export function pointerRay(c: PickCamera, x: number, y: number): THREE.Ray {
-  const far = new THREE.Vector3((2 * x) / c.w - 1, 1 - (2 * y) / c.h, 0.5).applyMatrix4(c.clip.clone().invert());
-  return new THREE.Ray(c.eye.clone(), far.sub(c.eye).normalize());
+  return rayTo(c, new THREE.Vector3((2 * x) / c.w - 1, 1 - (2 * y) / c.h, 0.5).applyMatrix4(c.clip.clone().invert()));
+}
+
+/** How far a place is from the camera, along the ray to it. */
+export const farFrom = (c: PickCamera, p: THREE.Vector3): number => (c.way === undefined ? p.distanceTo(c.eye) : p.clone().sub(c.eye).dot(c.way));
+
+/** The ray that meets a place. */
+function rayTo(c: PickCamera, p: THREE.Vector3): THREE.Ray {
+  if (c.way !== undefined) return new THREE.Ray(p.clone().addScaledVector(c.way, -farFrom(c, p)), c.way.clone());
+  return new THREE.Ray(c.eye.clone(), p.clone().sub(c.eye).normalize());
 }
 
 interface RayHit {
@@ -212,8 +224,8 @@ const kept = (section: THREE.Plane | null, p: THREE.Vector3): boolean => section
 
 /** Nothing of the part is before `p` as the camera sees it. */
 function inSight(index: TopoIndex, c: PickCamera, p: THREE.Vector3, section: THREE.Plane | null): boolean {
-  const ray = new THREE.Ray(c.eye.clone(), p.clone().sub(c.eye).normalize());
-  return stopsAt(rayHits(index, ray, section), ray, section) >= p.distanceTo(c.eye) - 1e-4 * index.size;
+  const ray = rayTo(c, p);
+  return stopsAt(rayHits(index, ray, section), ray, section) >= farFrom(c, p) - 1e-4 * index.size;
 }
 
 /**
@@ -237,7 +249,7 @@ export function pickAt(index: TopoIndex, c: PickCamera, x: number, y: number, op
         const px = Math.hypot(s.x - x, s.y - y);
         if (s.w <= EPS || px > VERTEX_PX) return;
         const point = new THREE.Vector3(...v.position);
-        if (kept(section, point)) near.push({ topo: { kind: "vertex", body, index: i, name: v.name }, point, depth: point.distanceTo(c.eye), visible: false, px });
+        if (kept(section, point)) near.push({ topo: { kind: "vertex", body, index: i, name: v.name }, point, depth: farFrom(c, point), visible: false, px });
       });
     }
     if (!wants("edge")) return;
@@ -258,7 +270,7 @@ export function pickAt(index: TopoIndex, c: PickCamera, x: number, y: number, op
         }
         from = to;
       }
-      if (best !== null) near.push({ topo: { kind: "edge", body, index: i, name: e.name }, point: best.point, depth: best.point.distanceTo(c.eye), visible: false, px: best.px });
+      if (best !== null) near.push({ topo: { kind: "edge", body, index: i, name: e.name }, point: best.point, depth: farFrom(c, best.point), visible: false, px: best.px });
     });
   });
   for (const n of near) n.visible = inSight(index, c, n.point, section);

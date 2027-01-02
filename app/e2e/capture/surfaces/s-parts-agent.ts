@@ -27,6 +27,5 @@ export default async function drive(ctx: DriveContext): Promise<unknown> {
   const { chat, cards, cut, pictures, standIn } = await openTold(ctx, "s-parts-agent");
   const work = { ...(await ctx.page.evaluate(readAgentWork, null)), cards: cards.toReversed() };
   requireAgentWork(work, { marked: AGENT_FEATURES, steps: LAST_STEPS, changed: CHANGED }, standIn);
-  // Which cards had a picture of what they cut: a session that sends none leaves the card without.
   return { state, chat, cut, pictures, work };
 }

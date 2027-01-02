@@ -263,8 +263,12 @@ The desktop app adds one style of its own to the pane, `PANE_STYLE` in
 from its host, and cuts a tool row to one line, so the app lets the tool's
 name and what it did wrap. It finds the row by Lecturn's test ids; one that is
 renamed leaves the row as Lecturn draws it, and the captures of `s-parts-studio`
-and `s-parts-agent` then fail. The browser build has no way into the frame and
-shows the rows cut. Remove it once Lecturn wraps them itself.
+and `s-parts-agent` then fail. In a window under 940 px it also closes up the
+composer's rows and the room under each message that Lecturn keeps for the
+buttons a pointer shows, so that the last exchange has its step card, and where
+it can its request, above the composer. Where a thread rests is Lecturn's. The
+browser build has no way into the frame and shows the rows cut. Remove each
+part once Lecturn does it itself.
 
 ## Make targets
 

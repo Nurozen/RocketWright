@@ -24,7 +24,7 @@ import { wirePane } from "../embed/wiring.ts";
 import type { PaneBridge } from "../embed/bridge.ts";
 import { EmbedPane } from "../embed/EmbedPane.tsx";
 import { StartChatPrompt } from "../embed/StartChatPrompt.tsx";
-import { partsLost, RestoreDialog, Snapshots, useProjectCopies } from "./Snapshots.tsx";
+import { type Losing, losingTo, RestoreDialog, Snapshots, useProjectCopies } from "./Snapshots.tsx";
 import { defaultCompare, versionLabel } from "../pages/compare/model.ts";
 import { deleteAlso, deleteKeyTarget, isPartDeleteKey, overlayOpen } from "../pages/assembly/partOps.ts";
 import { PartDialogs } from "../pages/assembly/PartActions.tsx";
@@ -41,6 +41,7 @@ import type { CommandHandlers } from "./commands.ts";
 import { shellModelFrom } from "./connect.ts";
 import { TagVersionDialog } from "./TagVersionDialog.tsx";
 import { isTopTab, PAGE_TABS, pageOf, type DesignTab, type TopTab, type ProjectMenuModel, type ShellHistoryStep, type ShellNavRow, type ShellProject } from "./model.ts";
+import { isShut } from "../pages/parts/sketch/model.ts";
 import { settleForHistory, undoKey, type HistoryMove } from "./undo.ts";
 import { UnsavedPrompt } from "./useProjectActions.tsx";
 import { ViewportToolbar, type ViewChip } from "./ViewportToolbar.tsx";
@@ -71,6 +72,8 @@ export interface ConnectedShellProps {
   onSwitchProject?: (projectId: string) => void;
   /** A shell action failed; given the window's banner rather than the pane's error line. */
   onError?: ((message: string) => void) | undefined;
+  /** What writes said of files, for the window's banner. */
+  onFileNotes?: ((notes: readonly string[]) => void) | undefined;
   /** Recents and the project commands; `AppRoot` owns both. */
   projectMenu?: ProjectMenuModel | undefined;
   /** Filled while mounted: the native menu commands that act on this project's shell. */
@@ -131,9 +134,10 @@ const HINTS: Record<PageId, string | null> = {
 
 const chipOf = (v: ViewId): ViewChip => (v[0]!.toUpperCase() + v.slice(1)) as ViewChip;
 
+const sketching = (s: { ui: { page: PageId }; parts: { sketch: unknown } }): boolean => s.ui.page === "parts" && s.parts.sketch !== null;
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export function ConnectedShell({ store, client = null, renderPage, renderCompare, toolbarControls, pageSlots, now = Date.now, onPaneBridge, onSwitchProject, onError, projectMenu, commandsRef, onOpenHelp, onOpenSettings }: ConnectedShellProps) {
+export function ConnectedShell({ store, client = null, renderPage, renderCompare, toolbarControls, pageSlots, now = Date.now, onPaneBridge, onSwitchProject, onError, onFileNotes, projectMenu, commandsRef, onOpenHelp, onOpenSettings }: ConnectedShellProps) {
   const s = useAppState(store, (x) => x);
   const [clock, setClock] = useState(now());
   const [checking, setChecking] = useState(false);
@@ -143,7 +147,7 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
   const [reverting, setReverting] = useState(false);
   /** The step the Tag dialog names, captured on open so later steps cannot change its target. */
   const [tagging, setTagging] = useState<string | null>(null);
-  const [losing, setLosing] = useState<{ id: string; parts: readonly string[] } | null>(null);
+  const [losing, setLosing] = useState<(Losing & { id: string }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lastDesign, setLastDesign] = useState<DesignTab>("assembly");
 
@@ -155,6 +159,12 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
     },
     [onError],
   );
+  const { fileNotes } = s.ui;
+  useEffect(() => {
+    if (fileNotes.length === 0 || onFileNotes === undefined) return;
+    onFileNotes(fileNotes);
+    store.getState().ui.toldFileNotes();
+  }, [store, fileNotes, onFileNotes]);
   useEffect(() => {
     const t = setInterval(() => setClock(now()), 30_000);
     return () => clearInterval(t);
@@ -226,14 +236,15 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
           if (!go) return;
           const version = target();
           if (version === null) return;
-          await client.call("history.restore", { projectId, version });
+          // The next click can come before the push that shows this one.
+          store.getState().draft.noteLanded(await client.call("history.restore", { projectId, version }), true);
           store.getState().ui.setCompare(null);
         })
         .finally(() => setReverting(false)),
     );
   };
-  const { copies, read: readCopies } = useProjectCopies(client, projectId, s.project.snapshot?.history.steps.at(-1)?.seq ?? null);
-  /** `agreed`: the person was told which parts it deletes. The session asks agents that, and not a window. */
+  const { copies, read: readCopies } = useProjectCopies(client, projectId, s.project.snapshot?.history.steps.at(-1)?.seq ?? null, s.project.snapshot?.sidecar?.state === "ready");
+  /** `agreed`: the person was told which parts it deletes and which library files it replaces. The session asks agents that, and not a window. */
   const restoreCopy = (id: string, agreed = false): void => {
     if (client === null || projectId === null || reverting) return;
     setReverting(true);
@@ -241,12 +252,12 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
       settleForHistory(store, "revert")
         .then(async (go) => {
           if (!go) return;
-          const losing = agreed ? [] : await partsLost(client, projectId, id);
-          if (losing.length > 0) {
-            setLosing({ id, parts: losing });
+          const losing = agreed ? null : await losingTo(client, projectId, id);
+          if (losing !== null && losing.parts.length + losing.library.length > 0) {
+            setLosing({ id, ...losing });
             return;
           }
-          await client.call("snapshot.restore", { projectId, id });
+          store.getState().draft.noteLanded(await client.call("snapshot.restore", { projectId, id }), true);
           store.getState().ui.setCompare(null);
         })
         .finally(() => setReverting(false)),
@@ -313,11 +324,14 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
     },
     ...(client !== null && projectId !== null ? { onTag: () => setTagging(model.currentStepId) } : {}),
     // Off while a panel covers the chat (deviation 19): the model must not change behind the panel's preview.
+    // In an open sketch both are the drawing's own; one with nothing left to undo leaves the project alone.
     onUndo: () => {
+      if (sketching(store.getState())) return void store.getState().parts.undoDraw();
       if (chatCovered(store.getState())) return;
       if (model.undo?.undo || store.getState().draft.ops.length > 0) restore("undo", liveMove("undo"));
     },
     onRedo: () => {
+      if (sketching(store.getState())) return void store.getState().parts.redoDraw();
       if (chatCovered(store.getState())) return;
       if (model.undo?.redo) restore("redo", liveMove("redo"));
     },
@@ -326,6 +340,8 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
     onOpenSettings: onOpenSettings ?? (() => openProviders(store)),
     ...(onOpenHelp !== undefined ? { onOpenHelp } : {}),
   };
+  const { sketch } = s.parts;
+  const sketchUndo = !sketching(s) || sketch === null ? undefined : { undo: sketch.past.length > 0 && !isShut(sketch), redo: sketch.future.length > 0 && !isShut(sketch) };
   const goToTab = (t: TopTab) => run(navigatePage(store, pageOf(t, t === "design" ? lastDesign : null)));
 
   // Undo/redo shortcuts (text fields keep their own undo).
@@ -444,6 +460,7 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
       agentExtras={agentExtras}
       agentCover={cover}
       undoLocked={cover !== undefined}
+      sketchUndo={sketchUndo}
       compareOpen={compareOpen}
       reverting={reverting}
       tagLabel={model.currentStepId !== null ? `Tag ${versionLabel(model.currentStepId, snap)}…` : null}
@@ -465,6 +482,7 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
       {losing !== null && (
         <RestoreDialog
           parts={losing.parts}
+          library={losing.library}
           onRestore={() => {
             setLosing(null);
             restoreCopy(losing.id, true);

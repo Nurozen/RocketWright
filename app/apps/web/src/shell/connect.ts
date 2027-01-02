@@ -191,7 +191,7 @@ export function shellModelFrom(s: AppState, now: number, extras: ShellExtras = {
     projectName: snap?.project.name ?? (s.project.connection === "connecting" ? "Opening…" : "No project"),
     projectId: s.project.projectId,
     projects: extras.projects ?? (snap ? [{ id: snap.project.projectId, name: snap.project.name }] : []),
-    saveState: modified ? "Modified · not saved" : savedAgo(lastSavedAt(head), now),
+    saveState: modified ? "Modified · not saved" : s.parts.busy ? "Saving…" : savedAgo(lastSavedAt(head), now),
     saveTone: modified ? "amber" : "muted",
     check: checkOf(s, extras.checking === true),
     threads: railThreads(s).map((t) => ({

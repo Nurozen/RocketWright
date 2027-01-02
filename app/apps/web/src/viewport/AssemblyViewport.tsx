@@ -28,7 +28,7 @@ import { UndrawnParts, undrawnAttrs } from "./UndrawnParts.tsx";
 import { SECTION_AT_MAX, type AssemblyModel } from "./scene.ts";
 import { ASSEMBLY_SPACING } from "./explode.ts";
 import { StillPanel } from "./StillPanel.tsx";
-import { SECTION_BAR_HEIGHT, SECTION_BAR_WIDTH, SECTION_NOTE_WIDTH, SectionBar } from "./SectionBar.tsx";
+import { SECTION_BAR_HEIGHT, SECTION_BAR_WIDTH, SECTION_NOTE_WIDTH, SectionBar, shownWhole } from "./SectionBar.tsx";
 import { BrightnessBar, LOOK_SWITCH, LookSwitch } from "./LookControls.tsx";
 import { NIGHT_BACKDROP, NIGHT_BRIGHTNESS, type Look } from "./look.ts";
 import { isLit } from "./night.ts";
@@ -50,6 +50,8 @@ export interface AssemblyViewportProps {
    * when the camera frames; the model may pass under it. Default: full height.
    */
   measureInsetHeight?: () => number | undefined;
+  /** Calls back each time that overlay has another height, until what it returns is called. Only while a part is placed: that panel grows with what is said in it, over the very part it is about. */
+  watchInset?: ((changed: () => void) => () => void) | undefined;
   /** Whether anything stands there now (default yes). The camera frames for `insetRight` either way: opening the panel does not move the rocket. */
   insetOpen?: boolean;
   /** The `@` affordance on the selected part: send it to the chat composer. */
@@ -216,22 +218,33 @@ interface Insets {
   look: boolean;
   /** Nothing stands at the right edge: the switch has the corner, and the gizmo is under it. */
   corner: boolean;
-  /** The whole rocket in small, in the corner. */
-  whole: { w: number; h: number } | null;
+  /** The whole rocket in small, in the corner; `under`: the gizmo is below it, not beside it. */
+  whole: { w: number; h: number; under: boolean } | null;
 }
 
 /** Of the view's corner, from its edges (px). */
 const WHOLE_AT = 10;
 const WHOLE_WIDTH = 330;
+/** Narrower than this its rocket is a few pixels high and its marks run together: it takes the gizmo's place too. */
+const WHOLE_READABLE = 260;
 
 /** How far from the right edge the bars at the view's foot stay: a panel that ends above them leaves them the whole width. */
 const barRight = (h: number, { right, height }: Pick<Insets, "right" | "height">): number => (height !== undefined && height <= h - SECTION_BAR_HEIGHT ? 0 : right);
 
-/** What the whole rocket in small takes: up to the gizmo, where the panel leaves that much. */
-function wholeSize(w: number, insetRight: number, model: AssemblyModel | null): Insets["whole"] {
-  const width = Math.min(WHOLE_WIDTH, w - insetRight - GIZMO_GAP - GIZMO_SIZE - 8 - WHOLE_AT);
+/** What the whole rocket in small takes: up to the gizmo, or in a small window up to the panel, with the gizmo under it. */
+export function wholeSize(w: number, insetRight: number, model: AssemblyModel | null): Insets["whole"] {
+  const room = w - insetRight - WHOLE_AT;
+  const beside = Math.min(WHOLE_WIDTH, room - GIZMO_GAP - GIZMO_SIZE - 8);
+  const under = beside < WHOLE_READABLE;
+  const width = under ? Math.min(WHOLE_WIDTH, room - WHOLE_AT) : beside;
   const h = model === null || width < 140 ? null : wholeRocketHeight(model, width);
-  return h === null ? null : { w: width, h };
+  return h === null ? null : { w: width, h, under };
+}
+
+/** From where to where a part lies along the rocket as drawn (m); the world's x is the rocket's. */
+function alongOf(model: AssemblyModel, id: string): readonly [number, number] | null {
+  const box = model.partBounds(id);
+  return box === null || box.isEmpty() ? null : [box.min.x, box.max.x];
 }
 
 /** Where the plane is, in words: on the rocket's centre line, or how far in front of it or behind it. */
@@ -245,12 +258,15 @@ const CORNER = 16;
 const GIZMO_UNDER = LOOK_SWITCH.h + 20;
 const lookRight = (insetRight: number, corner: boolean): number => (corner ? CORNER : insetRight + GIZMO_GAP + GIZMO_SIZE + 14);
 
+/** How much lower the gizmo and the button under it are for the whole rocket in small. */
+const belowWhole = (whole: Insets["whole"]): number => (whole?.under === true ? WHOLE_AT + whole.h + 4 : 0);
+
 /** Screen keep-outs (viewport px): the inspector strip and the gizmo beside it. */
 function occludersFor(w: number, h: number, inset: Insets, sectionBar = false): Rect[] {
   // The gizmo and the Render still button under it (M3.4).
   const out: Rect[] = inset.corner
     ? [{ x: w - CORNER - GIZMO_SIZE - 8, y: 0, w: CORNER + GIZMO_SIZE + 8, h: GIZMO_UNDER + GIZMO_SIZE + 8 }]
-    : [{ x: w - inset.right - GIZMO_GAP - GIZMO_SIZE - 8, y: 0, w: GIZMO_GAP + GIZMO_SIZE + 8, h: GIZMO_SIZE + 56 }];
+    : [{ x: w - inset.right - GIZMO_GAP - GIZMO_SIZE - 8, y: 0, w: GIZMO_GAP + GIZMO_SIZE + 8, h: belowWhole(inset.whole) + GIZMO_SIZE + 56 }];
   if (inset.look) out.push({ x: w - lookRight(inset.right, inset.corner) - LOOK_SWITCH.w, y: 0, w: LOOK_SWITCH.w, h: LOOK_SWITCH.h + 12 });
   if (inset.whole !== null) out.push({ x: 0, y: 0, w: WHOLE_AT + inset.whole.w, h: WHOLE_AT + inset.whole.h });
   if (sectionBar) {
@@ -274,6 +290,7 @@ export function AssemblyViewport({
   insetRight = 0,
   insetOpen = true,
   measureInsetHeight,
+  watchInset,
   modelKey = "",
   labelOnly = null,
   ariaLabel = "Assembly view",
@@ -361,7 +378,7 @@ export function AssemblyViewport({
     const r0 = wrap.getBoundingClientRect();
     fit(r0.width, r0.height);
     void engine.init().then((b) => alive && setBackend(b));
-    window.__rwViewport = probeApi(engine, canvas, (x, y) => mateUnder(engine, x, y, live.current.evaluated?.components ?? [], live.current.mate?.skip ?? new Set()));
+    window.__rwViewport = probeApi(engine, canvas, (x, y) => mateUnder(engine, x, y, live.current.evaluated?.components ?? [], live.current.mate?.skip ?? new Set(), live.current.mate?.faceOf));
     // The broker host (agent viewport_render / set_camera) drives this engine.
     const ctrl: ViewportController = {
       ready: () => engine.model !== null && engine.backend !== "pending",
@@ -449,11 +466,48 @@ export function AssemblyViewport({
     e.resize(r.width, r.height, insetRight);
   }, [insetRight]);
 
+  useEffect(() => {
+    if (placing === null) return;
+    return watchInset?.(() => {
+      const e = engineRef.current;
+      if (!e) return;
+      const { w, h } = e.viewSize();
+      e.makeWay(occludersFor(w, h, insets(), barInTheWay(live.current)));
+    });
+  }, [placing, watchInset]);
+
   // The marks are drawn with a frame of the scene, and a change of theirs moves nothing in it.
-  const markKey = `${mate?.on?.component ?? ""}.${mate?.on?.frame ?? ""}|${stations.map((s) => `${s.id}:${s.x}:${s.was ?? ""}`).join()}`;
+  const markKey = `${mate?.on?.component ?? ""}.${mate?.on?.frame ?? ""}${mate?.faceAt == null ? "" : ":face"}|${stations.map((s) => `${s.id}:${s.x}:${s.was ?? ""}`).join()}`;
   useEffect(() => engineRef.current?.invalidate(), [markKey]);
   const armed = mate?.armed === true;
   useEffect(() => setOver(null), [armed]);
+  // What is known of the faces came in while the pointer rested: what it says is what a click takes.
+  const faceOf = mate?.faceOf;
+  useEffect(() => {
+    const { mate: m, evaluated: e } = live.current;
+    const engine = engineRef.current;
+    if (engine === null || m == null || e === null) return;
+    setOver((was) => {
+      if (was === null) return null;
+      const target = mateUnder(engine, was.x, was.y, e.components, m.skip, m.faceOf);
+      return target === null ? null : { ...was, target };
+    });
+  }, [faceOf]);
+  // Which face of a part it is that a click would take.
+  const overFace = armed && over?.target.face !== undefined ? over.target : null;
+  useEffect(() => {
+    const engine = engineRef.current;
+    const m = engine?.model;
+    const corners = overFace === null ? null : (live.current.mate?.corners?.(overFace) ?? null);
+    if (engine == null || m == null || corners === null) return;
+    m.markFace(overFace!.component, corners);
+    engine.invalidate();
+    return () => {
+      m.markFace(overFace!.component, null);
+      engine.invalidate();
+    };
+    // By what it is and not by the object: it is made anew with each move of the pointer.
+  }, [overFace?.component, overFace?.frame]);
 
   const under = (ev: ReactPointerEvent<HTMLCanvasElement>): { target: MateTarget; x: number; y: number } | null => {
     const { mate: m, evaluated: e } = live.current;
@@ -461,7 +515,7 @@ export function AssemblyViewport({
     if (engine === null || m == null || e === null) return null;
     const r = ev.currentTarget.getBoundingClientRect();
     const [x, y] = [ev.clientX - r.left, ev.clientY - r.top];
-    const target = mateUnder(engine, x, y, e.components, m.skip);
+    const target = mateUnder(engine, x, y, e.components, m.skip, m.faceOf);
     return target === null ? null : { target, x, y };
   };
 
@@ -648,7 +702,7 @@ export function AssemblyViewport({
         <WholeRocket model={model} width={corner.w} part={placing} stations={stations} span={overlay.span} whole={(state.focus ?? []).length === 0} onWhole={onWhole} />
       )}
       <UndrawnParts parts={undrawn} />
-      <AxisGizmo axes={overlay.gizmo} right={insetOpen ? insetRight + GIZMO_GAP : CORNER} top={insetOpen ? undefined : GIZMO_UNDER} view={state.view} />
+      <AxisGizmo axes={overlay.gizmo} right={insetOpen ? insetRight + GIZMO_GAP : CORNER} top={insetOpen ? (corner?.under === true ? 12 + belowWhole(corner) : undefined) : GIZMO_UNDER} view={state.view} />
       {state.section && onSectionAt !== undefined && model !== null && (
         <SectionBar
           value={state.sectionAt ?? 0}
@@ -659,7 +713,7 @@ export function AssemblyViewport({
           text={sectionText(state.sectionAt ?? 0, model.sectionDepth(), formatLength)}
           onChange={onSectionAt}
           onCentre={() => onSectionAt(0)}
-          note={placing !== null && state.uncut?.includes(placing) === true ? `${names.get(placing) ?? placing} shown whole` : undefined}
+          note={placing === null ? undefined : shownWhole(placing, state.uncut ?? [], state.hidden, names, { span: overlay.span, extent: (id) => alongOf(model, id) })}
         />
       )}
       {looks && <LookSwitch look={night ? "night" : "studio"} right={lookRight(edge, !insetOpen)} onLook={(look) => onLook({ look })} />}
@@ -673,7 +727,7 @@ export function AssemblyViewport({
           title="Render still (path traced)"
           aria-label="Render still"
           aria-expanded={stillOpen}
-          style={{ right: edge + GIZMO_GAP + (GIZMO_SIZE - 28) / 2, top: GIZMO_SIZE + 22 }}
+          style={{ right: edge + GIZMO_GAP + (GIZMO_SIZE - 28) / 2, top: belowWhole(corner) + GIZMO_SIZE + 22 }}
           onClick={() => setStillOpen((o) => !o)}
         >
           <svg width={16} height={16} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>

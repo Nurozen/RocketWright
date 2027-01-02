@@ -9,7 +9,6 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "smol-toml";
-import { RpcClient } from "../../scripts/bar/live-smoke.ts";
 import { clickPart, openPart, real, seededProject, type NightLaunch } from "./parts-helpers.ts";
 import { chip, frames, row, saveArtifact, viewport, vp, WEB } from "./viewport-helpers.ts";
 
@@ -91,7 +90,7 @@ test("K27: a custom part is marked in the tree, placed by a click in the view, a
 
   await openPlacement(page, "sled");
   await expect(page.getByTestId("placement.on")).toHaveText("Electronics bay · middle");
-  if (real) await expect(page.getByTestId("placement.fit")).toContainText(/Fits, [\d.]+ mm to the wall/);
+  if (real) await expect(page.getByTestId("placement.fit")).toContainText(/Fits, [\d.]+ mm sideways to [A-Z][a-z]/);
 
   if ((await vp<string>(page, "backend")) === "none") {
     // Nothing is drawn, so nothing can be clicked: from the list instead.
@@ -110,22 +109,27 @@ test("K27: a custom part is marked in the tree, placed by a click in the view, a
   }
   await expect(placement(page)).toHaveAttribute("data-on", "airframe.mid");
   await expect(placement(page)).toHaveAttribute("data-state", "edited");
-  // Seen before it is written: the balance moves aft, and the comparison is still to come.
+  // Seen before it is written: the balance moves aft, and the shapes are being compared.
   await expect(line("cg")).toHaveText(/ aft$/);
   await expect(line("stability")).toHaveText(/ −\d/);
-  await expect(page.getByTestId("placement.interference")).toContainText("Checked once placed");
+  await expect(page.getByTestId("placement.interference")).toContainText("Checking");
   expect(written("sled")!.attach).toEqual({ to: "electronics_bay.mid", at: "mid" });
 
   const offset = page.getByTestId("placement.x");
   await offset.fill("-12");
   await offset.press("Enter");
   await expect(offset).toHaveValue("-12 mm");
+  // What it meets there is said before the tick: the motor mount and its forward ring.
+  if (real) {
+    expect(await verdict(page)).toBe("bad");
+    await expect(page.getByTestId("placement.interference")).toContainText(/^Interference\s*Overlaps .+ and /);
+    expect(written("sled")!.attach).toEqual({ to: "electronics_bay.mid", at: "mid" });
+  }
   await offset.press("Enter");
   await expect(placement(page)).toHaveCount(0, SLOW);
   await expect.poll(() => written("sled")!.attach).toEqual({ to: "airframe.mid", at: "mid", offset: "-12 mm" });
   await expect(steps(page)).toHaveCount(before + 1, SLOW);
   await expect(line("cg")).toHaveText(/ aft$/, SLOW);
-  // The motor mount and its forward ring are there.
   if (real) {
     expect(await verdict(page)).toBe("bad");
     await expect(line("interference")).toHaveText("Electronics sled overlaps 2 parts");
@@ -137,11 +141,46 @@ test("K27: a custom part is marked in the tree, placed by a click in the view, a
   if (real) expect(await verdict(page)).toBe("good");
 });
 
+test("K27: a part goes on any face of a component, which is named and lit under the pointer", async ({ page }) => {
+  test.skip(!real, "the stand-in lists no face that is not a frame too");
+  await openCut(page);
+  test.skip((await vp<string>(page, "backend")) === "none", "the view needs a renderer");
+  await openPlacement(page, "carrier");
+  await page.getByTestId("placement.on").click();
+  // The faces of a component come from the session, one component at a time.
+  const face: Mate = { component: "nose", frame: "aft bore" };
+  let at = { x: 0, y: 0 };
+  await expect(async () => void (at = await pointOn(page, face))).toPass(SLOW);
+  await page.mouse.move(at.x, at.y);
+  await expect(page.getByTestId("vp.mate-tip")).toHaveText("Nosecone · aft bore");
+  saveArtifact("placed", "face.png", (await page.screenshot()).toString("base64"));
+  await page.mouse.click(at.x, at.y);
+  await expect(placement(page)).toHaveAttribute("data-on", "nose.aft bore");
+  // It is drawn where it would go before anybody has measured the face: the balance moves with it.
+  await expect(page.getByTestId("vp.mate")).toHaveCount(1);
+  await expect(page.getByTestId("assembly.cg")).toHaveText(/ forward$/, SLOW);
+  const box = async () => Object.values(await vp<{ min: number[]; max: number[] }>(page, "bodyBox", "carrier")).flat();
+  const before = await box();
+  await page.getByTestId("placement.accept").click();
+  await expect(placement(page)).toHaveCount(0, SLOW);
+  // And the written one goes nowhere else.
+  await expect(viewport(page)).not.toHaveAttribute("data-not-drawn", /./, SLOW);
+  const after = await box();
+  expect(after).toHaveLength(6);
+  after.forEach((v, i) => expect(v).toBeCloseTo(before[i]!, 6));
+  await expect.poll(() => written("carrier")!.mount).toEqual({ frame: "mid", on: { component: "nose", face: "aft bore", label: expect.stringContaining("aft bore") } });
+  await openPlacement(page, "carrier");
+  await expect(page.getByTestId("placement.on")).toHaveText("Nosecone · aft bore");
+});
+
 test("a part being placed is seen in what it goes in, named at every size, with the whole rocket at hand", async ({ page }) => {
   await openCut(page);
   test.skip((await vp<string>(page, "backend")) === "none", "the view needs a renderer");
   await openPlacement(page, "carrier");
   const inView = (id: string) => page.locator(`[data-testid="vp.leader-label"][data-part="${id}"]`);
+  // Everything the plane passes by is said, and the tick agrees with what the section shows.
+  await expect(page.getByTestId("section-bar.note")).toHaveText("Light carrier and Light strip shown whole");
+  await expect(page.getByTestId("toolbar.show-internals")).toBeChecked();
   // The stand-in's strip is a small cube at the carrier's own, with no room for a line of its own at each size.
   const names = ["carrier", ...(real ? ["light_strip"] : []), "payload_tube", "sled"];
   // What of the rocket's length is in the view, as the picture of the whole rocket has it.
@@ -149,6 +188,14 @@ test("a part being placed is seen in what it goes in, named at every size, with 
     const [rocket, window] = [await page.locator(".rw-whole__rocket").boundingBox(), await page.getByTestId("vp.whole-window").boundingBox()];
     return window!.width / rocket!.width;
   };
+  /** What of the rocket is under the lower half of the panel, which has what is said in it by now. */
+  const under = async () =>
+    page.evaluate(({ x, y, width, height }) => {
+      const { pickAt } = (window as unknown as { __rwViewport: { pickAt(x: number, y: number): string | null } }).__rwViewport;
+      const found = new Set<string>();
+      for (let px = x + 2; px < x + width; px += 6) for (let py = y + height / 2; py <= y + height + 2; py += 3) found.add(pickAt(px, Math.min(py, y + height + 2)) ?? "");
+      return [...found].filter((id) => id !== "");
+    }, (await placement(page).boundingBox())!);
   const apart = async () => {
     const at = await vp<Record<string, [number, number]>>(page, "screenCentres");
     return at["airframe"]![0] - at["payload_tube"]![0];
@@ -157,8 +204,11 @@ test("a part being placed is seen in what it goes in, named at every size, with 
   for (const [w, h] of [[1536, 1024], [1440, 900], [1280, 800]] as const) {
     await page.setViewportSize({ width: w, height: h });
     await frames(page, 4);
+    // Readable in the smallest window as well.
+    expect((await page.getByTestId("vp.whole").boundingBox())!.width).toBeGreaterThan(260);
     for (const id of names) await expect(inView(id), `${id} is named at ${w}x${h}`).toHaveCount(1, SLOW);
     await expect(page.getByTestId("vp.mate-label")).toHaveCount(1);
+    expect(await under(), `under the panel at ${w}x${h}`).toEqual([]);
     // On the tube the part is in, which is a quarter of the rocket.
     await expect(page.getByTestId("vp.whole-window")).toBeVisible();
     expect(await share(), `the part's surroundings at ${w}x${h}`).toBeLessThan(0.6);
@@ -194,6 +244,15 @@ test("a part being placed is seen in what it goes in, named at every size, with 
     const [bar, last] = [await page.getByTestId("section-bar").boundingBox(), await page.getByTestId("section-bar.centre").boundingBox()];
     expect(last!.x + last!.width).toBeLessThanOrEqual(bar!.x + bar!.width);
   }
+
+  // The smallest window has no room for the rocket in small, and the panel still leaves the part in sight.
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await frames(page, 4);
+  await expect(page.getByTestId("vp.whole")).toHaveCount(0);
+  expect(await under(), "under the panel at 1024x700").toEqual([]);
+  expect(await vp(page, "pointFor", "carrier")).not.toBeNull();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await frames(page, 4);
 
   const near = await apart();
   await page.getByTestId("vp.whole-toggle").click();
@@ -244,19 +303,17 @@ test("K26: a sketch, a feature, a parameter and a placement are one step each, u
     targets.push(await undo.getAttribute("data-target"));
   };
 
-  // The app has no sketch mode yet: the call is the one its commit will make.
-  const rpc = await RpcClient.connect(night.aux.rpc);
-  try {
-    const { projects } = await rpc.call<{ projects: { projectId: string }[] }>("project.list", {});
-    await rpc.call("part.edit", {
-      projectId: projects[0]!.projectId,
-      part: "sled",
-      label: "Sketch a mark",
-      ops: [{ op: "add_feature", name: "Mark", feature: { kind: "sketch", on: { plane: "xy" }, entities: [{ id: "a", type: "point", at: [0, 0] }, { id: "mark", type: "circle", center: "a", radius: 2 }], constraints: [{ type: "coincident", of: ["origin", "a"] }], dimensions: [{ name: "Mark width", type: "diameter", of: ["mark"], value: "4 mm" }] } }],
-    });
-  } finally {
-    rpc.close();
-  }
+  await page.keyboard.press("Shift+S");
+  await page.getByTestId("sketch.planes.item").first().click();
+  await expect(page.getByTestId("sketch")).toBeVisible(SLOW);
+  await page.keyboard.press("c");
+  const view = (await page.getByTestId("parts.view").locator("canvas").boundingBox())!;
+  for (const [x, y] of [[0.5, 0.6], [0.55, 0.6]] as const) await page.mouse.click(view.x + x * view.width, view.y + y * view.height);
+  await expect(page.locator('[data-testid="sketch.curve"][data-kind="circle"]')).toHaveCount(1);
+  await expect(page.getByTestId("sketch")).not.toHaveAttribute("data-asking", /./, SLOW);
+  // What is drawn on the way is not a step of the project's; the whole of it is one.
+  expect(await at()).toEqual(seen[0]);
+  await page.getByTestId("sketch.confirm").click();
   await done({ features: count + 1 });
 
   await plate.click();

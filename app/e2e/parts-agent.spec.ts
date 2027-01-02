@@ -4,7 +4,8 @@
  * agent's steps through a sidecar of its own as its tools are. Everything the
  * page says of who did what is the session's word: whose each feature is, what
  * was expected and measured of a step, that the agent is at work, and the
- * copies from before its turns. A draft that the agent outdates is kept.
+ * copies from before its turns (K28). A dialog that the agent outdates is kept
+ * (K29; the sketch's is in `parts-checklist.spec.ts`).
  */
 import { expect, test, type Page } from "@playwright/test";
 import { SidecarClient } from "../apps/server/src/sidecar/SidecarClient.ts";
@@ -70,11 +71,16 @@ test("the agent's features and steps are marked as its own, and a draft it outda
   await expect.poll(cut).toBe(false);
   await page.getByRole("button", { name: "Parts after" }).click();
   await expect.poll(cut).toBe(false);
+  // The person's step is in sight with the two of the agent's that came after it.
+  for (const title of ["Move the wire hole", "Cut the first flat", "Cut four flats"]) await expect(page.getByTestId("history.step").filter({ hasText: title })).toBeVisible();
   await page.setViewportSize(wide);
   expect(work.cards[0]).toMatchObject({ title: "Cut four flats", rows: { expected: real ? "1 body · about 42,400 mm³" : "1 body", measured: expect.stringMatching(/^1 body · [\d.,]+ mm³$/), problems: "None" } });
 
   // The agent went on from the person's change, which is marked.
-  await expect.poll(() => page.evaluate(readAgentWork), SLOW).toMatchObject({ picked: `You changed ${CHANGED}. The agent picked up your change.`, yours: real ? `${CHANGED} · changed by you` : "" });
+  await expect.poll(() => page.evaluate(readAgentWork), SLOW).toMatchObject({ picked: `You changed ${CHANGED}, from 15 to 23 mm. The agent picked up your change.`, yours: real ? `${CHANGED}, from 15 to 23 mm · by you` : "" });
+  // On the model it is ringed, not painted over; in the list its row says whose it is.
+  await expect(page.getByTestId("parts.yours.ring")).toHaveCount(real ? 1 : 0);
+  await expect(page.getByRole("option", { name: new RegExp(`^${CHANGED} .* changed by you$`) }).locator('[data-icon="hand"]')).toBeVisible();
   // The card is whole where there is no conversation to have it, with the section of what was cut.
   await expect(page.getByTestId("parts.agent-step").first().getByTestId("parts.agent-section.drawing")).toHaveCount(real ? 1 : 0);
 

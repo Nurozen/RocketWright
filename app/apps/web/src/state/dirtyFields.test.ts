@@ -14,7 +14,7 @@ const deferred = <T>() => {
   return { promise, resolve, reject };
 };
 
-const draftStore = (draft: Record<string, unknown>) => ({ getState: () => ({ draft }) }) as unknown as AppStore;
+const draftStore = (draft: Record<string, unknown>) => ({ getState: () => ({ draft: { placement: null, ...draft } }) }) as unknown as AppStore;
 
 describe("windowLostFocus", () => {
   it("is true only when the document has lost focus", () => {

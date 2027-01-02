@@ -31,9 +31,9 @@ export const DESIGN_TABS = [
 export type DesignTab = (typeof DESIGN_TABS)[number]["id"];
 
 /**
- * The Design tabs shown. Parts is behind a setting until its workspace is
- * whole; while it is the page (an agent's thread or a link can open it) its
- * tab is there either way, so there is a tab to leave from.
+ * The Design tabs shown. A setting takes Parts away for those who make none;
+ * while it is the page (an agent's thread or a link can open it) its tab is
+ * there either way, so there is a tab to leave from.
  */
 export function designTabs(partsWorkspace: boolean, active: string | null | undefined): readonly { id: DesignTab; label: string }[] {
   return partsWorkspace || active === "parts" ? DESIGN_TABS : DESIGN_TABS.filter((t) => t.id !== "parts");

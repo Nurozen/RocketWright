@@ -81,8 +81,9 @@ export function AssemblyToolbar(p: AssemblyToolbarProps) {
         Section
       </button>
       <span className="rw-toolbar__sep" aria-hidden />
-      <label className="rw-check">
-        <input type="checkbox" data-testid="toolbar.show-internals" checked={p.showInternals} onChange={(e) => p.onShowInternals(e.currentTarget.checked)} />
+      <label className="rw-check" title={p.section ? "Section already shows what is inside" : undefined}>
+        {/* A section shows them whatever is asked here, so the tick says so and waits for its end. */}
+        <input type="checkbox" data-testid="toolbar.show-internals" checked={p.showInternals || p.section} disabled={p.section} onChange={(e) => p.onShowInternals(e.currentTarget.checked)} />
         <span>Show internals</span>
       </label>
       <label className="rw-check">

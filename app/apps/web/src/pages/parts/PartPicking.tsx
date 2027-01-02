@@ -6,11 +6,11 @@
  * Nothing here is about pixels of the picture: `topoPick` works on the mesh,
  * and this keeps the hover, the picks and the overlay in step with it.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { FeatureDialog } from "../../state/types.ts";
 import { topoKey, type Topo, type TopoKind } from "../../viewport/topo.ts";
-import { anchorOf, type Hit, pickAt, pickBox, project, topoOf, type PickCamera, type PickOptions, type TopoBody, type TopoIndex } from "../../viewport/topoPick.ts";
+import { anchorOf, farFrom, type Hit, pickAt, pickBox, project, topoOf, type PickCamera, type PickOptions, type TopoBody, type TopoIndex } from "../../viewport/topoPick.ts";
 import { Menu } from "../../ui/Menu.tsx";
 import { overlayOpen } from "../assembly/partOps.ts";
 import type { PreviewView } from "../fabricate/previewView.ts";
@@ -20,10 +20,16 @@ import { inUnits } from "./partUnits.ts";
 import { sectionPlane, type PartScene } from "./partScene.ts";
 import { usePartsUi, useHover, type Hover, type PartsUi } from "./partsUi.ts";
 import { pickMenu, type MenuActions } from "./pickMenu.tsx";
+import { grown, hullOf, leadTo, tipAt } from "./tipAt.ts";
 import type { Words } from "./topoWords.ts";
+import { edgesTurnedAway } from "./turnedAway.ts";
 
+/** The person's change is ringed while it is no wider or higher on the canvas than this (CSS pixels). */
+const RINGED_PX = 90;
 /** A press that moves less than this is a click (CSS pixels). */
 const CLICK_PX = 4;
+/** The kinds that work along edges. */
+const EDGED = ["fillet", "chamfer", "variable_fillet"];
 /** The pointer has not moved, for a second look at what lies under it. */
 const SAME_PX = 3;
 
@@ -35,7 +41,7 @@ export interface PickModel {
   bodies: readonly TopoBody[];
   words: Words;
   /** What is drawn, when that is not what is picked on: the result of the change on show. */
-  drawn: { index: TopoIndex; words: Words } | null;
+  drawn: { index: TopoIndex; bodies: readonly TopoBody[]; words: Words } | null;
   /** It is the part as it is saved, so the session can measure it. */
   whole: boolean;
 }
@@ -68,7 +74,7 @@ export interface PartPickingProps {
   /** What the agent has made or changed since a person last changed the part. */
   agent: readonly string[];
   /** The features of the person's change that the agent went on from, and its name. */
-  yours: { name: string; ids: readonly string[] } | null;
+  yours: { name: string; size: string | null; ids: readonly string[] } | null;
   actions: MenuActions;
 }
 
@@ -79,11 +85,11 @@ function chipOf(host: HTMLElement | null): { right: number; bottom: number } {
 }
 
 /** Where a mark's words hang from: up and to the right of it, to the left near the edge, and past the view's name rather than over it. */
-export function tagAt(mark: { x: number; y: number }, width: number, chip: { right: number; bottom: number }): { x: number; y: number } {
+export function tagAt(mark: { x: number; y: number }, width: number, chip: { right: number; bottom: number }, words = 230): { x: number; y: number } {
   const HEIGHT = 28;
   const y = Math.max(HEIGHT + 4, mark.y - 38);
-  if (mark.x > width - 260) return { x: mark.x - 30, y };
-  return { x: y - HEIGHT < chip.bottom + 6 ? Math.max(mark.x + 30, chip.right + 20) : mark.x + 30, y };
+  const x = y - HEIGHT < chip.bottom + 6 ? Math.max(mark.x + 30, chip.right + 20) : mark.x + 30;
+  return { x: x + words > width && mark.x - 30 > words ? mark.x - 30 : x, y };
 }
 
 export function PartPicking({ store, ui, entry, doc, model, view, host, frame, agent, yours, actions }: PartPickingProps) {
@@ -92,16 +98,18 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
   const chosen = useAppState(store, (s) => s.parts.picks);
   const dialog = useAppState(store, (s) => s.parts.dialog);
   const selected = useAppState(store, (s) => s.parts.feature);
+  /** A new sketch wants a face to lie on. */
+  const placing = useAppState(store, (s) => s.parts.sketch !== null);
   const feature = dialog === null ? selected : dialog.made;
   // A dialog's references are its picks.
   const picks = useMemo(() => (dialog === null || model === null ? chosen : referred(dialog, model.index)), [dialog, model, chosen]);
   /** What the dialog's field takes; null when anything can be picked. */
   const takes = useMemo((): readonly TopoKind[] | null => {
-    if (dialog === null) return null;
+    if (dialog === null) return placing ? ["face"] : null;
     if (dialog.stale) return [];
     const field = dialog.form.fields.find((f) => f.key === dialog.active);
     return field?.type === "refs" ? KINDS.filter((k) => field.takes.includes(k)) : [];
-  }, [dialog?.form, dialog?.active, dialog?.stale]);
+  }, [dialog?.form, dialog?.active, dialog?.stale, placing]);
   const units = useAppState(store, (s) => s.ui.units);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; hover: Hover | null } | null>(null);
@@ -144,8 +152,8 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
       return [e.clientX - r.left, e.clientY - r.top];
     };
     const down = (e: PointerEvent): void => {
-      // The handle over the view has its own drag.
-      if (press !== null || (e.target instanceof Element && e.target.closest("button") !== null)) return;
+      // The handle over the view has its own drag, and what is drawn over it its own click.
+      if (press !== null || (e.target instanceof Element && e.target.closest("button, [data-own-pick]") !== null)) return;
       const [x, y] = at(e);
       press = { x, y, button: e.button, box: e.button === 0 && (e.shiftKey || live.current.box), moved: false };
       if (!press.box) return;
@@ -237,7 +245,8 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     const canvas = host.current?.querySelector("canvas");
     if (canvas == null) return;
     const onKey = (e: KeyboardEvent): void => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // Shift and the arrows turn the view (PartView).
+      if (e.metaKey || e.ctrlKey || e.altKey || (e.shiftKey && e.key.startsWith("Arrow"))) return;
       const h = ui.hover.get();
       const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
       if (step !== 0 && all.length > 0) {
@@ -288,6 +297,8 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
   const over = hover?.stack[hover.at] ?? null;
   /** The faces on show are what would build, not what was asked for. */
   const instead = dialog !== null && dialog.preview && dialog.result === null && dialog.would !== null;
+  /** What is being tried runs along edges, and is as narrow as its size. */
+  const narrow = dialog !== null && dialog.preview && (dialog.result ?? dialog.would) !== null && EDGED.includes(dialog.kind);
   const made = useMemo((): readonly Topo[] => {
     if (model === null || feature === null) return [];
     const { index, words } = model.drawn ?? model;
@@ -310,12 +321,6 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     const ids = new Set(yours.ids);
     return (["face", "edge"] as const).flatMap((k) => topoOf(model.index, k)).filter((t) => ids.has(model.words.of(t).maker ?? ""));
   }, [model, yours, quiet]);
-  useEffect(() => {
-    if (model === null) return;
-    model.scene.made.set("yours", mine);
-    view.current?.invalidate();
-  }, [model, mine, view]);
-
   // The colours on the part itself.
   useEffect(() => {
     if (model === null) return;
@@ -325,6 +330,15 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     model.scene.made.set("would", instead ? [...made, ...topoOf(index, "edge").filter((t) => words.of(t).maker === feature)] : []);
     view.current?.invalidate();
   }, [model, made, instead, feature, view]);
+  // A round on the far side of a wall shows as a hairline, so its edges are drawn wider while it is tried.
+  const eye = model === null || !narrow ? null : camera();
+  const away = eye === null ? [] : edgesTurnedAway((model!.drawn ?? model!).bodies, made, eye);
+  const awayKeys = away.map(topoKey).join("|");
+  useEffect(() => {
+    if (model === null) return;
+    model.scene.made.set("away", away);
+    view.current?.invalidate();
+  }, [model, awayKeys, view]);
   useEffect(() => {
     if (model === null) return;
     // The edges it is made on are gone from the shape on show, and would lie over what took their place.
@@ -363,24 +377,69 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     return v === undefined || c === null ? null : project(c, v.position);
   };
   const text = (t: Topo): string => inUnits(model!.words.of(t).text, units);
-  /** Where the person's change is: the middle of its nearest edge. */
-  const mark = ((): { x: number; y: number } | null => {
+  /** Where the person's change is: the middle of its nearest edge, and of a small thing such as a hole the ring round it. */
+  const mark = ((): { x: number; y: number; ring: readonly { x: number; y: number }[] | null; behind: boolean } | null => {
     if (c === null || model === null) return null;
-    let best: { at: Hit["point"]; d: number } | null = null;
+    let best: { at: Hit["point"]; d: number; rim: ArrayLike<number> } | null = null;
+    const seen: { x: number; y: number }[] = [];
     for (const t of mine) {
       const e = t.kind === "edge" ? model.bodies.find((b) => b.body === t.body)?.mesh.edges[t.index] : undefined;
       if (e === undefined) continue;
+      for (let i = 0; i < e.points.length; i += 3) seen.push(...[project(c, [e.points[i]!, e.points[i + 1]!, e.points[i + 2]!]) ?? []].flat());
       const at = c.eye.clone().set(0, 0, 0);
       for (let i = 0; i < e.points.length; i += 3) at.add({ x: e.points[i]!, y: e.points[i + 1]!, z: e.points[i + 2]! } as typeof at);
       at.multiplyScalar(3 / e.points.length);
-      const d = at.distanceTo(c.eye);
-      if (d < (best?.d ?? Infinity)) best = { at, d };
+      const d = farFrom(c, at);
+      if (d < (best?.d ?? Infinity)) best = { at, d, rim: e.points };
     }
-    return best === null ? null : project(c, best.at);
+    const at = best === null ? null : project(c, best.at);
+    if (best === null || at === null) return null;
+    const across = (k: "x" | "y"): number => Math.max(...seen.map((p) => p[k])) - Math.min(...seen.map((p) => p[k]));
+    if (Math.max(across("x"), across("y")) > RINGED_PX) return { ...at, ring: null, behind: false };
+    // A rim that the part stands before is drawn broken, as what is hidden is in a drawing.
+    const places = [0, 1, 2, 3].map((k) => 3 * Math.floor((k * (best.rim.length / 3 - 1)) / 4));
+    const behind = places.every((i) => {
+      const p: [number, number, number] = [best.rim[i]!, best.rim[i + 1]!, best.rim[i + 2]!];
+      const on = project(c, p);
+      const first = on === null ? undefined : pickAt(model.index, c, on.x, on.y, {})[0];
+      return first !== undefined && farFrom(c, first.point) < 0.99 * farFrom(c, c.eye.clone().fromArray(p));
+    });
+    return { ...at, ring: grown(hullOf(seen), 4), behind };
   })();
+  // What is too large to ring has its edges drawn. Nothing of it is filled: a hole would look stopped up.
+  const edged = mark !== null && mark.ring === null;
+  useEffect(() => {
+    if (model === null) return;
+    model.scene.made.set("yours", edged ? mine.filter((t) => t.kind === "edge") : []);
+    view.current?.invalidate();
+  }, [model, mine, edged, view]);
   const width = host.current?.clientWidth ?? 0;
-  const tag = mark === null ? { x: 0, y: 0 } : tagAt(mark, width, chipOf(host.current));
+  const callout = useRef<HTMLSpanElement>(null);
+  const [words, setWords] = useState(230);
+  useLayoutEffect(() => {
+    const w = callout.current?.offsetWidth ?? 0;
+    if (w > 0) setWords(w);
+  });
+  const tag = mark === null ? { x: 0, y: 0 } : tagAt(mark, width, chipOf(host.current), words);
+  /** The line to its words starts at the ring, where that is nearest to them. */
+  const lead = mark === null ? tag : (mark.ring?.reduce((a, b) => (Math.hypot(b.x - tag.x, b.y - tag.y) < Math.hypot(a.x - tag.x, a.y - tag.y) ? b : a)) ?? { x: mark.x + Math.sign(tag.x - mark.x) * 5, y: mark.y - 6 });
   const height = host.current?.clientHeight ?? 0;
+  /** The face under the pointer as it is seen, for its words to stand off it. */
+  const outline = useMemo(() => {
+    const mesh = over?.topo.kind === "face" ? model?.bodies.find((b) => b.body === over.topo.body)?.mesh : undefined;
+    const f = mesh?.faces[over!.topo.index];
+    if (c === null || mesh === undefined || f === undefined) return [];
+    const corners = [...new Set(mesh.triangles.subarray(3 * f.firstTriangle, 3 * (f.firstTriangle + f.triangleCount)))];
+    return hullOf(corners.flatMap((i) => project(c, [mesh.positions[3 * i]!, mesh.positions[3 * i + 1]!, mesh.positions[3 * i + 2]!]) ?? []));
+  }, [model, over, frame, width, height]);
+  const tip = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 34 });
+  useLayoutEffect(() => {
+    const { offsetWidth: w = 0, offsetHeight: h = 0 } = tip.current ?? {};
+    if (w > 0 && (w !== size.w || h !== size.h)) setSize({ w, h });
+  });
+  const tipped = hover === null ? null : tipAt(hover, size, outline, { w: width, h: height });
+  const tied = hover === null || tipped === null || menu !== null ? null : leadTo(hover, tipped, size, outline);
 
   return (
     <>
@@ -391,14 +450,23 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
             return p === null ? null : <circle key={topoKey(t)} className="rw-part-picking__dot" data-testid="parts.picked-corner" cx={p.x} cy={p.y} r={5} />;
           })}
           {over !== null && over.topo.kind === "vertex" && dot(over.topo) !== null && <circle className="rw-part-picking__dot" data-hover="true" cx={dot(over.topo)!.x} cy={dot(over.topo)!.y} r={6} />}
+          {tied !== null && (
+            <g className="rw-part-picking__tie" data-testid="parts.tip.tie">
+              {/* A dark one under a light one: it goes over the part and over the colour of the face. */}
+              <line data-under="true" x1={tied.x} y1={tied.y} x2={hover!.x} y2={hover!.y} />
+              <line x1={tied.x} y1={tied.y} x2={hover!.x} y2={hover!.y} />
+              <circle cx={hover!.x} cy={hover!.y} r={3} />
+            </g>
+          )}
         </svg>
         {mark !== null && yours !== null && (
           <>
             <svg className="rw-part-picking__dots" width="100%" height="100%">
-              <line className="rw-part-picking__lead" x1={mark.x + Math.sign(tag.x - mark.x) * 5} y1={mark.y - 6} x2={tag.x} y2={tag.y} />
+              {mark.ring !== null && <path className="rw-part-picking__ring" data-testid="parts.yours.ring" data-behind={mark.behind ? "true" : undefined} d={`M${mark.ring.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join("L")}Z`} />}
+              <line className="rw-part-picking__lead" x1={lead.x} y1={lead.y} x2={tag.x} y2={tag.y} />
             </svg>
-            <span className="rw-part-picking__yours" data-testid="parts.yours" data-flip-x={tag.x < mark.x ? "true" : undefined} style={{ left: tag.x, top: tag.y }}>
-              {yours.name} · changed by you
+            <span ref={callout} className="rw-part-picking__yours" data-testid="parts.yours" data-flip-x={tag.x < mark.x ? "true" : undefined} style={{ left: tag.x, top: tag.y }}>
+              {yours.size === null ? `${yours.name} · changed by you` : `${yours.name}, ${yours.size} · by you`}
             </span>
           </>
         )}
@@ -411,8 +479,13 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
           />
         )}
         {over !== null && hover !== null && menu === null && (
-          <div className="rw-part-picking__tip" data-testid="parts.tip" data-flip-x={hover.x > width - 280 ? "true" : undefined} data-flip-y={hover.y > height - 80 ? "true" : undefined} style={{ left: hover.x, top: hover.y }}>
+          <div ref={tip} className="rw-part-picking__tip" data-testid="parts.tip" style={{ left: tipped!.x, top: tipped!.y }}>
             <span className="rw-part-picking__words">{text(over.topo)}</span>
+            {takes !== null && over.topo.name === "" && (
+              <span className="rw-part-picking__nameless" data-testid="parts.tip.nameless">
+                Has no lasting name, so nothing can be made on it
+              </span>
+            )}
             {hover.at > 0 && (
               <span className="rw-part-picking__depth" data-testid="parts.tip.depth">
                 {hover.at + 1} of {hover.stack.length} here

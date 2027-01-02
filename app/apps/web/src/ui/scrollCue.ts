@@ -40,7 +40,7 @@ export function useScrollCue(ref: RefObject<HTMLElement | null>, axis: "x" | "y"
 /** What a list needs under its last row to come to rest at its end with a whole row (one of `starts`) first. */
 export function restingEnd({ room, all, starts }: { room: number; all: number; starts: readonly number[] }): number {
   const last = all - room;
-  return last <= 0 ? 0 : Math.ceil((starts.find((s) => s >= last - 1) ?? last) - last);
+  return last <= 0 ? 0 : Math.max(0, Math.ceil((starts.find((s) => s >= last - 1) ?? last) - last));
 }
 
 /**

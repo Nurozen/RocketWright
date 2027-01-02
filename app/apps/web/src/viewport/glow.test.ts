@@ -44,6 +44,8 @@ describe("the light next to a lit part", () => {
     expect(along).toEqual([...along].sort((a, b) => b - a));
     expect(along[0]!).toBeGreaterThan(0.45);
     expect(along[4]!).toBeLessThan(0.15 * along[0]!);
+    // Bright at the rim and soon gone: two widths of the body on it is a trace, and the rest of the rocket is in the dark.
+    expect(along[2]!).toBeLessThan(0.15 * along[0]!);
     expect(side(0.52, 2)).toBeCloseTo(side(0.52, 5), 2);
     // The floor under the tube is lit more than the floor away from it, and what faces away less than what faces it.
     const floor = (x: number, z: number, up = 1) => glowShare(l!, new THREE.Vector3(x, -0.08, z), new THREE.Vector3(0, up, 0));
@@ -71,6 +73,8 @@ describe("the colour of a light in the dark", () => {
     expect(deep.r).toBeCloseTo(warm.r, 6);
     expect(deep.b / deep.r).toBeLessThan(0.6 * (warm.b / warm.r));
     expect(deep.g).toBeGreaterThan(deep.b);
+    // Warm white and not amber: what it falls on is lit, not stained.
+    expect(deep.b / deep.r).toBeGreaterThan(0.2);
     for (const same of ["#ffffff", "#ff0000", "#000000"]) expect(deepened(new THREE.Color(same)).getHexString()).toBe(same.slice(1));
   });
 

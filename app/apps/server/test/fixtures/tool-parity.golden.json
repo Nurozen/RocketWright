@@ -53,7 +53,7 @@
       "name": "history_list",
       "title": "List history",
       "input": "sha256:6c7fbe34096325fc855d6567898f2b17b4a711053d47570ba56320717ea5cfd3",
-      "output": "sha256:754353b8a48acca6efe53b86eac53b93855712d3cf3f16393e047c23eaac4005"
+      "output": "sha256:a51457b3a61db337959e31cf1500c7686ff4cce5b0b9f30dd096dba5e1bac387"
     },
     {
       "name": "history_restore",
@@ -65,7 +65,7 @@
       "name": "history_show",
       "title": "Show history step",
       "input": "sha256:a8c2c0f4ece19494b1b74d5650401cb5fcc00d896fd42dc44f22318ffa1dba03",
-      "output": "sha256:b3244719b6ab9a17babc550c1da681edd557251b6633f9950a2b3676ee43ba65"
+      "output": "sha256:bb7180f9169c7b890015cda75458a776a6c5fbbe921aed779e24e13c49a8c4c2"
     },
     {
       "name": "history_tag",

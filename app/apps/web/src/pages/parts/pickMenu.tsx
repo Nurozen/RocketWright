@@ -45,8 +45,8 @@ const LISTED = 12;
 
 export function pickMenu({ store, ui, doc, model, hover, picks, text, actions }: PickMenuIn): MenuEntry[] {
   const parts = store.getState().parts;
-  // While a dialog is open the view only fills its fields.
-  const making = parts.dialog !== null;
+  // While a dialog is open the view only fills its fields, and for a new sketch only says where it goes.
+  const making = parts.dialog !== null || parts.sketch !== null;
   const clear: MenuEntry[] = making ? [] : picks.length > 0 || parts.feature !== null ? [{ id: "clear", label: "Clear selection", hint: "Space", onSelect: () => parts.clearSelection() }] : [];
   const fit: MenuEntry = { id: "fit", label: "Fit view", hint: "F", onSelect: () => actions.fit() };
   const look = (on: readonly Topo[]): MenuEntry => ({
@@ -104,7 +104,7 @@ export function pickMenu({ store, ui, doc, model, hover, picks, text, actions }:
       topo.kind === "edge"
         ? [...start("fillet", all.length > 1 ? `Fillet ${all.length} edges…` : "Fillet edge…"), ...start("chamfer", all.length > 1 ? `Chamfer ${all.length} edges…` : "Chamfer edge…")]
         : topo.kind === "face"
-          ? [...start("fillet", "Fillet its edges…"), ...(normal === null ? [] : start("plane", "Plane from this face…"))]
+          ? [...(normal === null || !known.has("sketch") ? [] : [{ id: "sketch", label: "New sketch on this face", hint: "Shift+S", disabled: parts.busy, onSelect: () => parts.newSketch({ face: topo.name }) }]), ...start("fillet", "Fillet its edges…"), ...(normal === null ? [] : start("plane", "Plane from this face…"))]
           : [];
     if (make.length > 0) out.push({ kind: "divider", id: "d0" }, ...make);
     // The look of the saved part is what is changed, so what is colored has to be in it.

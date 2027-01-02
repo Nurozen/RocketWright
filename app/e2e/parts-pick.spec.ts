@@ -46,6 +46,9 @@ test("hover names and colours what is under the pointer, clicks and boxes pick i
     await page.mouse.move(t.at.x, t.at.y);
     await expect(tip(page)).toHaveText(t.words);
     await expect(picking).toHaveAttribute("data-hover", kind);
+    // The row of the feature that made it is tinted; a ring there is what has the focus.
+    const row = page.locator('.rw-feature-row[data-over="true"]:not([aria-selected="true"])');
+    if ((await row.count()) > 0) expect(await row.evaluate((r) => [getComputedStyle(r).boxShadow, getComputedStyle(r).backgroundImage === "none"])).toEqual(["none", false]);
   }
   for (const kind of ["face", "edge", "vertex"] as const) for (const t of await things(page, kind)) expect(t.words).not.toMatch(/`|\bf\d+[:/]/);
 
@@ -75,6 +78,20 @@ test("hover names and colours what is under the pointer, clicks and boxes pick i
   await page.mouse.click(edge.at.x, edge.at.y);
   await expect(picking).toHaveAttribute("data-picked", "1");
   if (real) await expect(page.locator('[data-testid="parts.feature"][data-made="true"]')).toHaveText("Battery walls");
+  // K18, the other way: a feature chosen in the list lights its faces, with nothing under the pointer.
+  if (real) {
+    await page.keyboard.press("Space");
+    const spot = { x: face.at.x - 4, y: face.at.y - 4 };
+    const walls = page.getByTestId("parts.feature").filter({ hasText: "Battery walls" });
+    await walls.click();
+    await page.mouse.move(5, 5);
+    await expect.poll(async () => teal(await colourAt(page, spot)), { message: "the faces of the chosen feature are coloured" }).toBe(true);
+    await page.getByTestId("parts.feature").filter({ hasText: "Standoffs" }).first().click();
+    await page.mouse.move(5, 5);
+    await expect.poll(async () => teal(await colourAt(page, spot)), { message: "and only its faces" }).toBe(false);
+    await page.mouse.click(face.at.x, face.at.y);
+    await expect(picking).toHaveAttribute("data-picked", "1");
+  }
   // A drag turns the part and picks nothing.
   await page.mouse.move(face.at.x, face.at.y);
   await page.mouse.down();
