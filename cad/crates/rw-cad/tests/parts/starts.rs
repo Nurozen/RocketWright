@@ -187,3 +187,32 @@ fn an_arc_is_fixed_where_it_is_drawn_whatever_its_last_decimal() {
     assert_eq!(s.status, SketchStatus::Conflict, "{s:?}");
     assert_eq!(bad(&s), ["k1", "k2", "k3"]);
 }
+
+/// The solver calls its rules `k1`, `k2` as a document does, and means others.
+#[test]
+fn a_sketch_that_would_turn_over_names_its_own_rules() {
+    let things = points(&[
+        ("p2", [-17.08, 17.45]),
+        ("p3", [-1.01, 0.53]),
+        ("p4", [2.56, -18.81]),
+        ("p5", [-12.93, 16.57]),
+        ("p6", [1.56, 16.2]),
+        ("p7", [-6.56277, 3.54866]),
+    ]) + &line("l7", "p6", "p2")
+        + &line("l9", "p3", "p4")
+        + &arc("a12", "p5", "p6", "p7");
+    let s = solved(
+        &things,
+        "constraints = [
+  { id = \"k800\", type = \"collinear\", of = [\"l9\", \"y_axis\"] },
+  { id = \"k801\", type = \"tangent\", of = [\"l7\", \"a12\"] },
+  { id = \"k802\", type = \"horizontal\", of = [\"p4\", \"p2\"] },
+]",
+    );
+    assert_eq!(
+        s.message.as_deref(),
+        Some("the new values would flip the sketch over (`k801` would change sides)")
+    );
+    assert_eq!(s.status, SketchStatus::Conflict);
+    assert!(bad(&s).contains(&"k801"), "{s:?}");
+}

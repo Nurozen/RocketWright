@@ -672,6 +672,7 @@ impl Work {
         let mut failing = clashes(&report.failing);
         for (which, how) in [
             (clashes(&report.redundant), RuleState::Redundant),
+            (clashes(&report.folded), RuleState::Conflicting),
             (failing.clone(), RuleState::Conflicting),
         ] {
             rules.extend(which.into_iter().map(|c| (c.id, how)));
@@ -709,9 +710,17 @@ impl Work {
                 let names: Vec<String> = of.iter().map(Clash::to_string).collect();
                 names.join(", ")
             };
+            let folded = clashes(&report.folded);
             let what = match &freedom {
                 _ if report.oversized.is_some() => report.failure(str::to_owned),
-                _ if !report.folded.is_empty() => report.failure(str::to_owned),
+                // The solver would name its own rules, by ids that look like ours.
+                _ if !report.folded.is_empty() => {
+                    let which = match folded.as_slice() {
+                        [] => String::new(),
+                        some => format!(" ({} would change sides)", names(some)),
+                    };
+                    format!("the new values would flip the sketch over{which}")
+                }
                 Freedom::Conflict(c) if !c.is_empty() => {
                     let why = if gone {
                         ": a line, circle or arc would have to shrink to nothing"
