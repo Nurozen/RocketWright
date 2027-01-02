@@ -27,7 +27,7 @@ use crate::blend;
 use crate::fault::{Code, Fault, each};
 use crate::finishing;
 use crate::label::{self, Says};
-use crate::names::{History, Index};
+use crate::names::{History, Index, base};
 use crate::outside::Given;
 use crate::place::{Directions, Frame, Line, Made, Scene, through};
 use crate::record::{self, Bodies, Ways};
@@ -627,6 +627,7 @@ impl Builder<'_> {
         }
         let mut gone = None;
         if let Some(s) = plan.sheet {
+            self.history.ids.insert(s.number, f.feature.id.clone());
             let mut sheet = feature(s.number, title, s.kind);
             sheet.body_names = vec![s.name.clone()];
             sheet.face_names = s.faces;
@@ -655,6 +656,9 @@ impl Builder<'_> {
         let old = self.state.clone();
         let was = self.index.clone();
         self.evaluate()?;
+        if let Some(w) = &plan.wall {
+            self.name_wall(f, w);
+        }
         if let Some(b) = &plan.blend {
             self.sort_rims(f.number, b, &old, &was)?;
         }
@@ -891,6 +895,36 @@ impl Builder<'_> {
             ([_, _], [b]) => Some((*b, name.clone())),
             _ => None,
         })
+    }
+
+    /// Names the faces round the wall `f`.
+    fn name_wall(&mut self, f: &Fields<'_>, wall: &finishing::Wall) {
+        let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let scene = self.scene();
+        for (b, body) in self.state.bodies.iter().enumerate() {
+            for (i, name) in kdoc::naming::face_names(body).iter().enumerate() {
+                let Ok(name) = FaceName::parse(name) else {
+                    continue;
+                };
+                let of_it = match &name.base {
+                    Base::Made { feature, .. } | Base::Blend { feature, .. } => {
+                        feature.0 == f.number
+                    }
+                    _ => false,
+                };
+                if of_it && let Some(role) = scene.flat((b, i)).and_then(|is| wall.role(&is)) {
+                    found.entry(role).or_default().push(base(&name));
+                }
+            }
+        }
+        for (role, faces) in found {
+            // Two of them would be one name for two faces.
+            if let [one] = faces.as_slice() {
+                let text = format!("{}:{role}", f.feature.id);
+                self.history.rims.insert(one.clone(), text);
+            }
+        }
+        self.index = Index::new(&self.state, &self.history, &self.bodies);
     }
 
     /// Notes the edges of the round or chamfer `of` where the kernel has named the

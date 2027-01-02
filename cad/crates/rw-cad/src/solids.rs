@@ -23,7 +23,7 @@ use solidcraft_sketch::{PatternAlignment, Sketch};
 
 use crate::blend::Blend;
 use crate::fault::{Code, Fault, each};
-use crate::finishing::{self, Proof, Sheet};
+use crate::finishing::{self, Proof, Sheet, Wall};
 use crate::names::Copies;
 use crate::place::{Frame, Line, Scene};
 use crate::shaping;
@@ -74,6 +74,8 @@ pub struct Plan {
     pub imports: Vec<(u64, Linked)>,
     /// A surface it is made from.
     pub sheet: Option<Sheet>,
+    /// For a wall from curves: what tells its narrow faces apart.
+    pub wall: Option<Wall>,
     /// What the result has to show.
     pub proof: Option<Proof>,
     /// For a round or chamfer: what it must leave as it is.
@@ -161,6 +163,7 @@ impl Plan {
             through: None,
             spread: Vec::new(),
             backwards: false,
+            wall: None,
         }
     }
 }

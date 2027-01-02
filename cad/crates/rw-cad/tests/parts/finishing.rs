@@ -250,6 +250,79 @@ fn curves_become_walls() {
 }
 
 #[test]
+fn the_faces_of_a_wall_keep_their_names() {
+    deep(|| {
+        let names = |b: &Built| {
+            let n = b.names();
+            for x in n.faces.iter().chain(&n.edges).chain(&n.vertices) {
+                assert!(x.exact, "{}", x.name);
+            }
+            let mut all: Vec<String> = n.faces.into_iter().map(|f| f.name).collect();
+            all.sort();
+            all
+        };
+        let own = |curve: &str| {
+            [
+                format!("f2:side:{curve}"),
+                format!("f2:inner(f2:side:{curve})"),
+            ]
+        };
+        let of = |curves: &[&str], ends: [&str; 2]| {
+            let mut all: Vec<String> = curves.iter().flat_map(|c| own(c)).collect();
+            all.extend(ends.map(|p| format!("f2:side:{p}")));
+            all.extend(["f2:start".to_owned(), "f2:end".to_owned()]);
+            all.sort();
+            all
+        };
+        let both = of(&["a1", "l2"], ["p2", "p4"]);
+        for more in ["", "side = \"left\"", "side = \"both\"", "flip = true"] {
+            for order in [["a1", "l2"], ["l2", "a1"]] {
+                let b = sound(&wall(&order, more));
+                assert_eq!(names(&b), both, "{more}");
+                let at = |name: &str| {
+                    let all = b.named().unwrap();
+                    all.iter().find(|n| n.name == name).unwrap().at.unwrap()
+                };
+                // The start is where the curves are drawn, and an end is at its point.
+                let far = if more.starts_with("flip") {
+                    -30.0
+                } else {
+                    30.0
+                };
+                assert!(at("f2:start")[2].abs() < 1e-6, "{more}");
+                close(at("f2:end")[2], far);
+                assert!(at("f2:side:p2")[1].abs() < 1e-6, "{more}");
+                close(at("f2:side:p4")[0], -20.0);
+            }
+            assert_eq!(
+                names(&sound(&wall(&["a1"], more))),
+                of(&["a1"], ["p2", "p3"])
+            );
+            assert_eq!(
+                names(&sound(&wall(&["l2"], more))),
+                of(&["l2"], ["p3", "p4"])
+            );
+        }
+        // So something can be made on one.
+        let mut all = wall(&["a1", "l2"], "");
+        let hole = with(
+            vec![],
+            [
+                circles("f3", "{ face = \"f2:side:l2\" }", &[[-10.0, 15.0, 2.0]]),
+                feature(
+                    "f4",
+                    "extrude",
+                    "profiles = { sketch = \"f3\", pick = \"material\" }\noperation = \"remove\"\nextent = \"through_all\"",
+                ),
+            ],
+        );
+        all.features.extend(hole.features);
+        let b = make(&all);
+        assert_eq!(b.status("f3"), Some(&Status::Ok), "{:?}", b.status("f3"));
+    });
+}
+
+#[test]
 fn faces_get_a_layer() {
     deep(|| {
         let of = |faces: &str, more: &str| {

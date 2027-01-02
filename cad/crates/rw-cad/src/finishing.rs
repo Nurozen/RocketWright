@@ -11,21 +11,24 @@ use solidcraft_doc::{
 };
 use solidcraft_kernel::api::Loop2;
 use solidcraft_kernel::{self as kernel, FaceSurface, OffsetCorners};
-use solidcraft_sketch::Sketch;
+use solidcraft_sketch::{CurveKind, Sketch};
 
 use crate::fault::{Code, Fault, each};
 use crate::flat;
 use crate::label::tidy;
-use crate::place::Scene;
+use crate::place::{Frame, Scene};
 use crate::shaping::sketch_at;
-use crate::sketch::P2;
+use crate::sketch::{Drawing, P2};
 use crate::solids::{
     self, Fields, Plan, body_names, deg, direction, mm, operation, plain, plane_ref, profiles,
 };
-use crate::vector::{V3, add, cross, dot, from_vec3, len, neg, scale, sub, unit, vec3};
+use crate::vector::{V3, add, cross, dist, dot, from_vec3, len, neg, scale, sub, unit, vec3};
 
 /// The kernel gives an area to this, in mm.
 const MEASURE: f64 = 1e-3;
+
+/// Closer than this is the same place, in mm.
+const ON: f64 = 1e-5;
 
 /// What the result is held against once it is there, where the volume alone
 /// would not tell a wrong answer.
@@ -144,6 +147,7 @@ pub fn variable_fillet(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault>
 pub fn thicken(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
     let targets = body_names(f.feature.references("bodies"), scene)?;
     let mut helpers = Vec::new();
+    let mut wall = None;
     let (sheet, names) = if f.choice("of") == "faces" {
         let (body, faces) = faces_of_one(f.feature.references("faces"), scene)?;
         let (picks, names) = picks(body, &faces, scene)?;
@@ -183,6 +187,15 @@ pub fn thicken(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
                 curves.push(id.to_owned());
             }
         }
+        let far = f.number("height") * if f.flag("flip") { -1.0 } else { 1.0 };
+        wall = Some(Wall {
+            on: *frame,
+            far,
+            thick: f.number("thickness"),
+            ends: (loose_ends(drawing, &curves).into_iter())
+                .map(|(id, p)| (id, frame.at(p)))
+                .collect(),
+        });
         let sheet = FeatureKind::SurfaceExtrude {
             sketch: SketchId(f.helper(0)),
             profiles: None,
@@ -223,7 +236,82 @@ pub fn thicken(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         name,
         gone: f.helper(2),
     });
+    plan.wall = wall;
     Ok(plan)
+}
+
+/// A wall made from curves. The kernel numbers the faces all round it, so they are
+/// told apart by where they are.
+pub struct Wall {
+    /// The plane the curves are drawn on.
+    pub on: Frame,
+    /// How far along its normal the wall goes.
+    pub far: f64,
+    pub thick: f64,
+    /// Where it ends: the points that only one of the curves has.
+    pub ends: Vec<(String, V3)>,
+}
+
+impl Wall {
+    /// What the flat face `is` of the wall is called in its feature.
+    pub fn role(&self, is: &Frame) -> Option<String> {
+        let height = self.on.height(is.origin);
+        if dot(is.z, self.on.z).abs() > 1.0 - 1e-9 {
+            return match height {
+                h if h.abs() < ON => Some("start".to_owned()),
+                h if (h - self.far).abs() < ON => Some("end".to_owned()),
+                _ => None,
+            };
+        }
+        let at = |p: &V3| {
+            let level = add(*p, scale(self.on.z, height));
+            dist(level, is.origin) <= self.thick && dot(sub(level, is.origin), is.z).abs() < ON
+        };
+        let mut all = self.ends.iter().filter(|(_, p)| at(p));
+        match (all.next(), all.next()) {
+            (Some((id, _)), None) => Some(format!("side:{id}")),
+            _ => None,
+        }
+    }
+}
+
+/// The points where some curves of a sketch end and no other of them goes on. Of
+/// several points in one place it is the oldest, which a later one does not change.
+fn loose_ends(drawing: &Drawing, curves: &[String]) -> Vec<(String, P2)> {
+    let at = |i: usize| <P2>::from(drawing.sketch.points[i].pos);
+    let mut ends: Vec<P2> = Vec::new();
+    for c in drawing
+        .sketch
+        .curves
+        .iter()
+        .filter(|c| curves.contains(&c.id))
+    {
+        match &c.kind {
+            CurveKind::Line { a, b }
+            | CurveKind::Arc { a, b, .. }
+            | CurveKind::Conic { a, b, .. } => {
+                ends.extend([at(*a), at(*b)]);
+            }
+            CurveKind::Spline {
+                pts,
+                periodic: false,
+                ..
+            } => ends.extend(pts.first().into_iter().chain(pts.last()).map(|i| at(*i))),
+            CurveKind::Spline { .. } | CurveKind::Circle { .. } | CurveKind::Ellipse { .. } => {}
+        }
+    }
+    let same = |p: P2, q: P2| (p[0] - q[0]).hypot(p[1] - q[1]) < ON;
+    let loose = ends
+        .iter()
+        .filter(|p| ends.iter().filter(|q| same(**p, **q)).count() == 1);
+    loose
+        .filter_map(|p| {
+            let here = drawing.points.iter().filter(|(_, q)| same(*p, **q));
+            let age = |id: &str| solids::feature_number(id);
+            let (id, _) = here.min_by_key(|(id, _)| (age(id).is_none(), age(id), id.len()))?;
+            Some((id.clone(), *p))
+        })
+        .collect()
 }
 
 /// A surface the feature is made from, which is not left in the part.

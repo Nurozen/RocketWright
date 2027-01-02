@@ -32,7 +32,7 @@ help, a mapping that writes out every option of the kernel's, limits in
 | `split` by a plane | `Split` | `shaping::a_split_leaves_two_bodies_with_names` |
 | `draft` | `Draft` | `finishing::drafts_lean_about_the_neutral_plane` |
 | `variable_fillet` | `Fillet`, `FilletStyle::Variable` | `finishing::a_variable_fillet_grows_along_its_edge` |
-| `thicken`: curves of a sketch, faces of a body | `SurfaceExtrude` or `SurfaceOffset`, `Thicken`, and `Remove` for the surface | `finishing::curves_become_walls`, `finishing::faces_get_a_layer` |
+| `thicken`: curves of a sketch, faces of a body | `SurfaceExtrude` or `SurfaceOffset`, `Thicken`, and `Remove` for the surface | `finishing::curves_become_walls`, `finishing::the_faces_of_a_wall_keep_their_names`, `finishing::faces_get_a_layer`; the narrow faces round a layer have no name that lasts |
 | `offset_face` | `OffsetFace` | `finishing::faces_move_out_and_in` |
 | `thread` | `Thread` with `modeled` | `finishing::a_rod_and_a_hole_are_threaded` |
 | `thread` with `style` cosmetic | nothing: the adapter works out size, pitch and length (`finishing.rs`) | `finishing::a_cosmetic_thread_is_told_and_cuts_nothing` |

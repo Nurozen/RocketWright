@@ -56,6 +56,9 @@ pub struct History {
     /// For each fillet and chamfer that left the kernel with the face of one edge
     /// named after another: the edges it was for. See [`Index::mixed_up`].
     pub blended: BTreeMap<u64, Vec<Rim>>,
+    /// The faces round a wall that was made from curves, which the kernel numbers:
+    /// what each is called here, by the kernel's name of it.
+    pub rims: BTreeMap<String, String>,
     /// The patterns that repeat one of these, whose copies are mixed up too.
     pub blended_copies: BTreeSet<u64>,
     /// For each loft: the document's sketches it goes through, in order.
@@ -154,6 +157,7 @@ impl History {
 
     pub fn face(&self, f: &FaceName) -> Option<String> {
         let out = match &f.base {
+            _ if let Some(rim) = self.rim(f) => rim.clone(),
             Base::Made { feature, role } => {
                 let id = self.feature(feature.0)?;
                 match role {
@@ -182,12 +186,7 @@ impl History {
                     Role::Start if self.backwards.contains(&feature.0) => format!("{id}:end"),
                     Role::End if self.backwards.contains(&feature.0) => format!("{id}:start"),
                     _ => {
-                        let plain = FaceName {
-                            base: f.base.clone(),
-                            suffixes: Vec::new(),
-                        };
-                        let text = plain.to_string();
-                        format!("{id}:{}", text.split_once(':')?.1)
+                        format!("{id}:{}", base(f).split_once(':')?.1)
                     }
                 }
             }
@@ -238,6 +237,15 @@ impl History {
             }
         }
         Some(out)
+    }
+
+    /// The name of `f` without what is behind its base, where it is a face round a
+    /// wall.
+    pub fn rim(&self, f: &FaceName) -> Option<&String> {
+        if self.rims.is_empty() {
+            return None;
+        }
+        self.rims.get(&base(f))
     }
 
     pub fn link(&self, feature: u64, role: &str) -> Option<&Name> {
@@ -740,6 +748,15 @@ fn find(name: &str, all: Vec<(Spot, &Name)>) -> Result<Spot, String> {
     }
 }
 
+/// What a name says before which copy and which piece it is, as the kernel has it.
+pub fn base(f: &FaceName) -> String {
+    let alone = FaceName {
+        base: f.base.clone(),
+        suffixes: Vec::new(),
+    };
+    alone.to_string()
+}
+
 /// A face without which piece of it, and which body it is on.
 fn whole(face: &str) -> &str {
     let mut depth = 0_i32;
@@ -923,7 +940,8 @@ fn faces_of(b: &ModelBody, name: String, history: &History) -> BodyNames {
             }
             let known = f.as_ref().and_then(|f| {
                 let alone = !numbered.contains(&f.stem().to_string());
-                let exact = alone && naming::face_name_exact(b, i) && !history.vague(f);
+                let told = naming::face_name_exact(b, i) || history.rim(f).is_some();
+                let exact = alone && told && !history.vague(f);
                 history.face(f).map(|text| Name { text, exact })
             });
             known.unwrap_or_else(|| Name {

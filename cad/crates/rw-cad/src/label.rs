@@ -45,7 +45,9 @@ fn face(body: &ModelBody, i: usize, name: &str, says: Says<'_>) -> String {
         .and_then(|id| says.titles.get(&id.0))
         .map(|t| format!(" of \"{t}\""));
     let of = of.unwrap_or_default();
-    let round = matches!(&parsed, Some(f) if matches!(f.base, Base::Blend { .. }));
+    let round = parsed
+        .as_ref()
+        .is_some_and(|f| matches!(f.base, Base::Blend { .. }) && says.history.rim(f).is_none());
     let from = match parsed.as_ref().map(|f| &f.base) {
         Some(Base::Made {
             role: Role::Side { curve, .. },
