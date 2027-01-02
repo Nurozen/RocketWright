@@ -120,6 +120,36 @@ fn the_faces_of_a_tube_are_told_with_the_triangles_of_each() {
     assert_ne!(longer.mesh, out.mesh);
 }
 
+/// A crash or a late answer says nothing of the component: who asks again is
+/// answered. What the worker refuses it refuses again, and is not asked.
+#[test]
+fn faces_that_were_not_told_once_are_asked_for_again() {
+    for how in [
+        CadErrorCode::WorkerDied,
+        CadErrorCode::Deadline,
+        CadErrorCode::Memory,
+        CadErrorCode::BadReply,
+    ] {
+        let (_d, cad, mut s) = project("fc-once", &[]);
+        for _ in 0..2 {
+            *cad.failing.lock().unwrap() = Some(how);
+            let e = faces_of(&mut s, "body").unwrap_err();
+            assert_ne!(e.code, ApiErrorCode::InvalidInput, "{how}: {e:?}");
+            assert_eq!(asked(&cad), 1, "{how}");
+        }
+        *cad.failing.lock().unwrap() = None;
+        faces_of(&mut s, "body").unwrap();
+        assert_eq!(asked(&cad), 1, "{how}");
+    }
+    let (_d, cad, mut s) = project("fc-refused", &[]);
+    *cad.failing.lock().unwrap() = Some(CadErrorCode::BadRequest);
+    for asks in [1, 0] {
+        let e = faces_of(&mut s, "body").unwrap_err();
+        assert_eq!(e.code, ApiErrorCode::InvalidInput);
+        assert_eq!(asked(&cad), asks);
+    }
+}
+
 /// What a preview is given of a face is what the lock has once a part is
 /// mounted there, and puts the part where the written one goes.
 #[test]

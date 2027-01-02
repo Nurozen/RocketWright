@@ -249,3 +249,62 @@ fn the_place_of_a_named_face_is_kept_while_it_is_used() {
     assert!(s.store.lock().faces.is_empty());
     assert_true(&d, &s);
 }
+
+/// The filler asks once for the face of a mount and says why it is not known,
+/// also of two that take turns. Who changes the mount, or asks for a build, has
+/// it asked again.
+#[test]
+fn a_face_the_worker_was_lost_over_is_measured_when_somebody_asks_again() {
+    let on = |id: &str, component: &str| {
+        json!({ "op": "add", "path": format!("/c/{id}/mount"),
+            "value": { "on": { "component": component, "face": "fore" } } })
+    };
+    let strip = || json!([on("strip", "payload_tube")]);
+    let faces = |cad: &Fake| {
+        let all = cad.questions();
+        let shapes = all.iter().filter(|c| matches!(c, Call::BuildShape(_)));
+        shapes.count()
+    };
+    let fail = |cad: &Fake, how| *cad.failing.lock().unwrap() = how;
+    for how in [CadErrorCode::WorkerDied, CadErrorCode::Deadline] {
+        let (d, cad, mut s) = night("pm-lost");
+        fail(&cad, Some(how));
+        let was = disk(&d);
+        for _ in 0..2 {
+            patch(&mut s, strip()).unwrap_err();
+            assert_eq!(faces(&cad), 1, "{how}");
+        }
+        assert_eq!(disk(&d), was);
+
+        // The same by hand, and another part on a face of another component.
+        let ops = json!([on("strip", "payload_tube"), on("carrier", "airframe")]);
+        let ops: Vec<PatchOp> = serde_json::from_value(ops).unwrap();
+        let (next, _) = s.store.preview(&ops).unwrap();
+        drop(s);
+        write(&d, "rocket.rw.toml", &next.text("rocket.rw.toml").unwrap());
+        let mut s = open_with(&d, &cad);
+        s.fill_parts().unwrap();
+        s.fill_parts().unwrap();
+        assert_eq!(faces(&cad), 2, "{how}");
+        let said = s.faces_not_there(s.store.lock(), &s.rocket());
+        assert_eq!(said.len(), 2);
+        assert!(said.iter().all(|(_, why)| why.contains("not known")));
+
+        fail(&cad, None);
+        s.fill_parts().unwrap();
+        assert_eq!(faces(&cad), 0, "{how}");
+        s.execute(&Command::PartBuild(rw_api::PartBuildIn {}), &ctx())
+            .unwrap();
+        for id in ["strip", "carrier"] {
+            assert_eq!(mount(&s, id).status, MountStatus::Current, "{id} {how}");
+        }
+    }
+    // The edit that failed goes through the next time.
+    let (_d, cad, mut s) = night("pm-lost-once");
+    fail(&cad, Some(CadErrorCode::WorkerDied));
+    patch(&mut s, strip()).unwrap_err();
+    fail(&cad, None);
+    let out = patch(&mut s, strip()).unwrap();
+    assert_eq!(out.warnings, [""; 0]);
+    assert_eq!(mount(&s, "strip").status, MountStatus::Current);
+}

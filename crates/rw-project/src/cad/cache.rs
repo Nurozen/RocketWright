@@ -74,6 +74,9 @@ struct Fault {
     how: String,
     /// It ran past a limit, and may not with another one.
     of_limits: bool,
+    /// It is about what was asked, and would be the same again; otherwise only
+    /// this attempt failed.
+    lasting: bool,
 }
 
 /// What may not go to make room, in memory or on disk. A rocket of many parts
@@ -313,14 +316,22 @@ impl PartCache {
     }
 
     pub(crate) fn note_fault(&self, key: &str, how: String) {
-        let of_limits = false;
-        (self.inner().faults).insert(key.to_owned(), Fault { how, of_limits });
+        let fault = Fault {
+            how,
+            of_limits: false,
+            lasting: true,
+        };
+        self.inner().faults.insert(key.to_owned(), fault);
     }
 
     /// Notes the fault `e`, told as `how`.
     pub(crate) fn note_error(&self, key: &str, e: &CadError, how: String) {
-        let of_limits = matches!(e.code, CadErrorCode::Deadline | CadErrorCode::Memory);
-        (self.inner().faults).insert(key.to_owned(), Fault { how, of_limits });
+        let fault = Fault {
+            how,
+            of_limits: matches!(e.code, CadErrorCode::Deadline | CadErrorCode::Memory),
+            lasting: matches!(e.code, CadErrorCode::BadRequest | CadErrorCode::TooLarge),
+        };
+        self.inner().faults.insert(key.to_owned(), fault);
     }
 
     /// Has the build `key` tried again if it ended in a fault.
@@ -391,6 +402,14 @@ impl PartCache {
 
     pub(crate) fn fault(&self, key: &str) -> Option<String> {
         self.inner().faults.get(key).map(|f| f.how.clone())
+    }
+
+    /// [`PartCache::fault`], if asking again would come to the same: a worker
+    /// that crashed or ran out of time has said nothing of what it was asked.
+    pub(crate) fn lasting_fault(&self, key: &str) -> Option<String> {
+        let inner = self.inner();
+        let fault = inner.faults.get(key).filter(|f| f.lasting);
+        fault.map(|f| f.how.clone())
     }
 
     pub(crate) fn confirm(&self, key: &str) {

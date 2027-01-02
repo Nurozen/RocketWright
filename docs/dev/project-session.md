@@ -221,7 +221,13 @@ ended in a fault is not tried again on its own until the part's key changes
 (`Session::part_states` says `Failed`), or until `[cad]` sets another limit than
 the one it ran past. Whoever asks for a build gets one more try
 (`Session::build_again`); a missing worker is asked for again at
-the next event. `Session::fill_parts` does one round in place.
+the next event. A face a part is mounted on is measured by the same rule.
+
+A command that asks the worker something itself (`component_faces`,
+`component_outlines`, a tool of the sketcher, an edit that mounts a part on a
+face) goes by what the worker refused, and answers `invalid_input` without asking
+twice (`PartCache::lasting_fault`). A crash, a limit that was passed or an answer
+that cannot be read fails that call alone: the next one asks again. `Session::fill_parts` does one round in place.
 
 With nothing pending, `PartFiller` has the parts drawn whose rows are there and
 whose meshes are not, as in a fresh clone (`next_drawing`), each once in a
