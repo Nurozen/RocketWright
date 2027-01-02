@@ -499,7 +499,8 @@ caller has to know beyond the types.
   - `openings`: each round hole with what is in the way at either end, over the
     distance asked for. It is told by a pin a little thinner than the hole, so a
     part that only touches the rim covers nothing, and a hole that is only half
-    covered counts as covered. A blind hole is covered by its own solid. A hole
+    covered counts as covered. The end of a hole is its mouth: past the cone it is
+    sunk by, and a recess. A blind hole is covered by its own solid. A hole
     that is not round is not found.
   - `thinnest_wall`: measured on the solid, with the solid's box: from the faces
     straight in, and from the bottoms of grooves and pits, where no face looks the

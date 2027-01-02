@@ -3,13 +3,14 @@
 //! A pin a little thinner than the hole stands in it and out of either end; what
 //! shares a volume with the pin is in the way of a wire. So a hole that is only
 //! touched is open, one that is half covered is not, and one that does not go
-//! through is closed by its own solid.
+//! through is closed by its own solid. An end is where the hole comes out of the
+//! solid, past the cone it is sunk by and any wider hole behind that.
 
 use rw_part::worker::{COVER_MM3, Cover, Opening, OpeningEnd, PIN_GAP_MM};
 use solidcraft_kernel::query::Query;
 use solidcraft_kernel::{self as kernel, Body, MeshTolerance};
 
-use super::meet::{self, Met};
+use super::meet::{self, Met, Shared};
 use super::{Piece, Placed};
 use crate::fault::Fault;
 use crate::vector::{V3, X, Y, Z, add, cross, dot, foot, from_vec3, len, neg, scale, squared, sub};
@@ -30,6 +31,65 @@ struct Hole {
     radius: f64,
     from: f64,
     to: f64,
+    /// Where it comes out, before `from` and after `to`.
+    mouths: [f64; 2],
+}
+
+/// A wall about the axis of a hole that is wider away from it, where it is
+/// narrowest and where it ends, each along the axis with the radius there.
+struct Wider {
+    near: [f64; 2],
+    far: [f64; 2],
+}
+
+/// The cones and cylinders about the axis of `h` seen from inside, as they
+/// follow each other along `way` times its direction.
+fn wider(body: &Body, h: &Hole, way: f64) -> Vec<Wider> {
+    let mut out = Vec::new();
+    for f in 0..body.face_count() {
+        let (c, slope) = match kernel::cone_face(body, f) {
+            Some((c, half)) => (c, libm::tan(half)),
+            None => match kernel::cylinder_face(body, f) {
+                Some(c) => (c, 0.0),
+                None => continue,
+            },
+        };
+        let (at, along) = (from_vec3(c.axis_point), from_vec3(*c.axis));
+        let on_axis =
+            len(cross(h.along, along)) < 1e-6 && len(sub(at, foot(at, h.at, h.along))) < SAME;
+        if !c.internal || !on_axis {
+            continue;
+        }
+        let [a, b] = [c.start, c.end].map(|s| {
+            let radius = if slope > 0.0 { s * slope } else { c.radius };
+            let p = add(at, scale(along, s));
+            [way * dot(sub(p, h.at), h.along), radius]
+        });
+        let [near, far] = if a[0] <= b[0] { [a, b] } else { [b, a] };
+        if far[1] >= near[1] - SAME {
+            out.push(Wider { near, far });
+        }
+    }
+    out
+}
+
+/// Where the hole comes out past `end`, over every wall that goes on from there
+/// as wide or wider.
+fn mouth(body: &Body, h: &Hole, last: bool) -> f64 {
+    let way = if last { 1.0 } else { -1.0 };
+    let all = wider(body, h, way);
+    let mut at = [if last { h.to } else { -h.from }, h.radius];
+    // Every step goes on along the axis, so there are no more than walls.
+    for _ in 0..all.len() {
+        let goes_on = |w: &&Wider| {
+            (w.near[0] - at[0]).abs() < SAME && w.near[1] >= at[1] - SAME && w.far[0] > at[0] + SAME
+        };
+        let Some(w) = all.iter().find(goes_on) else {
+            break;
+        };
+        at = w.far;
+    }
+    way * at[0]
 }
 
 /// The walls of `body` that are holes, one for each stretch of an axis.
@@ -48,6 +108,7 @@ fn holes(body: &Body) -> Vec<Hole> {
             radius: c.radius,
             from,
             to,
+            mouths: [from, to],
         };
         // Its parts lie one behind the other or side by side; each may close the
         // gap between two others.
@@ -74,6 +135,9 @@ fn holes(body: &Body) -> Vec<Hole> {
         found.push(wall);
     }
     found.retain(|h| goes_round(body, h));
+    for h in &mut found {
+        h.mouths = [mouth(body, h, false), mouth(body, h, true)];
+    }
     found.sort_by_key(|h| h.faces[0]);
     found
 }
@@ -110,11 +174,12 @@ fn gap(body: &Body, at: V3, out: V3) -> f64 {
 
 fn end(all: &[Placed], h: &Hole, last: bool, reach: f64) -> Result<OpeningEnd, String> {
     let (to, out) = match last {
-        true => (h.to, h.along),
-        false => (h.from, neg(h.along)),
+        true => (h.mouths[1], h.along),
+        false => (h.mouths[0], neg(h.along)),
     };
+    let sunk = (to - if last { h.to } else { h.from }).abs();
     // A plug deep in a long bore is not at its mouth.
-    let half = ((h.to - h.from) / 2.0).min(reach);
+    let half = ((h.to - h.from) / 2.0).min(reach) + sunk;
     let at = add(h.at, scale(h.along, to));
     let radius = (h.radius - PIN_GAP_MM / 2.0).max(h.radius / 2.0);
     let (foot, up) = (sub(at, scale(out, half)), crate::vector::vec3(out));
@@ -129,17 +194,18 @@ fn end(all: &[Placed], h: &Hole, last: bool, reach: f64) -> Result<OpeningEnd, S
                 continue;
             }
         };
-        let (mut volume, mut first) = (0.0, f64::INFINITY);
+        let (mut shared, mut first) = (Vec::new(), f64::INFINITY);
         for p in pieces {
             match meet::bodies(&pin, p) {
                 Met::Apart | Met::Contact => {}
-                Met::Overlap(v, _, body) => {
-                    volume += v;
+                Met::Overlap(v, middle, body) => {
                     first = first.min(gap(&body, at, out));
+                    shared.push(Shared::new(v, middle, *body));
                 }
                 Met::Unsure(why) => not_checked.push(format!("against `{}`: {why}", s.id)),
             }
         }
+        let (volume, _) = meet::together(shared);
         if volume >= COVER_MM3 {
             covers.push(Cover {
                 solid: s.id.clone(),

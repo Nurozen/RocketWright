@@ -812,6 +812,76 @@ fn a_web_of_no_thickness_is_a_wall_of_none() {
     });
 }
 
+/// The mouth of a sunk hole is where its cone ends, however deep that is.
+#[test]
+fn what_lies_on_a_deep_countersink_covers_the_hole() {
+    deep(|| {
+        let plate = |mouth: &str| {
+            let text = format!(
+                "format = 1\nname = \"Plate\"\n{}{}{}{}",
+                rect("f1", "{ plane = \"xy\" }", [0.0, 0.0, 40.0, 40.0]),
+                feature(
+                    "f2",
+                    "extrude",
+                    "profiles = { sketch = \"f1\" }\ndistance = \"12 mm\"\nflip = true"
+                ),
+                circles("f3", "{ plane = \"xy\" }", &[[20.0, 20.0, 0.0]]),
+                feature(
+                    "f4",
+                    "hole",
+                    &format!(
+                        "points = [{{ sketch_point = \"f3/p1\" }}]\ndiameter = \"5 mm\"\n{mouth}"
+                    )
+                ),
+            );
+            part("plate", &text)
+        };
+        let lid = part(
+            "lid",
+            &format!(
+                "format = 1\nname = \"Lid\"\n{}{}",
+                rect("f1", "{ plane = \"xy\" }", [0.0, 0.0, 40.0, 40.0]),
+                feature(
+                    "f2",
+                    "extrude",
+                    "profiles = { sketch = \"f1\" }\ndistance = \"2 mm\""
+                ),
+            ),
+        );
+        let sink = "mouth = \"countersink\"\nsink_diameter = \"18 mm\"\nsink_angle = \"90 deg\"";
+        let recess = "mouth = \"counterbore\"\nrecess_diameter = \"9 mm\"\nrecess_depth = \"6 mm\"";
+        for mouth in [sink, recess, ""] {
+            let plate = plate(mouth);
+            for (lift, gap) in [(0.0, Some(0.0)), (4.0, Some(4.0)), (5.5, None)] {
+                let s = Scene::new(vec![
+                    Placed::new("plate", &plate, &askew()).unwrap(),
+                    Placed::new("lid", &lid, &typed::after(&askew(), &at(0.0, 0.0, lift))).unwrap(),
+                ])
+                .unwrap();
+                let all = openings(&s, "plate", None);
+                let hole = all
+                    .iter()
+                    .find(|h| (h.diameter - 5.0).abs() < 1e-9)
+                    .unwrap();
+                // The two ends of the hole, and the one on top is at the face.
+                let back = |p| typed::moved(&typed::inverse(&askew()), p);
+                let top = |e: &&rw_part::worker::OpeningEnd| back(e.at)[2] > -6.0;
+                let [up, down] =
+                    [true, false].map(|t| hole.ends.iter().find(|e| top(e) == t).unwrap());
+                assert!(back(up.at)[2].abs() < 1e-9, "{mouth}: {up:?}");
+                assert!((back(down.at)[2] + 12.0).abs() < 1e-9, "{down:?}");
+                assert!(down.covers.is_empty(), "{down:?}");
+                let found = up.covers.first().map(|c| (c.solid.as_str(), c.gap));
+                match (found, gap) {
+                    (Some(("lid", g)), Some(want)) => assert!((g - want).abs() < 1e-6, "{up:?}"),
+                    (None, None) => {}
+                    _ => panic!("{mouth} {lift}: {up:?}"),
+                }
+            }
+        }
+    });
+}
+
 /// A second feature that is not told to join the first makes a body of its own
 /// in the same place.
 #[test]
