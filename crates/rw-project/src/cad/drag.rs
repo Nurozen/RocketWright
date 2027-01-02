@@ -5,7 +5,7 @@
 use std::sync::{Arc, OnceLock};
 
 use rw_part::worker::{
-    CadError, CadErrorCode, Call, DeadlineClass, Output, SketchDrag, SketchSolved, SolveSketch,
+    CadError, CadErrorCode, Call, Output, SketchDrag, SketchSolved, SolveSketch,
 };
 
 use super::process::Outgoing;
@@ -66,8 +66,7 @@ impl HeldSketch {
                 self.text.get_or_init(|| inside.to_owned())
             }
         };
-        let deadline = serde_json::to_string(&DeadlineClass::Call).map_err(unwritten)?;
-        let head = format!("{{\"id\":{id},\"deadline\":{deadline},");
+        let head = format!("{{\"id\":{id},");
         let drag = serde_json::to_string(drag).map_err(unwritten)?;
         let pieces = [head.as_str(), text, ",\"drag\":", &drag, "}"];
         Outgoing::of_text(&pieces, self.payload.clone())
@@ -119,7 +118,6 @@ mod tests {
             let sent: Value = serde_json::from_slice(&sent.header[4..]).unwrap();
             let whole = Request {
                 id,
-                deadline: DeadlineClass::Call,
                 call: held.frame(&drag).call,
             };
             assert_eq!(sent, json!({ "payload": 3, "message": whole }));

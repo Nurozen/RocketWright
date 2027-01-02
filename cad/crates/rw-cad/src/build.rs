@@ -106,8 +106,7 @@ struct Builder<'a> {
     through: BTreeMap<u64, Through>,
     /// For each of them and each pattern of them: where they start.
     starts: BTreeMap<u64, Vec<Starts>>,
-    /// Milliseconds so far.
-    clock: &'a dyn Fn() -> f64,
+    watch: &'a dyn Watch,
     /// For other sizes of the features that failed.
     search: size::Search,
 }
@@ -157,13 +156,29 @@ struct Mark {
 /// here.
 const HARMLESS: &[&str] = &["the cut leaves a closed cavity"];
 
+/// What whoever has a part built is asked, and told, while it goes on. A closure
+/// that reads a clock is one that does not listen.
+pub trait Watch {
+    /// The time spent so far in milliseconds; this crate reads no clock itself.
+    fn ms(&self) -> f64;
+
+    /// The build starts on `feature`, on another size of it after it failed, or
+    /// on what is of no feature.
+    fn starts(&self, _feature: Option<&str>) {}
+}
+
+impl<F: Fn() -> f64> Watch for F {
+    fn ms(&self) -> f64 {
+        self()
+    }
+}
+
 /// Builds `doc` with the numbers in `values` (by JSON pointer, in millimetres,
-/// degrees and plain numbers, as `PartDoc::values` lists them). `clock` gives
-/// the time spent so far in milliseconds; this crate reads no clock itself.
+/// degrees and plain numbers, as `PartDoc::values` lists them).
 ///
 /// Every kernel call needs a deep stack: run it on a thread with 64 MiB.
-pub fn build(doc: &PartDoc, values: &BTreeMap<String, f64>, clock: &dyn Fn() -> f64) -> Built {
-    build_with(doc, values, Given::default(), clock)
+pub fn build(doc: &PartDoc, values: &BTreeMap<String, f64>, watch: &dyn Watch) -> Built {
+    build_with(doc, values, Given::default(), watch)
 }
 
 /// [`build`] of a part that is made with something else: components of the
@@ -172,7 +187,7 @@ pub fn build_with(
     doc: &PartDoc,
     values: &BTreeMap<String, f64>,
     given: Given<'_>,
-    clock: &dyn Fn() -> f64,
+    watch: &dyn Watch,
 ) -> Built {
     let model = Model::new();
     let mut b = Builder {
@@ -196,15 +211,16 @@ pub fn build_with(
         directions: Directions::default(),
         through: BTreeMap::new(),
         starts: BTreeMap::new(),
-        clock,
+        watch,
         search: size::Search::new(),
     };
     let mut outcomes = Vec::new();
     for (i, f) in doc.features.iter().enumerate() {
-        let start = clock();
+        let start = watch.ms();
         let status = if f.suppressed {
             Status::Suppressed
         } else {
+            watch.starts(Some(&f.id));
             b.directions = Directions {
                 known: Record::read(f.record.as_ref()).ways,
                 ..Directions::default()
@@ -221,9 +237,10 @@ pub fn build_with(
         outcomes.push(Outcome {
             id: f.id.clone(),
             status,
-            ms: clock() - start,
+            ms: watch.ms() - start,
         });
     }
+    watch.starts(None);
     let said = b.harmless();
     b.warnings.extend(said);
     b.finish(outcomes)
@@ -1177,7 +1194,7 @@ pub(crate) fn imported(id: &str, first: u64, all: Vec<Linked>) -> Result<Built, 
         directions: Directions::default(),
         through: BTreeMap::new(),
         starts: BTreeMap::new(),
-        clock: &|| 0.0,
+        watch: &|| 0.0,
         search: size::Search::new(),
     };
     b.take_in("", id, (first..).zip(all).collect())?;

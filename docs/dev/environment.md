@@ -585,9 +585,16 @@ refuses to limit a process:
 | Limit | Value | Then |
 | --- | --- | --- |
 | One request | 120 s, or `timeout` of `[cad]` in `rocketwright.toml`, a day at most (a longer one is a finding of the check, and not used) | The worker is killed, the caller gets `cad_deadline`, the next request starts another |
+| One feature in it, from when the worker says that it starts on it | 30 s, and as many times more as `timeout` is more than 120 s | The same, and the error names the feature |
 | Memory | 4 GB, or `memory_mb` of `[cad]` (256 at least) | The same, with `cad_memory`; polled every 50 ms, so it can be passed for a moment |
 | From start to greeting | 30 s | `cad_deadline` |
 | Nothing to do | 300 s | The worker ends |
+
+While it works the worker says what it starts on (`worker::Progress`): each feature
+of a part, each size it tries for one that failed, the mesh of each body. An error
+of the parent names the last of them, and has the feature in its `detail`. A mesh
+has no limit of time for itself: how much is spent on one is counted
+(`rw_cad::facet`).
 
 A worker keeps the last 12 parts it built, and as many component solids and STEP
 files. What outlasts it is on disk: 1,000 answers in `.rw/parts/` and 2,000 mesh

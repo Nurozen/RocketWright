@@ -6,7 +6,8 @@
 //!    own `Hello`, or a refusal when the protocol or the kernel pin differs.
 //!    The parent checks the answer too, so either side can be the stale one.
 //! 2. The parent sends one [`Request`] at a time; the worker answers each with
-//!    a [`Reply`] carrying the same id.
+//!    a [`Reply`] carrying the same id. Before that it may say what it is at, in
+//!    any number of [`Progress`]es, so that the parent knows what to blame.
 //! 3. The worker exits when its stdin closes, or after answering
 //!    [`Call::Shutdown`].
 //!
@@ -121,23 +122,10 @@ pub enum HelloReply {
     Refused(CadError),
 }
 
-/// How long a request may run. The parent holds the clock and maps each class
-/// to a time; the worker is told so it can split its own work.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DeadlineClass {
-    /// A whole request: a part rebuild, an import, an export.
-    #[default]
-    Call,
-    /// One feature.
-    Feature,
-}
-
-/// Parent to worker: `{"id":7,"deadline":"call","kind":"ping"}`.
+/// Parent to worker: `{"id":7,"kind":"ping"}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Request {
     pub id: u64,
-    pub deadline: DeadlineClass,
     #[serde(flatten)]
     pub call: Call,
 }
@@ -250,6 +238,38 @@ pub enum TestCall {
     Env,
     /// Answers the request's payload back.
     Echo,
+    /// Says that it starts on each of these, `ms` after the one before, and
+    /// takes as long for the last.
+    Steps {
+        steps: Vec<Step>,
+        ms: u64,
+    },
+}
+
+/// What a worker starts on, told when it starts. The parent holds the clock: one
+/// feature has a limit of its own, and everything else that of the request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    /// A feature, or another size of one that failed.
+    Feature { part: String, id: String },
+    /// The mesh of a body.
+    Mesh { body: String },
+    /// Nothing that has a name.
+    Rest,
+}
+
+/// Worker to parent, while a request runs: `{"step":{"mesh":{"body":"f2.body1"}}}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Progress {
+    pub step: Step,
+}
+
+impl Progress {
+    /// Reads `message` if it is one. A reply may be long, and is not read here.
+    pub fn of(message: &str) -> Option<Result<Progress, serde_json::Error>> {
+        (message.starts_with("{\"step\":")).then(|| serde_json::from_str(message))
+    }
 }
 
 /// Worker to parent: `{"id":7,"result":{…}}` or `{"id":7,"error":{…}}`.

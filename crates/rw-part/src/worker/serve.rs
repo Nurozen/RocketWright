@@ -3,10 +3,7 @@ use std::io::{Read, Write};
 use serde_json::Value;
 
 use super::frame::{FrameError, FrameLimits, encode_header, read_frame, reads_back, write_frame};
-use super::{
-    CadError, CadErrorCode, Call, DeadlineClass, Hello, HelloReply, Output, Reply, ReplyBody,
-    Request,
-};
+use super::{CadError, CadErrorCode, Call, Hello, HelloReply, Output, Reply, ReplyBody, Request};
 
 /// What a worker says about itself.
 #[derive(Debug, Clone)]
@@ -31,7 +28,7 @@ pub fn serve(
     output: &mut impl Write,
     me: &Identity,
     limits: &FrameLimits,
-    mut handle: impl FnMut(Call, DeadlineClass, Vec<u8>) -> Answer,
+    mut handle: impl FnMut(Call, Vec<u8>) -> Answer,
 ) -> Result<(), FrameError> {
     let Some((hello, _)) = read_frame::<Value>(input, limits)? else {
         return Ok(());
@@ -58,7 +55,7 @@ pub fn serve(
                     last = true;
                     Ok((Output::Done, Vec::new()))
                 }
-                call => handle(call, request.deadline, payload),
+                call => handle(call, payload),
             },
         };
         let (body, payload) = match answer {

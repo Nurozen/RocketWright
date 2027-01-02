@@ -7,10 +7,10 @@ use std::io::Cursor;
 use rw_part::document::RefKind;
 use rw_part::worker::frame::{FrameError, FrameLimits, encode_header, read_frame, write_frame};
 use rw_part::worker::{
-    BodyFile, BuildPart, CadError, CadErrorCode, Call, CheckPlate, CheckSolids, DeadlineClass,
-    Hello, HelloReply, Identity, KernelInfo, LoopFaultKind, MadeWith, OutlineCurve, Output,
-    PROGRAM_VERSION, PROTOCOL, PartSource, Reply, ReplyBody, Request, RuleState, SketchDrag,
-    SketchStatus, SketchTool, SolidProgram, SolidScene, SolveSketch, TestCall, double, serve,
+    BodyFile, BuildPart, CadError, CadErrorCode, Call, CheckPlate, CheckSolids, Hello, HelloReply,
+    Identity, KernelInfo, LoopFaultKind, MadeWith, OutlineCurve, Output, PROGRAM_VERSION, PROTOCOL,
+    PartSource, Progress, Reply, ReplyBody, Request, RuleState, SketchDrag, SketchStatus,
+    SketchTool, SolidProgram, SolidScene, SolveSketch, Step, TestCall, double, serve,
 };
 use serde_json::{Value, json};
 
@@ -20,11 +20,7 @@ const LIMITS: FrameLimits = FrameLimits {
 };
 
 fn request(id: u64, call: Call) -> Request {
-    Request {
-        id,
-        deadline: DeadlineClass::Call,
-        call,
-    }
+    Request { id, call }
 }
 
 fn framed(message: &impl serde::Serialize, payload: &[u8]) -> Vec<u8> {
@@ -47,7 +43,7 @@ fn frames_round_trip_back_to_back() {
 #[test]
 fn a_frame_has_the_documented_bytes() {
     let bytes = framed(&request(7, Call::Ping), b"xy");
-    let header = br#"{"payload":2,"message":{"id":7,"deadline":"call","kind":"ping"}}"#;
+    let header = br#"{"payload":2,"message":{"id":7,"kind":"ping"}}"#;
     let mut want = (header.len() as u32).to_le_bytes().to_vec();
     want.extend(header);
     want.extend(b"xy");
@@ -76,8 +72,37 @@ fn a_reply_carries_a_result_or_a_coded_error() {
 }
 
 #[test]
+fn a_step_on_the_wire() {
+    let feature = Step::Feature {
+        part: "bracket".into(),
+        id: "f3".into(),
+    };
+    let body = "f2.body1".to_owned();
+    for (step, want) in [
+        (
+            feature,
+            r#"{"step":{"feature":{"part":"bracket","id":"f3"}}}"#,
+        ),
+        (
+            Step::Mesh { body },
+            r#"{"step":{"mesh":{"body":"f2.body1"}}}"#,
+        ),
+        (Step::Rest, r#"{"step":"rest"}"#),
+    ] {
+        let p = Progress { step };
+        assert_eq!(serde_json::to_string(&p).unwrap(), want);
+        assert_eq!(Progress::of(want).unwrap().unwrap(), p);
+    }
+    assert!(Progress::of(r#"{"step":"another"}"#).unwrap().is_err());
+    // A reply is never one.
+    let body = ReplyBody::Result(Output::Done);
+    let reply = serde_json::to_string(&Reply { id: 1, body }).unwrap();
+    assert!(Progress::of(&reply).is_none());
+}
+
+#[test]
 fn kernel_info_on_the_wire() {
-    let asked = json!({"id": 1, "deadline": "call", "kind": "kernel_info"});
+    let asked = json!({"id": 1, "kind": "kernel_info"});
     assert_eq!(
         serde_json::to_value(request(1, Call::KernelInfo)).unwrap(),
         asked
@@ -220,7 +245,7 @@ fn a_number_that_is_not_finite_does_not_leave_the_worker() {
         input.extend(framed(&request(id, Call::KernelInfo), &[]));
     }
     let (mut out, mut next) = (Vec::new(), asked.into_iter());
-    let served = serve(&mut &input[..], &mut out, &me, &LIMITS, |_, _, _| {
+    let served = serve(&mut &input[..], &mut out, &me, &LIMITS, |_, _| {
         let info = info(next.next().unwrap());
         Ok((Output::KernelInfo(info), b"xy".to_vec()))
     });
@@ -265,7 +290,7 @@ fn worker(input: Vec<u8>) -> Vec<(Value, Vec<u8>)> {
         &mut out,
         &me,
         &LIMITS,
-        |call, _, payload| match call {
+        |call, payload| match call {
             Call::Test(TestCall::Echo) => Ok((Output::Done, payload)),
             Call::Test(TestCall::Garbage) => Ok((Output::Done, vec![0; 2000])),
             _ => Err(CadError::new(CadErrorCode::BadRequest, "not here")),
@@ -319,10 +344,7 @@ fn requests_are_answered_under_their_ids_until_shutdown() {
         [
             framed(&Hello::new("pin-a"), &[]),
             framed(&request(5, Call::Ping), &[]),
-            framed(
-                &json!({"id": 6, "deadline": "call", "kind": "from_the_future"}),
-                &[],
-            ),
+            framed(&json!({"id": 6, "kind": "from_the_future"}), &[]),
             framed(&request(7, Call::Test(TestCall::Echo)), b"bytes"),
             framed(&request(8, Call::Test(TestCall::Garbage)), &[]),
             framed(&request(9, Call::Shutdown), &[]),
@@ -407,7 +429,7 @@ fn measuring_and_exporting_on_the_wire() {
     let wire: Value = serde_json::from_str(include_str!("data/part_calls.json")).unwrap();
     let build: Value = serde_json::from_str(include_str!("data/build_part.json")).unwrap();
     let mut part = build["request"].clone();
-    for field in ["id", "deadline", "kind"] {
+    for field in ["id", "kind"] {
         part.as_object_mut().unwrap().remove(field);
     }
     for exchange in wire.as_array().unwrap() {
@@ -647,7 +669,7 @@ fn the_exporter_s_programs_fit_the_message() {
 /// A request as it goes over the wire, and what the stand-in makes of it.
 fn tooled(tool: Value) -> Result<rw_part::worker::SketchChanged, CadError> {
     let ask = json!({
-        "id": 3, "deadline": "call", "kind": "apply_sketch_tool",
+        "id": 3, "kind": "apply_sketch_tool",
         "feature": "f1", "next_id": 20, "tool": tool,
         "sketch": {
             "kind": "sketch", "on": { "plane": "xy" },

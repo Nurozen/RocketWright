@@ -127,7 +127,7 @@ impl Builder<'_> {
         if !may_be_too_large(f, &e) {
             return e;
         }
-        self.search.begin((self.clock)());
+        self.search.begin(self.watch.ms());
         // First, as it is one try and a whole answer.
         let rolls = self.would_roll_past(f);
         let mut e = self.sized(f, e);
@@ -138,7 +138,7 @@ impl Builder<'_> {
                 None => format!("it builds {past}"),
             });
         }
-        self.search.took((self.clock)());
+        self.search.took(self.watch.ms());
         if self.search.cut_short {
             let cut =
                 "the search for a size that builds was cut short, as it takes long on this part";
@@ -189,9 +189,11 @@ impl Builder<'_> {
     /// Whether `f` builds with these numbers. Nothing of it stays.
     pub(super) fn tried(&mut self, f: &Fields<'_>, with: &[(&'static str, f64)]) -> Tried {
         let faces: usize = self.state.bodies.iter().map(|b| b.body.face_count()).sum();
-        if !self.search.may_try((self.clock)(), cost(faces)) {
+        if !self.search.may_try(self.watch.ms(), cost(faces)) {
             return Tried::Not;
         }
+        // The limit on a feature is for work that does not come back.
+        self.watch.starts(Some(&f.feature.id));
         let mut numbers = f.numbers.clone();
         numbers.extend(with.iter().copied());
         let fields = Fields {

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use rw_api::{ApiErrorCode, CadDoctorIn, CallCtx, Command, Origin, Response};
 use rw_part::worker::frame::{FrameLimits, read_frame, write_frame};
-use rw_part::worker::{Call, DeadlineClass, Hello, HelloReply, Output, Request, TestCall};
+use rw_part::worker::{Call, Hello, HelloReply, Output, Request, Step, TestCall};
 use rw_project::cad::{
     CadConfig, CadError, CadErrorCode, CadLimits, CadRequest, CadRole, CadService, CadSupervisor,
     PASSED_ENV, doctor,
@@ -125,17 +125,74 @@ fn an_exit_is_reported_with_its_code() {
 }
 
 #[test]
-fn a_hang_ends_at_its_own_deadline() {
-    // The two classes have their own clocks: the pings keep the long one.
-    let cad = supervisor(|l| l.feature = Duration::from_millis(500));
-    let request = test(CadRole::Sketch, TestCall::Sleep { ms: FOREVER_MS })
-        .with_deadline(DeadlineClass::Feature);
-    fails_cleanly(&cad, request, CadErrorCode::Deadline);
-
+fn a_hang_ends_at_the_limit_of_a_request() {
     let cad = supervisor(|l| l.call = Duration::from_millis(500));
     let request = test(CadRole::Sketch, TestCall::Sleep { ms: FOREVER_MS });
     let e = cad.call(request).unwrap_err();
     assert_eq!(e.code, CadErrorCode::Deadline);
+}
+
+fn feature(id: &str) -> Step {
+    Step::Feature {
+        part: "bracket".into(),
+        id: id.into(),
+    }
+}
+
+#[test]
+fn a_slow_feature_ends_at_its_own_limit_and_is_named() {
+    let cad = supervisor(|l| l.feature = Duration::from_millis(500));
+    let steps = vec![feature("f2"), Step::Rest, feature("f3")];
+    let hang = TestCall::Steps {
+        steps: vec![feature("f7")],
+        ms: FOREVER_MS,
+    };
+    let e = fails_cleanly(&cad, test(CadRole::Build, hang), CadErrorCode::Deadline);
+    let said = "feature `f7` of `bracket` ran past its limit of 0.5 s and was stopped";
+    assert_eq!(e.message, said);
+    assert!(e.hint.as_deref().unwrap().contains("suppress"), "{e:?}");
+    assert_eq!(e.detail.unwrap()["feature"], "f7");
+
+    // Each has the time for itself, and what is no feature has that of the call.
+    let cad = supervisor(|l| l.feature = Duration::from_secs(4));
+    let slow = TestCall::Steps { steps, ms: 2500 };
+    cad.call(test(CadRole::Build, slow)).unwrap();
+    let rest = TestCall::Steps {
+        steps: vec![feature("f2"), Step::Rest],
+        ms: 0,
+    };
+    let cad = supervisor(|l| l.feature = Duration::from_millis(500));
+    cad.call(test(CadRole::Build, rest)).unwrap();
+    let idle = TestCall::Sleep { ms: 1500 };
+    cad.call(test(CadRole::Build, idle)).unwrap();
+}
+
+#[test]
+fn whatever_ends_a_request_names_what_it_was_at() {
+    let cad = supervisor(|l| {
+        l.call = Duration::from_millis(500);
+        l.feature = Duration::from_secs(120);
+    });
+    let mesh = Step::Mesh {
+        body: "f2.body1".into(),
+    };
+    for (step, what) in [
+        (
+            feature("f7"),
+            "`test` ran past its limit of 0.5 s and was stopped; it was at feature `f7` of `bracket`",
+        ),
+        (
+            mesh,
+            "`test` ran past its limit of 0.5 s and was stopped; it was at the mesh of `f2.body1`",
+        ),
+    ] {
+        let hang = TestCall::Steps {
+            steps: vec![step],
+            ms: FOREVER_MS,
+        };
+        let e = cad.call(test(CadRole::Build, hang)).unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), (CadErrorCode::Deadline, what));
+    }
 }
 
 #[test]
@@ -412,6 +469,7 @@ fn a_worker_that_crashes_or_hangs_in_a_build_leaves_the_project_as_it_was() {
         let e = put(&s, &block("30 mm", asks)).unwrap_err();
         assert_eq!(e.code, ApiErrorCode::CadFailed);
         assert!(e.message.contains(reason), "{e:?}");
+        assert!(e.message.contains("feature `f"), "{e:?}");
         assert_eq!(state(&s), was, "{asks}");
     }
     put(&s, &block("30 mm", "")).unwrap();
@@ -526,7 +584,6 @@ fn a_closed_pipe_ends_a_busy_worker() {
     assert!(matches!(hello, Some((HelloReply::Hello(_), _))));
     let sleep = Request {
         id: 1,
-        deadline: DeadlineClass::Call,
         call: Call::Test(TestCall::Sleep { ms: FOREVER_MS }),
     };
     write_frame(&mut stdin, &sleep, &[], &limits).unwrap();

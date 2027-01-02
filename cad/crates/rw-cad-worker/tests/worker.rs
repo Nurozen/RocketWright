@@ -16,18 +16,20 @@ use rw_part::mesh::MeshFile;
 use rw_part::worker::frame::{FrameLimits, read_frame, write_frame};
 use rw_part::worker::{
     ApplySketchTool, BodyFile, BuildPart, BuildShape, CadError, CadErrorCode, Call, CheckPlate,
-    CheckSolids, ComponentShape, ComponentSolid, DeadlineClass, ExportPart, ExportSolids,
-    FeatureStatus, Hello, HelloReply, MadeWith, MeasurePart, Meets, OutlineFace, Output,
-    PROBE_CUBE_MM, PartBuilt, PartFormat, PartSource, PickPart, PlacedSolid, ReadBody, Reply,
-    ReplyBody, Request, STAY, SketchDrag, SketchSolved, SketchStatus, SolidAnswer, SolidAsk,
-    SolidScene, SolidSource, SolveSketch, Target,
+    CheckSolids, ComponentShape, ComponentSolid, ExportPart, ExportSolids, FeatureStatus, Hello,
+    HelloReply, MadeWith, MeasurePart, Meets, OutlineFace, Output, PROBE_CUBE_MM, PartBuilt,
+    PartFormat, PartSource, PickPart, PlacedSolid, Progress, ReadBody, Reply, ReplyBody, Request,
+    STAY, SketchDrag, SketchSolved, SketchStatus, SolidAnswer, SolidAsk, SolidScene, SolidSource,
+    SolveSketch, Step, Target,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 struct Worker {
     child: Child,
     stdin: Option<ChildStdin>,
     stdout: ChildStdout,
+    /// What it said it was at while it worked on the last request.
+    steps: Vec<Step>,
 }
 
 impl Worker {
@@ -43,6 +45,7 @@ impl Worker {
             stdin: child.stdin.take(),
             stdout: child.stdout.take().unwrap(),
             child,
+            steps: Vec::new(),
         }
     }
 
@@ -62,15 +65,18 @@ impl Worker {
 
     fn send(&mut self, id: u64, call: Call, payload: &[u8]) -> Result<(Output, Vec<u8>), CadError> {
         let limits = FrameLimits::default();
-        let request = Request {
-            id,
-            deadline: DeadlineClass::Call,
-            call,
-        };
+        let request = Request { id, call };
         write_frame(self.stdin.as_mut().unwrap(), &request, payload, &limits).unwrap();
-        let (reply, payload) = read_frame::<Reply>(&mut self.stdout, &limits)
-            .unwrap()
-            .unwrap();
+        self.steps.clear();
+        let (reply, payload) = loop {
+            let (message, payload) = read_frame::<Value>(&mut self.stdout, &limits)
+                .unwrap()
+                .unwrap();
+            match Progress::of(&message.to_string()) {
+                Some(p) => self.steps.push(p.unwrap().step),
+                None => break (serde_json::from_value::<Reply>(message).unwrap(), payload),
+            }
+        };
         assert_eq!(reply.id, id);
         match reply.body {
             ReplyBody::Result(output) => Ok((output, payload)),
@@ -245,6 +251,19 @@ fn a_part_is_built_and_what_failed_is_reported() {
     let mut worker = Worker::start();
     worker.greet(pin());
     let (part, files) = built(worker.try_ask(1, request(PARTED)).unwrap());
+    // Each feature is named before it is built, and each body before its mesh.
+    let feature = |id: &str| Step::Feature {
+        part: "parted".into(),
+        id: id.into(),
+    };
+    let meshes = (part.meshes.iter()).map(|m| Step::Mesh {
+        body: m.body.clone(),
+    });
+    let mut steps: Vec<_> = ["f1", "f2", "f3", "f4", "f5", "f6"].map(feature).into();
+    steps.push(Step::Rest);
+    steps.extend(meshes);
+    steps.push(Step::Rest);
+    assert_eq!(worker.steps, steps);
     // The cut takes 10 of 60 mm.
     assert_eq!(part.summary.bodies, 2, "{:?}", part.features);
     assert!((part.summary.volume - 20_000.0).abs() < 1e-6, "{part:?}");

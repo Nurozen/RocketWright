@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use rw_api::PartSketchSolved;
 pub use rw_part::worker::{CadError, CadErrorCode, PASSED_ENV};
-use rw_part::worker::{Call, DeadlineClass, Output, SketchDrag};
+use rw_part::worker::{Call, Output, SketchDrag};
 
 pub use doctor::{api_error, doctor};
 pub use drag::HeldSketch;
@@ -68,7 +68,6 @@ pub struct CadRequest {
     pub role: CadRole,
     pub call: Call,
     pub payload: Vec<u8>,
-    pub deadline: DeadlineClass,
     /// A preview: while it waits for its role's worker, a newer preview takes
     /// its place and this one ends in `cad_superseded`. A running request is
     /// never cut short, and one that is not a preview always gets its turn.
@@ -81,18 +80,12 @@ impl CadRequest {
             role,
             call,
             payload: Vec::new(),
-            deadline: DeadlineClass::Call,
             preview: false,
         }
     }
 
     pub fn with_payload(mut self, payload: Vec<u8>) -> Self {
         self.payload = payload;
-        self
-    }
-
-    pub fn with_deadline(mut self, deadline: DeadlineClass) -> Self {
-        self.deadline = deadline;
         self
     }
 
@@ -146,9 +139,9 @@ pub(crate) fn solved_in_the_api(
 /// Limits the parent enforces: macOS refuses process resource limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CadLimits {
-    /// [`DeadlineClass::Call`].
+    /// A whole request: a rebuild, an import, an export.
     pub call: Duration,
-    /// [`DeadlineClass::Feature`].
+    /// One feature in it, from when the worker says that it starts on it.
     pub feature: Duration,
     /// From starting the process to its greeting.
     pub start: Duration,
@@ -171,10 +164,17 @@ impl Default for CadLimits {
 }
 
 impl CadLimits {
-    fn deadline(&self, class: DeadlineClass) -> Duration {
-        match class {
-            DeadlineClass::Call => self.call,
-            DeadlineClass::Feature => self.feature,
+    /// These with what a project says. More time for a request is asked for
+    /// because a feature is slow, so each of them gets as much more.
+    fn with(self, time: Option<Duration>, memory_bytes: Option<u64>) -> Self {
+        let call = time.unwrap_or(self.call);
+        let more = call.as_secs_f64() / self.call.as_secs_f64();
+        let feature = Duration::try_from_secs_f64(self.feature.as_secs_f64() * more.max(1.0));
+        Self {
+            call,
+            feature: feature.unwrap_or(call),
+            memory_bytes: memory_bytes.unwrap_or(self.memory_bytes),
+            ..self
         }
     }
 }
@@ -241,6 +241,19 @@ fn find_worker(
 mod tests {
     use super::*;
     use crate::testutil::TempDir;
+
+    #[test]
+    fn a_feature_gets_more_time_when_the_request_does() {
+        let s = Duration::from_secs;
+        let of = |time: Option<u64>| {
+            let l = CadLimits::default().with(time.map(s), None);
+            (l.call, l.feature)
+        };
+        assert_eq!(of(None), (s(120), s(30)));
+        assert_eq!(of(Some(600)), (s(600), s(150)));
+        // The request ends it as well.
+        assert_eq!(of(Some(20)), (s(20), s(30)));
+    }
 
     #[test]
     fn the_worker_is_the_named_one_then_the_variable_then_the_neighbour() {

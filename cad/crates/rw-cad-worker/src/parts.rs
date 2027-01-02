@@ -16,11 +16,11 @@ use rw_part::worker::{
     Call, CheckPlate, CheckSolids, ComponentShape, ExportPart, ExportSolids, ExportedPart,
     FeatureReport, FeatureStatus, MESH_CHORD_MM, MadeWith, MeasurePart, OutlineFace, Output,
     PartBuilt, PartExported, PartFormat, PartSource, PartWarning, PickPart, Picked, ReadBody,
-    SolidScene, SolidSource, SolidsChecked, SolidsExported, SolveSketch, Target,
+    SolidScene, SolidSource, SolidsChecked, SolidsExported, SolveSketch, Step, Target,
 };
 
-use crate::clock;
 use crate::sketch::{self, Sketches};
+use crate::step;
 
 /// How many finished parts, and how many components, are held: an edit asks
 /// about the part before and after it, and about it cut short at the feature a
@@ -62,8 +62,10 @@ impl Held {
     /// The mesh of each body, no farther than `chord` mm from it unless it says
     /// so, and its file.
     fn meshes(&self, chord: f64) -> Result<Vec<(Meshed, Vec<u8>)>, CadError> {
-        (0..self.built.bodies().len())
-            .map(|b| {
+        let bodies = self.built.bodies();
+        let meshes = (bodies.into_iter().enumerate())
+            .map(|(b, body)| {
+                step::starts(Step::Mesh { body });
                 let m = self.built.meshed(b, chord);
                 let m = m.map_err(|e| self.unusable(e))?;
                 let file = m.file.encode().map_err(|e| {
@@ -72,7 +74,9 @@ impl Held {
                 })?;
                 Ok((m, file))
             })
-            .collect()
+            .collect();
+        step::starts(Step::Rest);
+        meshes
     }
 }
 
@@ -86,7 +90,7 @@ impl Parts {
                 let source = &request.part;
                 let doc = read(source)?;
                 let given = self.given(&request.uses);
-                let built = build_with(&doc, &source.values, given, &clock::cpu_ms);
+                let built = build_with(&doc, &source.values, given, &step::Of { part: &source.id });
                 Held {
                     request: request.clone(),
                     doc,
@@ -176,7 +180,12 @@ impl Parts {
                             .map_err(|e| Fault::input(e.message))
                             .and_then(|doc| {
                                 let with = given.clone();
-                                let built = build_with(&doc, &source.values, with, &clock::cpu_ms);
+                                let built = build_with(
+                                    &doc,
+                                    &source.values,
+                                    with,
+                                    &step::Of { part: &source.id },
+                                );
                                 of_part(&source.id, &built).map(Rc::new)
                             });
                     (request, solids)

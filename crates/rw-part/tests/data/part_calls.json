@@ -2,7 +2,6 @@
   {
     "request": {
       "id": 8,
-      "deadline": "call",
       "kind": "measure_part",
       "part": null,
       "a": {
@@ -41,7 +40,6 @@
   {
     "request": {
       "id": 16,
-      "deadline": "call",
       "kind": "measure_part",
       "part": null,
       "a": {
@@ -97,7 +95,6 @@
   {
     "request": {
       "id": 11,
-      "deadline": "call",
       "kind": "pick_part",
       "part": null,
       "what": "edge",
@@ -123,7 +120,6 @@
   {
     "request": {
       "id": 9,
-      "deadline": "call",
       "kind": "export_part",
       "part": null,
       "format": {
@@ -149,7 +145,6 @@
   {
     "request": {
       "id": 10,
-      "deadline": "call",
       "kind": "export_part",
       "part": null,
       "format": {
@@ -173,7 +168,6 @@
   {
     "request": {
       "id": 12,
-      "deadline": "call",
       "kind": "check_plate",
       "part": null,
       "body": "f6"
@@ -189,7 +183,6 @@
   {
     "request": {
       "id": 13,
-      "deadline": "call",
       "kind": "outline_face",
       "part": null,
       "face": "f6/end"
@@ -284,7 +277,6 @@
   {
     "request": {
       "id": 14,
-      "deadline": "call",
       "kind": "outline_face",
       "part": null,
       "face": "f6/side"
@@ -300,7 +292,6 @@
   {
     "request": {
       "id": 15,
-      "deadline": "call",
       "kind": "build_shape",
       "shape": {
         "id": "bt",
@@ -591,7 +582,6 @@
   {
     "request": {
       "id": 16,
-      "deadline": "call",
       "kind": "check_solids",
       "parts": null,
       "shapes": [
@@ -988,7 +978,6 @@
   {
     "request": {
       "id": 17,
-      "deadline": "call",
       "kind": "check_solids",
       "solids": [],
       "asks": [
@@ -1009,7 +998,6 @@
   {
     "request": {
       "id": 18,
-      "deadline": "call",
       "kind": "export_solids",
       "parts": null,
       "shapes": [
@@ -1247,7 +1235,6 @@
   {
     "request": {
       "id": 17,
-      "deadline": "call",
       "kind": "solve_sketch",
       "feature": "f3",
       "sketch": {
@@ -1473,7 +1460,6 @@
   {
     "request": {
       "id": 18,
-      "deadline": "call",
       "kind": "solve_sketch",
       "feature": "f3",
       "sketch": {
@@ -1643,7 +1629,6 @@
   {
     "request": {
       "id": 19,
-      "deadline": "call",
       "kind": "read_body",
       "file": {
         "id": "battery",

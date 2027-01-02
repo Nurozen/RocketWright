@@ -8,9 +8,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use rw_api::PartSketchSolved;
-use rw_part::worker::{
-    CadError, CadErrorCode, Call, DeadlineClass, Reply, ReplyBody, Request, SketchDrag,
-};
+use rw_part::worker::{CadError, CadErrorCode, Call, Reply, ReplyBody, Request, SketchDrag};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -71,8 +69,7 @@ impl CadSupervisor {
         };
         // Every early return below drops the worker, which kills it.
         let worker = &mut running.worker;
-        let limit = limits.deadline(q.deadline);
-        let (reply, payload) = worker.exchange(message, q.what, limit, limits.memory_bytes)?;
+        let (reply, payload) = worker.exchange(message, q.what, &limits)?;
         let reply: R = serde_json::from_str(reply.get())
             .map_err(|e| bad_reply(q.what, &format!("it cannot be read: {e}")))?;
         if reply.id() != q.id {
@@ -91,7 +88,6 @@ impl CadSupervisor {
 struct Asking {
     id: u64,
     role: CadRole,
-    deadline: DeadlineClass,
     preview: bool,
     what: &'static str,
     /// The worker exits after it.
@@ -146,14 +142,12 @@ impl CadService for CadSupervisor {
         let asking = Asking {
             id: self.next_id.fetch_add(1, Ordering::Relaxed),
             role: request.role,
-            deadline: request.deadline,
             preview: request.preview,
             what: request.call.name(),
             ends: matches!(request.call, Call::Shutdown),
         };
         let message = Request {
             id: asking.id,
-            deadline: request.deadline,
             call: request.call,
         };
         let message = Outgoing::new(&message, request.payload)?;
@@ -168,7 +162,6 @@ impl CadService for CadSupervisor {
         let asking = Asking {
             id: self.next_id.fetch_add(1, Ordering::Relaxed),
             role: CadRole::Sketch,
-            deadline: DeadlineClass::Call,
             preview: true,
             what: "solve_sketch",
             ends: false,
@@ -192,12 +185,8 @@ impl CadService for CadSupervisor {
     }
 
     fn limit(&self, time: Option<Duration>, memory_bytes: Option<u64>) {
-        let set = self.config.limits;
-        *self.limits.lock().unwrap_or_else(|e| e.into_inner()) = CadLimits {
-            call: time.unwrap_or(set.call),
-            memory_bytes: memory_bytes.unwrap_or(set.memory_bytes),
-            ..set
-        };
+        let limits = self.config.limits.with(time, memory_bytes);
+        *self.limits.lock().unwrap_or_else(|e| e.into_inner()) = limits;
     }
 
     fn find_worker(&self) -> Result<PathBuf, CadError> {

@@ -8,12 +8,12 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use rw_part::worker::frame::{FrameError, FrameLimits, encode_header, encode_text, read_frame};
-use rw_part::worker::{CadError, CadErrorCode, Hello, HelloReply};
+use rw_part::worker::{CadError, CadErrorCode, Hello, HelloReply, Progress, Step};
 use serde::Serialize;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
-use super::{CadConfig, CadRole, PASSED_ENV, memory, unavailable};
+use super::{CadConfig, CadLimits, CadRole, PASSED_ENV, memory, unavailable};
 
 /// How often a running request's memory is looked at.
 const POLL: Duration = Duration::from_millis(50);
@@ -50,8 +50,79 @@ fn too_large(e: &FrameError) -> CadError {
     CadError::new(CadErrorCode::TooLarge, format!("the request: {e}"))
 }
 
-/// The text of a message, and its payload. Whoever asked reads the text.
-type Incoming = Result<Option<(Box<RawValue>, Vec<u8>)>, FrameError>;
+enum Incoming {
+    /// What the worker starts on.
+    Step(Step),
+    Answer(Result<Option<Answered>, FrameError>),
+}
+
+/// The text of an answer, and its payload. Whoever asked reads the text.
+type Answered = (Box<RawValue>, Vec<u8>);
+
+/// Reads up to the answer, and hands on what is said before it. Returns whether
+/// there can be another one.
+fn listen(stdout: &mut impl Read, incoming: &Sender<Incoming>) -> bool {
+    loop {
+        let frame = read_frame::<Box<RawValue>>(stdout, &FrameLimits::default());
+        let said = match &frame {
+            Ok(Some((text, _))) => Progress::of(text.get()),
+            _ => None,
+        };
+        let message = match said {
+            None => Incoming::Answer(frame),
+            Some(Ok(p)) => Incoming::Step(p.step),
+            Some(Err(e)) => Incoming::Answer(Err(FrameError::Malformed(e.to_string()))),
+        };
+        let more = matches!(message, Incoming::Step(_));
+        let over = !more && !matches!(message, Incoming::Answer(Ok(Some(_))));
+        if incoming.send(message).is_err() || over {
+            return false;
+        }
+        if !more {
+            return true;
+        }
+    }
+}
+
+/// What the worker is at, for the message when it does not come to an end.
+struct At<'a> {
+    /// The request.
+    call: &'a str,
+    step: Step,
+    since: Instant,
+}
+
+impl At<'_> {
+    /// The step by name.
+    fn named(&self) -> Option<String> {
+        match &self.step {
+            Step::Feature { part, id } => Some(format!("feature `{id}` of `{part}`")),
+            Step::Mesh { body } => Some(format!("the mesh of `{body}`")),
+            Step::Rest => None,
+        }
+    }
+
+    /// The end of a sentence about the request.
+    fn told(&self) -> String {
+        self.named()
+            .map_or_else(String::new, |n| format!("; it was at {n}"))
+    }
+
+    /// What to do about the feature it was at.
+    fn advice(&self, code: CadErrorCode) -> Option<String> {
+        let Step::Feature { id, .. } = &self.step else {
+            return None;
+        };
+        Some(match code {
+            CadErrorCode::WorkerDied => format!(
+                "try it once more; if the worker ends again, suppress `{id}` or give it other values"
+            ),
+            _ => format!(
+                "ask less of `{id}`: fewer copies in a pattern, fewer edges in a fillet, a shorter thread or spring; or suppress it"
+            ),
+        })
+    }
+}
 
 /// A running worker. Dropping it kills the process and reaps it, so no path
 /// out of the supervisor leaves a child behind.
@@ -106,12 +177,14 @@ impl Worker {
                     .write_all(&message.header)
                     .and_then(|()| stdin.write_all(&message.payload))
                     .and_then(|()| stdin.flush());
-                let reply = match sent {
-                    Ok(()) => read_frame(&mut stdout, &FrameLimits::default()),
-                    Err(e) => Err(e.into()),
+                let more = match sent {
+                    Ok(()) => listen(&mut stdout, &incoming),
+                    Err(e) => {
+                        let _ = incoming.send(Incoming::Answer(Err(e.into())));
+                        false
+                    }
                 };
-                let over = !matches!(reply, Ok(Some(_)));
-                if incoming.send(reply).is_err() || over {
+                if !more {
                     break;
                 }
             }
@@ -124,9 +197,12 @@ impl Worker {
         };
 
         let ours = Hello::new(config.kernel_pin.clone());
-        let limits = &config.limits;
+        let limits = CadLimits {
+            call: config.limits.start,
+            ..config.limits
+        };
         let greeting = Outgoing::new(&ours, Vec::new())?;
-        let (reply, _) = worker.exchange(greeting, "start", limits.start, limits.memory_bytes)?;
+        let (reply, _) = worker.exchange(greeting, "start", &limits)?;
         match serde_json::from_str(reply.get()) {
             Ok(HelloReply::Hello(theirs)) => ours.check(&theirs)?,
             Ok(HelloReply::Refused(e)) => return Err(e),
@@ -148,47 +224,67 @@ impl Worker {
         &mut self,
         message: Outgoing,
         what: &str,
-        limit: Duration,
-        memory_limit: u64,
-    ) -> Result<(Box<RawValue>, Vec<u8>), CadError> {
-        let now = Instant::now();
+        limits: &CadLimits,
+    ) -> Result<Answered, CadError> {
+        let start = Instant::now();
         // A limit beyond what the clock counts is as good as none.
-        let deadline = now.checked_add(limit).unwrap_or(now + FOREVER);
+        let until = |since: Instant, limit| since.checked_add(limit).unwrap_or(since + FOREVER);
+        let deadline = until(start, limits.call);
+        let mut at = At {
+            call: what,
+            step: Step::Rest,
+            since: start,
+        };
         if self.pipe.as_ref().is_none_or(|p| p.send(message).is_err()) {
-            return Err(self.died(what));
+            return Err(self.died(&at));
         }
         loop {
-            let left = deadline.saturating_duration_since(Instant::now());
+            let of_step = match at.step {
+                Step::Feature { .. } => Some(until(at.since, limits.feature)),
+                _ => None,
+            };
+            let next = of_step.map_or(deadline, |d| d.min(deadline));
+            let left = next.saturating_duration_since(Instant::now());
             match self.replies.recv_timeout(left.min(POLL)) {
-                Ok(Ok(Some(frame))) => return Ok(frame),
-                Ok(Err(e @ (FrameError::Oversize { .. } | FrameError::Malformed(_)))) => {
-                    return Err(self.fault(
-                        CadErrorCode::BadReply,
-                        format!("the CAD worker's answer to `{what}` cannot be read: {e}"),
-                    ));
+                Ok(Incoming::Step(step)) => {
+                    at.step = step;
+                    at.since = Instant::now();
+                    continue;
+                }
+                Ok(Incoming::Answer(Ok(Some(frame)))) => return Ok(frame),
+                Ok(Incoming::Answer(Err(
+                    e @ (FrameError::Oversize { .. } | FrameError::Malformed(_)),
+                ))) => {
+                    let what = format!("the CAD worker's answer to `{what}` cannot be read: {e}");
+                    return Err(self.fault(CadErrorCode::BadReply, what, &at));
                 }
                 // The pipe ended, between frames or inside one.
-                Ok(Ok(None) | Err(FrameError::Io(_) | FrameError::Truncated { .. }))
-                | Err(RecvTimeoutError::Disconnected) => return Err(self.died(what)),
+                Ok(Incoming::Answer(
+                    Ok(None) | Err(FrameError::Io(_) | FrameError::Truncated { .. }),
+                ))
+                | Err(RecvTimeoutError::Disconnected) => return Err(self.died(&at)),
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            if Instant::now() >= deadline {
-                return Err(self.fault(
-                    CadErrorCode::Deadline,
-                    format!(
-                        "`{what}` ran past its limit of {} s and was stopped",
-                        limit.as_secs_f64()
-                    ),
-                ));
+            let now = Instant::now();
+            let past = |who: &str, limit: Duration| {
+                let limit = limit.as_secs_f64();
+                format!("{who} ran past its limit of {limit} s and was stopped")
+            };
+            if now >= deadline {
+                let what = past(&format!("`{what}`"), limits.call) + &at.told();
+                return Err(self.fault(CadErrorCode::Deadline, what, &at));
             }
-            if self.is_over(memory_limit) {
-                return Err(self.fault(
-                    CadErrorCode::Memory,
-                    format!(
-                        "`{what}` used more than its {} MB of memory and was stopped",
-                        memory_limit >> 20
-                    ),
-                ));
+            if of_step.is_some_and(|d| now >= d) {
+                let what = past(&at.named().unwrap_or_default(), limits.feature);
+                return Err(self.fault(CadErrorCode::Deadline, what, &at));
+            }
+            if self.is_over(limits.memory_bytes) {
+                let what = format!(
+                    "`{what}` used more than its {} MB of memory and was stopped{}",
+                    limits.memory_bytes >> 20,
+                    at.told()
+                );
+                return Err(self.fault(CadErrorCode::Memory, what, &at));
             }
         }
     }
@@ -219,16 +315,15 @@ impl Worker {
         }
     }
 
-    fn died(&mut self, what: &str) -> CadError {
+    fn died(&mut self, at: &At<'_>) -> CadError {
         // Its pipe closes just before the process ends; wait for how it ended.
         let how = match self.wait_for_exit() {
             Some(status) => status.to_string(),
             None => "closed its output".to_string(),
         };
-        let mut e = self.fault(
-            CadErrorCode::WorkerDied,
-            format!("the CAD worker stopped during `{what}` ({how})"),
-        );
+        let (call, told) = (at.call, at.told());
+        let what = format!("the CAD worker stopped during `{call}` ({how}){told}");
+        let mut e = self.fault(CadErrorCode::WorkerDied, what, at);
         if let Some(Value::Object(detail)) = e.detail.as_deref_mut() {
             detail.insert("exit".into(), how.into());
         }
@@ -236,13 +331,22 @@ impl Worker {
     }
 
     /// Kills the worker; an error carrying the end of its stderr.
-    fn fault(&mut self, code: CadErrorCode, message: String) -> CadError {
+    fn fault(&mut self, code: CadErrorCode, message: String, at: &At<'_>) -> CadError {
         let _ = self.child.kill();
         let _ = self.child.wait();
         // The text arrives when stderr closes. A process the worker started
         // could hold it open, so this does not wait for long.
         let stderr = self.stderr.recv_timeout(GRACE).unwrap_or_default();
-        CadError::new(code, message).with_detail(json!({ "stderr": stderr.trim_end() }))
+        let mut detail = json!({ "stderr": stderr.trim_end() });
+        if let Step::Feature { part, id } = &at.step {
+            detail["part"] = part.as_str().into();
+            detail["feature"] = id.as_str().into();
+        }
+        let e = CadError::new(code, message).with_detail(detail);
+        match at.advice(code) {
+            Some(what) => e.with_hint(what),
+            None => e,
+        }
     }
 }
 

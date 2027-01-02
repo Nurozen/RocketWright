@@ -28,7 +28,7 @@ use super::{
     Call, Candidate, CheckPlate, ComponentShape, ExportPart, ExportedPart, FaceFrame, FaceOutline,
     FeatureReport, FeatureStatus, LostReference, MadeWith, MeasurePart, Measurement, Named,
     OutlineCurve, OutlineFace, OutlineLoop, Output, PICK_MM, PartBuilt, PartExported, PartFormat,
-    PartSummary, PartWarning, PickPart, Picked, Plate, PlateCheck, Round, ShapeBuilt, Target,
+    PartSummary, PartWarning, PickPart, Picked, Plate, PlateCheck, Round, ShapeBuilt, Step, Target,
     ThreadReport,
 };
 use crate::document::sketch::{Geometry, SHIPPED_FONT};
@@ -75,6 +75,19 @@ pub fn build(request: &BuildPart) -> Act {
         }
     }
     Act::Answer(built)
+}
+
+/// What the stand-in says it is at when it goes on no more: the last feature of
+/// the part.
+#[must_use]
+pub fn last_step(request: &BuildPart) -> Step {
+    let part = &request.part;
+    let doc = parse(&path_of(&part.id), &part.document).ok();
+    let last = doc.as_ref().and_then(|d| d.features.last());
+    last.map_or(Step::Rest, |f| Step::Feature {
+        part: part.id.clone(),
+        id: f.id.clone(),
+    })
 }
 
 fn answer(request: &BuildPart, doc: &PartDoc, asked: &[&str]) -> PartBuilt {

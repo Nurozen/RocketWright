@@ -531,7 +531,9 @@ It also says when a wall is thinner than the project prints (`RW-W156`) or a par
 is larger than the printer's bed (`RW-W157`). What it could not work out is a
 warning too (`RW-W158`), never silence. The next design_check asks it once more,
 but not what ran past its time: that one waits for another `[cad] timeout`, or
-for a person who has the rocket checked. The limits are in `rocketwright.toml`:
+for a person who has the rocket checked. Any build ends after 120 s, and after
+30 s in one feature, which the error names (`cad_deadline`); a longer `timeout`
+gives each feature as much longer. The limits are in `rocketwright.toml`:
 
 ```toml
 [cad]

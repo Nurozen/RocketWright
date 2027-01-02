@@ -13,9 +13,10 @@ use std::time::Duration;
 
 use quiet::quiet;
 use rw_part::worker::double::{self, Act};
-use rw_part::worker::frame::FrameLimits;
+use rw_part::worker::frame::{FrameLimits, write_frame};
 use rw_part::worker::{
-    Answer, CadError, CadErrorCode, Call, Identity, KernelInfo, Output, TestCall, serve,
+    Answer, CadError, CadErrorCode, Call, Identity, KernelInfo, Output, Progress, Step, TestCall,
+    serve,
 };
 
 /// Stdin, read by a thread of its own that ends the process when the pipe
@@ -60,6 +61,11 @@ impl Read for WatchedStdin {
     }
 }
 
+fn tell(step: Step) {
+    let limits = FrameLimits::default();
+    let _ = write_frame(&mut io::stdout(), &Progress { step }, &[], &limits);
+}
+
 fn handle(call: Call, payload: Vec<u8>, held: &mut Vec<Vec<u8>>) -> Answer {
     let call = match call {
         Call::Test(call) => call,
@@ -80,10 +86,16 @@ fn handle(call: Call, payload: Vec<u8>, held: &mut Vec<Vec<u8>>) -> Answer {
                     b
                 }
                 // Far past any deadline of a test.
-                Act::Hang => loop {
-                    std::thread::sleep(Duration::from_secs(60));
-                },
-                Act::Crash => exit(101),
+                Act::Hang => {
+                    tell(double::last_step(&request));
+                    loop {
+                        std::thread::sleep(Duration::from_secs(60));
+                    }
+                }
+                Act::Crash => {
+                    tell(double::last_step(&request));
+                    exit(101)
+                }
             };
             let files = double::payload(&built);
             return Ok((Output::PartBuilt(built), files));
@@ -127,6 +139,13 @@ fn handle(call: Call, payload: Vec<u8>, held: &mut Vec<Vec<u8>>) -> Answer {
                 .collect(),
         }),
         TestCall::Echo => Ok((Output::Done, payload)),
+        TestCall::Steps { steps, ms } => {
+            for step in steps {
+                tell(step);
+                sleep(ms);
+            }
+            done(Output::Done)
+        }
     }
 }
 
@@ -147,7 +166,7 @@ pub fn run(pin: &str) -> ExitCode {
         &mut io::stdout(),
         &me,
         &FrameLimits::default(),
-        |call, _, payload| handle(call, payload, &mut held),
+        |call, payload| handle(call, payload, &mut held),
     );
     match served {
         Ok(()) => ExitCode::SUCCESS,

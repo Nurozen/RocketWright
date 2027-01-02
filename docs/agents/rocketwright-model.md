@@ -758,8 +758,8 @@ examples to start from. The loop, over MCP or with `rw part ...`:
   `differs` (this version makes something else of it than the version that
   built it; the op `accept_rebuilt` takes the new numbers).
 - An error `cad_failed` opens with its reason, such as `cad_deadline` (the
-  build took too long) or `cad_worker_died`. Nothing was written, and `hint` says
-  what to try.
+  build took too long) or `cad_worker_died`, and names the feature or the mesh it
+  was at. Nothing was written, and `hint` says what to try.
 - `rw export step part.step --part <id>` needs the CAD worker and no STEP
   backend. A custom part exports as `stl`, `3mf` or `step`, and a flat one as
   `dxf` or `svg`. The `3mf` has the colors that set_appearance gave its faces and bodies.

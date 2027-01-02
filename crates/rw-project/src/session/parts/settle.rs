@@ -12,8 +12,8 @@ use rw_model::{PartFrame, PartRow, PartStatus};
 use rw_part::document::{PartDoc, QuantityKind, format, path_of};
 use rw_part::looks::land;
 use rw_part::worker::{
-    BodyFile, BuildPart, BuildShape, Call, ComponentShape, DeadlineClass, MadeWith, Output,
-    PartBuilt, PartSource, STAY, ShapeBuilt,
+    BodyFile, BuildPart, BuildShape, Call, ComponentShape, MadeWith, Output, PartBuilt, PartSource,
+    STAY, ShapeBuilt,
 };
 use rw_solid::tree::compose;
 
@@ -69,7 +69,7 @@ impl Kernel<'_> {
         let build = |request: BuildPart| {
             let call = Call::BuildPart(Box::new(request));
             let request = self.cache.request(role, call)?;
-            let answer = cad.call(request.with_deadline(DeadlineClass::Call))?;
+            let answer = cad.call(request)?;
             match answer.output {
                 Output::PartBuilt(b) => Ok((*b, answer.payload)),
                 _ => Err(bad_reply("the worker answered a build with something else")),

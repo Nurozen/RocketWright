@@ -12,6 +12,7 @@ mod clock;
 mod parts;
 mod sketch;
 mod stdin;
+mod step;
 
 use std::process::ExitCode;
 
@@ -67,7 +68,7 @@ fn run() -> ExitCode {
         &mut std::io::stdout(),
         &me,
         &FrameLimits::default(),
-        |call, _, payload| handle(&mut parts, call, &payload),
+        |call, payload| handle(&mut parts, call, &payload),
     );
     match served {
         Ok(()) => ExitCode::SUCCESS,

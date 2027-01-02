@@ -34,7 +34,7 @@ pub mod vector;
 
 use solidcraft_kernel::{self as kernel, api::Vec3};
 
-pub use build::{Built, Outcome, Status, Warning, build, build_with, operands};
+pub use build::{Built, Outcome, Status, Warning, Watch, build, build_with, operands};
 pub use fault::{Code, Fault, LostReference};
 pub use outside::Given;
 
