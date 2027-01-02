@@ -95,7 +95,8 @@ test("the rows are as high in every window, and a tall one has the whole part", 
   }
   await page.setViewportSize({ width: 1536, height: 1024 });
   await expect.poll(async () => (await listed(page)).seen.length).toBe(16);
-  expect(await listed(page)).toMatchObject({ above: 0, below: 0, barSeen: true });
+  // What is said to be out of sight follows the rows by a frame: it is counted after they are laid out.
+  await expect.poll(() => listed(page)).toMatchObject({ above: 0, below: 0, barSeen: true });
 });
 
 test("pointing at the model moves no row and fills none", async ({ page }) => {
